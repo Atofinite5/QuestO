@@ -95,7 +95,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             </div>
             <div>
               <h3 className="text-lg font-bold">Backend Integrations</h3>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Configure Live Google Apps Script & Gemini Endpoints</p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">Check legacy Apps Script connectivity</p>
             </div>
           </div>
           <button
@@ -148,12 +148,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             <input
               type="checkbox"
               id="liveBackendToggle"
-              checked={useLive}
-              onChange={e => setUseLive(e.target.checked)}
+              checked={false}
+              disabled
               className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-zinc-300 dark:border-zinc-700"
             />
             <label htmlFor="liveBackendToggle" className="text-xs text-zinc-700 dark:text-zinc-300 font-medium cursor-pointer">
-              Enable Live Apps Script Web App Traffic (instead of offline simulated mock)
+              Direct live traffic requires a server-side gateway
             </label>
           </div>
 

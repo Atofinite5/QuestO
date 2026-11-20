@@ -89,9 +89,7 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div>
-              <div className="w-10 h-10 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center font-black text-lg mb-4">
-                Q
-              </div>
+              <img src="/logo.svg" alt="Questo" className="w-10 h-10 mb-4" />
               <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
                 Questo Enterprise 2.0
               </h1>

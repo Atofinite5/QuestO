@@ -87,15 +87,15 @@ export const AppSettingsPage: React.FC = () => {
             </p>
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 cursor-not-allowed opacity-60" title="A server-side gateway is required before the browser can call Apps Script safely.">
             <input
               type="checkbox"
-              checked={settings.useLiveBackend}
-              onChange={(e) => setSettings({ ...settings, useLiveBackend: e.target.checked })}
+              checked={false}
+              disabled
               className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500 border-zinc-300 dark:border-zinc-700"
             />
             <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-              Live Backend Mode
+              Direct live mode unavailable
             </span>
           </label>
         </div>
@@ -104,7 +104,7 @@ export const AppSettingsPage: React.FC = () => {
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block text-xs font-semibold uppercase text-zinc-500">
-                Google Apps Script Web App URL
+              Legacy Apps Script health-check URL
               </label>
               <button
                 type="button"
@@ -138,6 +138,8 @@ export const AppSettingsPage: React.FC = () => {
           <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300">
             <span className="font-semibold text-zinc-900 dark:text-white">AI model:</span> DeepSeek V4.1 Flash. Configure its OpenRouter key in private Apps Script project properties; it is never saved in this browser or in the Sheet.
           </div>
+
+          <p className="text-xs text-amber-700 dark:text-amber-300">This browser cannot safely send the Apps Script token. Current workspace actions use the local preview store until a server-side integration gateway is deployed.</p>
 
           <div>
             <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">

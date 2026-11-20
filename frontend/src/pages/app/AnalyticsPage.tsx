@@ -258,7 +258,7 @@ export const AnalyticsPage: React.FC = () => {
       {/* Page Header with Timeframe and Recompute */}
       <PageHeader
         title="Performance & Burnout Intelligence"
-        subtitle="Sprint burnup curves, real-time burnout telemetry, and Gemini 1-on-1 coaching recommendations."
+        subtitle="Sprint burnup curves, real-time burnout telemetry, and DeepSeek V4.1 Flash coaching recommendations."
         action={
           <div className="flex items-center gap-2 flex-wrap">
             {/* Timeframe Selector Pills */}
@@ -876,17 +876,17 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           )}
 
-          {/* Gemini 2.5 Pro 1-on-1 Coaching Card & Action Buttons */}
+          {/* AI 1-on-1 Coaching Card & Action Buttons */}
           <div className="p-6 rounded-3xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-500/20 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-indigo-100 dark:border-indigo-500/20">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-500" />
                 <h4 className="text-sm font-bold text-indigo-950 dark:text-indigo-200">
-                  Gemini 2.5 Pro 1-on-1 Coaching Card for Leadership
+                  DeepSeek V4.1 Flash Coaching Card for Leadership
                 </h4>
               </div>
               <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
-                Updated Daily via Gemini Sentinel
+                Updated Daily via DeepSeek Sentinel
               </span>
             </div>
 

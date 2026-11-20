@@ -6,3 +6,4 @@
 - [2026-11-20] Fixed duplicate submitApplication in api.ts; TypeScript build passes cleanly with 0 errors.
 - [2026-11-20] Implemented Role-Based Views: tailored Dashboard and Leaves workflows for Intern vs CTO/Execs.
 - [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
+- [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)

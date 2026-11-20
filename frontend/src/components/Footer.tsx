@@ -9,9 +9,7 @@ export const Footer: React.FC = () => {
         
         {/* Brand & Mission */}
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 via-indigo-500 to-purple-600 flex items-center justify-center font-bold text-white text-sm">
-            Q
-          </div>
+          <img src="/logo.svg" alt="Questo" className="w-8 h-8" />
           <div>
             <div className="font-bold text-sm text-zinc-950 dark:text-white">Questo Enterprise</div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Autonomous Leadership & Operations Platform</div>

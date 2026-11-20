@@ -1,17 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="qGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="50%" stop-color="#6366f1" />
-      <stop offset="100%" stop-color="#a855f7" />
+    <linearGradient id="questo-gradient" x1="12" y1="8" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4F46E5"/>
+      <stop offset=".52" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#22D3EE"/>
     </linearGradient>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="6" result="blur" />
-      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-    </filter>
+    <linearGradient id="questo-core" x1="20" y1="18" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5F3FF"/>
+      <stop offset="1" stop-color="#C4B5FD"/>
+    </linearGradient>
   </defs>
-  <rect width="100" height="100" rx="24" fill="#0b0f19" stroke="rgba(99, 102, 241, 0.4)" stroke-width="2"/>
-  <circle cx="50" cy="45" r="24" stroke="url(#qGrad)" stroke-width="8" filter="url(#glow)"/>
-  <path d="M64 59 L78 75" stroke="url(#qGrad)" stroke-width="8" stroke-linecap="round" filter="url(#glow)"/>
-  <circle cx="50" cy="45" r="8" fill="#38bdf8" opacity="0.8"/>
+  <rect width="64" height="64" rx="18" fill="#111827"/>
+  <rect x="1" y="1" width="62" height="62" rx="17" stroke="url(#questo-gradient)" stroke-opacity=".7" stroke-width="2"/>
+  <path d="M32 14C22.06 14 14 22.06 14 32s8.06 18 18 18c3.32 0 6.43-.9 9.1-2.47" stroke="url(#questo-gradient)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M43.5 42.5 53 52" stroke="url(#questo-gradient)" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="8" fill="url(#questo-core)"/>
+  <path d="m29 32 2.25 2.25L36 29.5" stroke="#312E81" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -24,11 +24,6 @@ export const TeamPage: React.FC = () => {
       <PageHeader
         title="Team & Org Hierarchy"
         subtitle="Track engineer streaks, XP progression, and delivery reliability."
-        action={
-          <button className="px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity">
-            + Invite Teammate
-          </button>
-        }
       />
 
       {/* Leaderboard Podium (Top 3) */}

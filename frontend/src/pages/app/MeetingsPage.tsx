@@ -27,10 +27,14 @@ export const MeetingsPage: React.FC = () => {
   const [isScheduling, setIsScheduling] = useState(false);
   const [lastScheduled, setLastScheduled] = useState<MeetingItem | null>(null);
 
-  const handleCopy = (link: string) => {
-    navigator.clipboard.writeText(link);
-    setCopiedLink(link);
-    setTimeout(() => setCopiedLink(null), 2000);
+  const handleCopy = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(link);
+      setTimeout(() => setCopiedLink(null), 2000);
+    } catch {
+      setCopiedLink(null);
+    }
   };
 
   const handleSchedule = async (e: React.FormEvent) => {
@@ -78,7 +82,7 @@ export const MeetingsPage: React.FC = () => {
           <div className="flex items-center justify-between bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800">
             <div>
               <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">Upcoming & Recent Calls</h3>
-              <p className="text-xs text-zinc-400">Integrated with Google Calendar API</p>
+              <p className="text-xs text-zinc-400">Local preview schedule</p>
             </div>
             <span className="text-xs font-mono font-bold text-indigo-500">
               {meetings.length} Total Sessions
@@ -238,7 +242,7 @@ export const MeetingsPage: React.FC = () => {
 
             <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
               <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-indigo-500" />
-              <span>Automatically provisions a native Google Meet URL and notifies attendees via email with pre-filled blocker items.</span>
+              <span>Creates a local preview entry. A server-side Apps Script gateway is required to provision a real Meet link and send invitations.</span>
             </div>
 
             <button
@@ -247,14 +251,14 @@ export const MeetingsPage: React.FC = () => {
               className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-sm"
             >
               <Video className="w-3.5 h-3.5" />
-              <span>Generate Google Meet Link</span>
+              <span>Create Meeting Preview</span>
             </button>
           </form>
 
           {lastScheduled && (
             <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs space-y-1">
               <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
-                ✓ Google Meet Provisioned!
+                ✓ Meeting preview created
               </span>
               <p className="font-mono text-zinc-700 dark:text-zinc-300">{lastScheduled.meetLink}</p>
             </div>

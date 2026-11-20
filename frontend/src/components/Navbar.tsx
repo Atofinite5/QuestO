@@ -48,9 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="flex items-center gap-2.5 p-1 -ml-1 rounded-2xl group text-left shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           aria-label="Questo Home"
         >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center font-extrabold text-sm shadow-sm transition-transform active:scale-95 shrink-0">
-            Q
-          </div>
+          <img src="/logo.svg" alt="" className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 transition-transform active:scale-95" />
           <div className="flex items-center gap-2">
             <span className="font-bold text-base sm:text-lg tracking-tight text-zinc-950 dark:text-white shrink-0">Questo</span>
             <span className="hidden sm:inline-flex text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium shrink-0">

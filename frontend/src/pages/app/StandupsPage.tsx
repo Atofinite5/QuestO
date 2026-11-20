@@ -107,7 +107,7 @@ export const StandupsPage: React.FC = () => {
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <PageHeader
         title="Daily Standups & EOD Desk"
-        subtitle="Submit daily updates, identify hidden risks with Gemini, and unblock engineers in real time."
+        subtitle="Submit daily updates, identify hidden risks with DeepSeek V4.1 Flash, and unblock engineers in real time."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -217,7 +217,7 @@ export const StandupsPage: React.FC = () => {
               className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Evaluating with Gemini...' : 'Submit Daily Update (+20 XP)'}</span>
+              <span>{isSubmitting ? 'Evaluating with DeepSeek...' : 'Submit Daily Update (+20 XP)'}</span>
             </button>
           </form>
 

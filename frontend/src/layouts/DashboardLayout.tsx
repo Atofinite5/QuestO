@@ -94,9 +94,7 @@ export const DashboardLayout: React.FC = () => {
     <div className="flex flex-col h-full">
       {/* Brand */}
       <div className={`flex items-center gap-2.5 px-4 h-14 border-b border-zinc-200 dark:border-zinc-800 shrink-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-        <div className="w-8 h-8 rounded-lg bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center font-extrabold text-sm shrink-0">
-          Q
-        </div>
+        <img src="/logo.svg" alt="" className="w-8 h-8 shrink-0" />
         {!sidebarCollapsed && (
           <div className="flex flex-col min-w-0">
             <span className="font-bold text-sm text-zinc-950 dark:text-white truncate">Questo</span>
