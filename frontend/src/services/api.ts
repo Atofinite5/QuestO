@@ -80,10 +80,10 @@ const DEFAULT_EODS: InternEodItem[] = [
     internName: 'Rohan Sharma',
     doneYesterday: '📋 TASKS COMPLETED:\n• Built Cloudflare tunnel caching fallback for image retrieval.\n• Integrated client preloader memory cache.\n\n⚡ CHALLENGES OVERCOME:\nEncountered SSL handshake latency; resolved via TCP keep-alive tuning.',
     plannedToday: '• Execute precision-recall benchmarks on image crawler.\n• Prepare milestone demo for CTO sync.',
-    blockers: 'Dependencies on external quota limit for Vertex AI API.',
+    blockers: 'Dependencies on external quota limit for API gateway.',
     hasBlocker: true,
     sentimentHealth: '7/10 - Focused velocity, but external infrastructure bottleneck detected',
-    extractedRisks: 'P0 Dependency: Vertex AI quota limit may stall week 2 eval milestone if not unblocked today.',
+    extractedRisks: 'P0 Dependency: API gateway quota limit may stall week 2 eval milestone if not unblocked today.',
     xpAwarded: 20,
     reviewStatus: '🚨 Blocker Escalated',
     ctoFeedback: ''
@@ -252,12 +252,16 @@ export class ApiService {
 
     const saved = localStorage.getItem(STORAGE_EOD_KEY);
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { /* ignore */ }
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) { /* ignore */ }
     }
     localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(DEFAULT_EODS));
     return DEFAULT_EODS;
   }
 
+  public static submitEod = ApiService.submitInternEod;
   public static async submitInternEod(payload: InternEodPayload): Promise<{
     updateId: string;
     sentimentHealth: string;
@@ -361,15 +365,37 @@ return {
       } catch (e) { /* ignore */ }
     }
 
-const list = await this.getRecentEods();
-const item = list.find(x => x.updateId === updateId);
-if (item) {
-  item.reviewStatus = '✅ Acknowledged & Unblocked by CTO';
-  item.ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
-  localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(list));
-  return true;
-}
-return false;
+    const list = await this.getRecentEods();
+    const item = list.find(x => x.updateId === updateId);
+    if (item) {
+      item.reviewStatus = '✅ Acknowledged & Unblocked by CTO';
+      item.ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
+      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(list));
+      return true;
+    }
+    return false;
+  }
+
+  public static async simulateStandup(email: string, name: string): Promise<InternEodItem> {
+    const newItem: InternEodItem = {
+      updateId: 'EOD-' + Math.floor(3100 + Math.random() * 899),
+      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      internEmail: email,
+      internName: name,
+      doneYesterday: '📋 TASKS COMPLETED:\n• Shipped containerized microservice harness.\n• Benchmarked ScaNN vector search latency (<45ms).',
+      plannedToday: '• Integrate bidirectional event pipeline with n8n webhook nodes.\n• Sync milestone verification with leadership.',
+      blockers: 'None',
+      hasBlocker: false,
+      sentimentHealth: '9/10 - High velocity and strong sprint cadence',
+      extractedRisks: 'None',
+      xpAwarded: 20,
+      reviewStatus: '✅ Checked In Today',
+      ctoFeedback: ''
+    };
+    const list = await this.getRecentEods();
+    const updated = [newItem, ...list.filter(x => x.internEmail.toLowerCase() !== email.toLowerCase())];
+    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(updated));
+    return newItem;
   }
 
   // --- Applicant Pipeline Operations ---
@@ -382,7 +408,7 @@ return false;
   return DEFAULT_APPLICANTS;
 }
 
-  public static async decideApplicant(appId: string, decision: 'Selected' | 'Rejected', feedback: string): Promise < boolean > {
+  public static async decideApplicant(appId: string, decision: 'Selected' | 'Rejected' | 'Pending', feedback: string): Promise<boolean> {
   const list = await this.getApplicants();
   const target = list.find(a => a.appId === appId);
   if(target) {
@@ -434,13 +460,13 @@ return false;
       week: 2,
       title: 'Core Engine Implementation & Model Integration',
       deliverables: [
-        'Integrate Gemini 2.5 Flash API connector with prompt schema',
+        'Integrate Sentinel Agent connector with prompt schema',
         'Implement structured JSON validation and clean parsing',
         'Benchmark token latency and error fallback channels'
       ],
       xpBounty: 200,
       tasks: [
-        { id: 'T-201', title: 'Gemini 2.5 Flash integration', description: 'Wire temperature 0.2 JSON schema endpoint', xp: 60 },
+        { id: 'T-201', title: 'Sentinel Agent integration', description: 'Wire temperature 0.2 JSON schema endpoint', xp: 60 },
         { id: 'T-202', title: 'Inbound POST router & idempotency cache', description: 'Prevent duplicate webhook execution', xp: 70 },
         { id: 'T-203', title: 'Real-time telemetry event logging', description: 'Log latency to operations sheet', xp: 70 }
       ]
@@ -484,18 +510,23 @@ return false;
   { taskId: 'QST-1001', title: 'Build Cloudflare tunnel caching fallback', description: 'Implement resilient caching for image retrieval pipeline to handle latency spikes.', assignee: 'Rohan Sharma', assigneeEmail: 'rohan.intern@company.com', priority: 'P1 - High' as const, status: 'In Progress' as const, xpBounty: 60, createdAt: '2026-09-10 10:00:00', deadline: '2026-09-20 18:00:00', tags: ['infra', 'caching'] },
   { taskId: 'QST-1002', title: 'Zero-formula-injection sanitization for CSV imports', description: 'CWE-1236 mitigation on all data ingestion paths in Google Apps Script.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P0 - Blocker' as const, status: 'Done' as const, xpBounty: 100, createdAt: '2026-09-11 09:00:00', deadline: '2026-09-13 18:00:00', completedAt: '2026-09-12 16:30:00', tags: ['security', 'backend'] },
   { taskId: 'QST-1003', title: 'Integrate webhook dispatcher with n8n engine', description: 'Wire bidirectional event pipeline between GAS doPost(e) and n8n webhook nodes.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P1 - High' as const, status: 'In Review' as const, xpBounty: 60, createdAt: '2026-09-12 08:00:00', deadline: '2026-09-18 18:00:00', tags: ['n8n', 'integration'] },
-  { taskId: 'QST-1004', title: 'Precision-recall benchmarks on image crawler', description: 'Evaluate Vertex AI retrieval accuracy across 500 test benchmark items.', assignee: 'Rohan Sharma', assigneeEmail: 'rohan.intern@company.com', priority: 'P0 - Blocker' as const, status: 'Blocked' as const, xpBounty: 100, createdAt: '2026-09-12 11:00:00', deadline: '2026-09-16 18:00:00', blockerDetails: 'External quota limit on Vertex AI API — waiting for infra team quota grant.', tags: ['AI', 'evaluation'] },
+  { taskId: 'QST-1004', title: 'Precision-recall benchmarks on image crawler', description: 'Evaluate vector retrieval accuracy across 500 test benchmark items.', assignee: 'Rohan Sharma', assigneeEmail: 'rohan.intern@company.com', priority: 'P0 - Blocker' as const, status: 'Blocked' as const, xpBounty: 100, createdAt: '2026-09-12 11:00:00', deadline: '2026-09-16 18:00:00', blockerDetails: 'External quota limit on API gateway — waiting for infra team quota grant.', tags: ['agent', 'evaluation'] },
   { taskId: 'QST-1005', title: 'Set up local Docker eval harness', description: 'Reproducible containerized test environment for regression runs.', assignee: 'Devansh Kulkarni', assigneeEmail: 'dev.intern@company.com', priority: 'P2 - Medium' as const, status: 'Done' as const, xpBounty: 30, createdAt: '2026-09-11 14:00:00', deadline: '2026-09-15 18:00:00', completedAt: '2026-09-14 18:00:00', tags: ['devops', 'docker'] },
   { taskId: 'QST-1006', title: 'Hybrid sparse/dense reranking module', description: 'Implement ScaNN vector search + BM25 reciprocal rank fusion.', assignee: 'Devansh Kulkarni', assigneeEmail: 'dev.intern@company.com', priority: 'P2 - Medium' as const, status: 'Open' as const, xpBounty: 30, createdAt: '2026-09-15 09:00:00', deadline: '2026-09-22 18:00:00', tags: ['search', 'AI'] },
   { taskId: 'QST-1007', title: 'Write 14 unit test assertions for sanitization layer', description: 'Full branch coverage ensuring malicious characters are escaped.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P2 - Medium' as const, status: 'Done' as const, xpBounty: 30, createdAt: '2026-09-11 10:00:00', deadline: '2026-09-13 18:00:00', completedAt: '2026-09-12 15:00:00', tags: ['testing'] },
 ];
 
-  public static async getTasks(): Promise < import('../types').TaskItem[] > {
-  const saved = localStorage.getItem(STORAGE_TASKS_KEY);
-  if(saved) { try { return JSON.parse(saved); } catch { /* ignore */ } }
+  public static async getTasks(): Promise<import('../types').TaskItem[]> {
+    const saved = localStorage.getItem(STORAGE_TASKS_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
     localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(this.DEFAULT_TASKS));
-  return this.DEFAULT_TASKS;
-}
+    return this.DEFAULT_TASKS;
+  }
 
   public static async saveTask(task: import('../types').TaskItem): Promise < void> {
   const list = await this.getTasks();
@@ -569,12 +600,17 @@ return {
   { leaveId: 'LVE-1003', employeeEmail: 'dev.intern@company.com', employeeName: 'Devansh Kulkarni', leaveType: 'Sick' as const, startDate: '2026-09-16', endDate: '2026-09-16', daysCount: 1, reason: 'Viral fever recovery', status: 'Approved' as const, approverEmail: 'lead@questo.app', streakProtected: true, tasksRescheduled: 0, submittedAt: '2026-09-16 09:00:00' },
 ];
 
-  public static async getLeaves(): Promise < import('../types').LeaveRequest[] > {
-  const saved = localStorage.getItem(STORAGE_LEAVES_KEY);
-  if(saved) { try { return JSON.parse(saved); } catch { /* ignore */ } }
+  public static async getLeaves(): Promise<import('../types').LeaveRequest[]> {
+    const saved = localStorage.getItem(STORAGE_LEAVES_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
     localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(this.DEFAULT_LEAVES));
-  return this.DEFAULT_LEAVES;
-}
+    return this.DEFAULT_LEAVES;
+  }
 
   public static async submitLeave(leave: import('../types').LeaveRequest): Promise < void> {
   const list = await this.getLeaves();
@@ -595,37 +631,47 @@ return {
   // ── Meetings ──────────────────────────────────────────────────────────────
 
   private static readonly DEFAULT_MEETINGS = [
-  { meetingId: 'MTG-001', title: '1-on-1 CTO Blocker Resolution & Mentorship', attendees: ['cto@questo.app', 'rohan.intern@company.com'], meetLink: 'https://meet.google.com/kvr-nxpw-qtm', scheduledAt: '2026-09-16 15:00:00', duration: 30, type: '1-on-1 Mentorship' as const, agenda: ['1. Vertex AI quota limit triage & local caching fallback review', '2. Cloudflare tunnel SSL handshake latency mitigation discussion', '3. Week 2 milestone re-scoping and mentor guidance'], createdBy: 'cto@questo.app', status: 'Scheduled' as const },
+  { meetingId: 'MTG-001', title: '1-on-1 CTO Blocker Resolution & Mentorship', attendees: ['cto@questo.app', 'rohan.intern@company.com'], meetLink: 'https://meet.google.com/kvr-nxpw-qtm', scheduledAt: '2026-09-16 15:00:00', duration: 30, type: '1-on-1 Mentorship' as const, agenda: ['1. API gateway quota limit triage & local caching fallback review', '2. Cloudflare tunnel SSL handshake latency mitigation discussion', '3. Week 2 milestone re-scoping and mentor guidance'], createdBy: 'cto@questo.app', status: 'Scheduled' as const },
   { meetingId: 'MTG-002', title: 'Weekly Engineering Sprint & Retrospective', attendees: ['lead@questo.app', 'ananya.dev@company.com', 'dev.intern@company.com'], meetLink: 'https://meet.google.com/zbw-hfya-vbc', scheduledAt: '2026-09-15 10:00:00', duration: 45, type: 'Sprint Planning' as const, agenda: ['1. Sprint 3 backlog review and quest allocations', '2. Exam leave window capacity adjustments', '3. Code hygiene and CWE-1236 sanitization signoff'], createdBy: 'lead@questo.app', status: 'Completed' as const },
 ];
 
-  public static async getMeetings(): Promise < import('../types').MeetingItem[] > {
-  const saved = localStorage.getItem(STORAGE_MEETINGS_KEY);
-  if(saved) { try { return JSON.parse(saved); } catch { /* ignore */ } }
+  public static async getMeetings(): Promise<import('../types').MeetingItem[]> {
+    const saved = localStorage.getItem(STORAGE_MEETINGS_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
     localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(this.DEFAULT_MEETINGS));
-  return this.DEFAULT_MEETINGS;
-}
+    return this.DEFAULT_MEETINGS;
+  }
 
-  public static async saveMeeting(meeting: import('../types').MeetingItem): Promise < void> {
-  const list = await this.getMeetings();
-  list.unshift(meeting);
-  localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
-}
+  public static async saveMeeting(meeting: import('../types').MeetingItem): Promise<void> {
+    const list = await this.getMeetings();
+    list.unshift(meeting);
+    localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
+  }
 
   // ── Team ──────────────────────────────────────────────────────────────────
 
   private static readonly DEFAULT_TEAM = [
-  { email: 'cto@questo.app', name: 'Aditya Kumar', role: 'CTO' as const, title: 'Chief Technology Officer', department: 'Engineering', reportsTo: 'founder@questo.app', totalXp: 15200, level: 17, streakDays: 42, tasksCompleted: 183, deliveryReliability: 97, avatarColor: 'from-indigo-500 to-violet-600', initials: 'AK', joinedAt: '2026-01-01', status: 'Active' as const },
-  { email: 'lead@questo.app', name: 'Priya Patel', role: 'TEAM_LEAD' as const, title: 'Engineering Lead', department: 'Engineering', reportsTo: 'cto@questo.app', totalXp: 8600, level: 13, streakDays: 28, tasksCompleted: 94, deliveryReliability: 94, avatarColor: 'from-cyan-500 to-blue-600', initials: 'PP', joinedAt: '2026-02-15', status: 'Active' as const },
-  { email: 'ananya.dev@company.com', name: 'Ananya Verma', role: 'ENGINEER' as const, title: 'Software Engineer', department: 'Engineering', reportsTo: 'lead@questo.app', totalXp: 4200, level: 9, streakDays: 21, tasksCompleted: 47, deliveryReliability: 92, avatarColor: 'from-purple-500 to-pink-600', initials: 'AV', joinedAt: '2026-03-01', status: 'Active' as const },
-  { email: 'rohan.intern@company.com', name: 'Rohan Sharma', role: 'INTERN' as const, title: 'AI Systems Engineering Intern', department: 'AI Research', reportsTo: 'lead@questo.app', totalXp: 1420, level: 4, streakDays: 14, tasksCompleted: 12, deliveryReliability: 86, avatarColor: 'from-blue-500 to-indigo-600', initials: 'RS', joinedAt: '2026-09-01', status: 'Active' as const },
-  { email: 'dev.intern@company.com', name: 'Devansh Kulkarni', role: 'INTERN' as const, title: 'Infrastructure & Data Intern', department: 'Platform', reportsTo: 'lead@questo.app', totalXp: 980, level: 3, streakDays: 11, tasksCompleted: 8, deliveryReliability: 90, avatarColor: 'from-emerald-500 to-teal-600', initials: 'DK', joinedAt: '2026-09-01', status: 'Active' as const },
-];
+    { email: 'cto@questo.app', name: 'Aditya Kumar', role: 'CTO' as const, title: 'Chief Technology Officer', department: 'Engineering', reportsTo: 'founder@questo.app', totalXp: 15200, level: 17, streakDays: 42, tasksCompleted: 183, deliveryReliability: 97, avatarColor: 'from-indigo-500 to-violet-600', initials: 'AK', joinedAt: '2026-01-01', status: 'Active' as const },
+    { email: 'lead@questo.app', name: 'Priya Patel', role: 'TEAM_LEAD' as const, title: 'Engineering Lead', department: 'Engineering', reportsTo: 'cto@questo.app', totalXp: 8600, level: 13, streakDays: 28, tasksCompleted: 94, deliveryReliability: 94, avatarColor: 'from-cyan-500 to-blue-600', initials: 'PP', joinedAt: '2026-02-15', status: 'Active' as const },
+    { email: 'ananya.dev@company.com', name: 'Ananya Verma', role: 'ENGINEER' as const, title: 'Software Engineer', department: 'Engineering', reportsTo: 'lead@questo.app', totalXp: 4200, level: 9, streakDays: 21, tasksCompleted: 47, deliveryReliability: 92, avatarColor: 'from-purple-500 to-pink-600', initials: 'AV', joinedAt: '2026-03-01', status: 'Active' as const },
+    { email: 'rohan.intern@company.com', name: 'Rohan Sharma', role: 'INTERN' as const, title: 'AI Systems Engineering Intern', department: 'AI Research', reportsTo: 'lead@questo.app', totalXp: 1420, level: 4, streakDays: 14, tasksCompleted: 12, deliveryReliability: 86, avatarColor: 'from-blue-500 to-indigo-600', initials: 'RS', joinedAt: '2026-09-01', status: 'Active' as const },
+    { email: 'dev.intern@company.com', name: 'Devansh Kulkarni', role: 'INTERN' as const, title: 'Infrastructure & Data Intern', department: 'Platform', reportsTo: 'lead@questo.app', totalXp: 980, level: 3, streakDays: 11, tasksCompleted: 8, deliveryReliability: 90, avatarColor: 'from-emerald-500 to-teal-600', initials: 'DK', joinedAt: '2026-09-01', status: 'Active' as const },
+  ];
 
-  public static async getTeam(): Promise < import('../types').TeamMember[] > {
-  const saved = localStorage.getItem(STORAGE_TEAM_KEY);
-  if(saved) { try { return JSON.parse(saved); } catch { /* ignore */ } }
+  public static async getTeam(): Promise<import('../types').TeamMember[]> {
+    const saved = localStorage.getItem(STORAGE_TEAM_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
     localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(this.DEFAULT_TEAM));
-  return this.DEFAULT_TEAM;
-}
+    return this.DEFAULT_TEAM;
+  }
 }

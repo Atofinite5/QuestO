@@ -8,13 +8,14 @@ import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastContainer, ToastMessage } from './components/Toast';
 import { Footer } from './components/Footer';
+import { useTheme } from './contexts/ThemeContext';
 
 export const App: React.FC = () => {
+  const { darkMode, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<'eod' | 'roadmap' | 'applicants' | 'meetings' | 'analytics'>('eod');
   const [blockerCount, setBlockerCount] = useState(1);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Toast Dispatcher
@@ -44,19 +45,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Sync theme with document class
-  useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, [darkMode]);
-
-  const toggleTheme = () => {
-    setDarkMode(prev => !prev);
-  };
-
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
@@ -65,7 +53,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 selection:bg-indigo-500/30 selection:text-indigo-200 transition-colors duration-200">
+    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-200">
       
       {/* Top Sticky Navigation */}
       <Navbar

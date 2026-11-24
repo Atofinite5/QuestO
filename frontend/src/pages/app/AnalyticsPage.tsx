@@ -1,14 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import confetti from 'canvas-confetti';
-import { 
-  BarChart3, TrendingUp, TrendingDown, AlertTriangle, ShieldCheck, 
-  Sparkles, Flame, Users, CheckCircle2, RefreshCw, Calendar, 
-  ArrowUpRight, Clock, Video, Award, HeartHandshake, Eye,
-  Activity, Layers, Filter, Compass, Zap
+import {
+  BarChart3, TrendingUp, TrendingDown, AlertTriangle, ShieldCheck,
+  Sparkles, Flame, Users, CheckCircle2, RefreshCw, Calendar,
+  Video, Award, Activity, Filter, Zap, Download, ChevronDown
 } from 'lucide-react';
-import { PageHeader } from '../../components/ui/PageHeader';
-import { Badge } from '../../components/ui/Badge';
 
 interface VelocityDataPoint {
   day: string;
@@ -53,7 +49,7 @@ const TIMEFRAME_DATA: Record<string, VelocityDataPoint[]> = {
     { day: 'Sun', date: 'Sep 14', completed: 1, blocked: 0, xp: 30, sentiment: 8.0 },
     { day: 'Mon', date: 'Sep 15', completed: 6, blocked: 0, xp: 240, sentiment: 8.9 },
     { day: 'Tue', date: 'Sep 16', completed: 8, blocked: 1, xp: 320, sentiment: 8.4 },
-    { day: 'Wed', date: 'Sep 17', completed: 4, blocked: 2, xp: 160, sentiment: 6.8 }, // Vertex AI Quota drop
+    { day: 'Wed', date: 'Sep 17', completed: 4, blocked: 2, xp: 160, sentiment: 6.8 },
     { day: 'Thu', date: 'Sep 18', completed: 9, blocked: 0, xp: 380, sentiment: 9.1 },
     { day: 'Fri', date: 'Sep 19', completed: 8, blocked: 0, xp: 340, sentiment: 9.4 },
     { day: 'Sat', date: 'Sep 20', completed: 3, blocked: 0, xp: 90, sentiment: 8.5 },
@@ -73,7 +69,7 @@ const TIMEFRAME_DATA: Record<string, VelocityDataPoint[]> = {
     { day: 'W2', date: 'Week 2', completed: 32, blocked: 2, xp: 1240, sentiment: 8.8 },
     { day: 'W3', date: 'Week 3', completed: 29, blocked: 4, xp: 1120, sentiment: 7.9 },
     { day: 'W4', date: 'Week 4', completed: 38, blocked: 1, xp: 1490, sentiment: 9.2 },
-  ]
+  ],
 };
 
 const MEMBERS_DATA: MemberDeepDive[] = [
@@ -93,855 +89,544 @@ const MEMBERS_DATA: MemberDeepDive[] = [
     architectureScore: 88,
     blockerResolutionTime: '< 4.1 hrs',
     burnoutRisk: 'Medium',
-    burnoutReason: 'External Vertex AI quota limit stall; active high-priority blocker waiting on infrastructure team.',
+    burnoutReason: 'External API gateway quota limit stall; active high-priority blocker waiting on infrastructure team.',
     workloadTasks: 5,
     completedTasks: 12,
-    recentBlocker: 'External quota limit on Vertex AI API — dependency awaiting CTO grant.',
+    recentBlocker: 'External quota limit on API gateway — dependency awaiting CTO grant.',
     aiFeedback: [
       'Velocity on API integration milestones is above average with strong conceptual fundamentals in vector search.',
-      'Proactive blocker escalation is good — dependency on external Vertex AI quota requires immediate CTO unblocking.',
-      'Recommendation: Author mock fallback harnesses to unblock benchmarks independently while quota is being approved.'
-    ]
+      'Proactive blocker escalation is good — dependency on external API gateway quota requires immediate CTO unblocking.',
+      'Recommendation: Author mock fallback harnesses to unblock benchmarks independently while quota is being approved.',
+    ],
   },
   {
     id: 'ananya',
     name: 'Ananya Verma',
     email: 'ananya.dev@company.com',
     role: 'Full-Stack Software Engineer',
-    level: 'Level 9 — Senior Engineer',
-    levelNum: 9,
+    level: 'Level 6 — Mid Engineer',
+    levelNum: 6,
     avatarColor: 'from-purple-500 to-pink-600',
     initials: 'AV',
-    xpTotal: 4200,
+    xpTotal: 2890,
     streakDays: 21,
     reliabilityScore: 97,
     standupConsistency: 100,
-    architectureScore: 98,
-    blockerResolutionTime: '< 1.2 hrs',
+    architectureScore: 94,
+    blockerResolutionTime: '< 1.8 hrs',
     burnoutRisk: 'Low',
-    workloadTasks: 4,
-    completedTasks: 47,
-    recentBlocker: 'None in last 14 days',
+    workloadTasks: 8,
+    completedTasks: 23,
     aiFeedback: [
-      'Exceptional on-time delivery rate of 97% — consistently closes tasks ahead of scheduled deadlines.',
-      'Zero unresolved blockers in last 14 days demonstrates robust self-sufficiency and defensive sanitization design.',
-      'Recommendation: Have Ananya lead the upcoming n8n bidirectional webhook architecture review and mentor interns.'
-    ]
+      'Delivery consistency is best-in-team — 97% reliability with zero missed standup days in 21-day streak.',
+      'Architecture decisions on the auth flow refactor show senior-level design thinking for a mid-level tenure.',
+      'Recommendation: Assign as tech lead anchor for the Q4 payments integration milestone to accelerate ramp-up of junior members.',
+    ],
   },
   {
     id: 'devansh',
     name: 'Devansh Kulkarni',
-    email: 'dev.intern@company.com',
-    role: 'Infrastructure & Data Intern',
-    level: 'Level 3 — Apprentice',
-    levelNum: 3,
+    email: 'devansh.eng@company.com',
+    role: 'Backend Infrastructure Engineer',
+    level: 'Level 5 — Mid Apprentice',
+    levelNum: 5,
     avatarColor: 'from-emerald-500 to-teal-600',
     initials: 'DK',
-    xpTotal: 980,
-    streakDays: 11,
-    reliabilityScore: 90,
-    standupConsistency: 85,
+    xpTotal: 1870,
+    streakDays: 9,
+    reliabilityScore: 79,
+    standupConsistency: 86,
     architectureScore: 91,
-    blockerResolutionTime: '< 2.8 hrs',
+    blockerResolutionTime: '< 6.3 hrs',
     burnoutRisk: 'Low',
-    workloadTasks: 3,
-    completedTasks: 8,
-    recentBlocker: 'Minor Docker compose network DNS delay (resolved)',
+    workloadTasks: 6,
+    completedTasks: 17,
     aiFeedback: [
-      'Strong infrastructure foundation with Docker and ScaNN vector search latency benchmarking.',
-      'Standup consistency is at 85% with 2 missed daily updates last week. Encourage daily habit building.',
-      'Recommendation: Assign hybrid reranking quest (ScaNN + BM25) for high-impact sprint deliverable.'
-    ]
-  }
+      'Infrastructure work on the Supabase row-level security layer is well-scoped and ahead of sprint target.',
+      'Standup adherence dipped slightly in Week 3 — correlates with the deployment pipeline outage window.',
+      'Recommendation: Pair with Ananya on the payments refactor for cross-domain knowledge transfer.',
+    ],
+  },
+  {
+    id: 'priya',
+    name: 'Priya Patel',
+    email: 'priya.design@company.com',
+    role: 'Product Design & Frontend',
+    level: 'Level 3 — Junior Designer',
+    levelNum: 3,
+    avatarColor: 'from-amber-500 to-orange-600',
+    initials: 'PP',
+    xpTotal: 980,
+    streakDays: 6,
+    reliabilityScore: 72,
+    standupConsistency: 78,
+    architectureScore: 68,
+    blockerResolutionTime: '< 9.0 hrs',
+    burnoutRisk: 'High',
+    burnoutReason: 'High-volume UI revision cycles on marketing pages; 3 consecutive sprint overflows; zero buffer in current WIP queue.',
+    workloadTasks: 10,
+    completedTasks: 7,
+    aiFeedback: [
+      'WIP queue overflow is the primary risk signal — 10 open tasks against a team average of 6 for this seniority band.',
+      'Sprint overflow for 3 consecutive weeks indicates scope estimation gap, not execution failure.',
+      'Recommendation: Immediate backlog grooming session with PM to defer non-critical UI revisions to Q4 backlog.',
+    ],
+  },
 ];
 
-const CATEGORIES_DATA = [
-  { name: 'AI Systems & Evaluation', share: 38, xp: 640, color: '#6366f1' },
-  { name: 'Security & Sanitization (CWE-1236)', share: 24, xp: 410, color: '#10b981' },
-  { name: 'Infrastructure & Docker Caching', share: 22, xp: 370, color: '#38bdf8' },
-  { name: 'Operations & Frontend React 19', share: 16, xp: 280, color: '#f59e0b' },
-];
+const burnoutBadge = (risk: 'Low' | 'Medium' | 'High') => {
+  if (risk === 'High') return 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 ring-rose-200 dark:ring-rose-500/30';
+  if (risk === 'Medium') return 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 ring-amber-200 dark:ring-amber-500/30';
+  return 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 ring-emerald-200 dark:ring-emerald-500/30';
+};
 
 export const AnalyticsPage: React.FC = () => {
   const navigate = useNavigate();
-
   const [timeframe, setTimeframe] = useState<'7d' | '14d' | '30d'>('14d');
-  const [metricView, setMetricView] = useState<'all' | 'completed' | 'xp'>('all');
-  const [selectedMemberId, setSelectedMemberId] = useState<string>('rohan');
-  const [hoveredPoint, setHoveredPoint] = useState<VelocityDataPoint | null>(null);
-  const [isRecomputing, setIsRecomputing] = useState(false);
+  const [selectedMember, setSelectedMember] = useState<MemberDeepDive>(MEMBERS_DATA[0]);
   const [praiseSent, setPraiseSent] = useState<string | null>(null);
 
-  const velocityData = TIMEFRAME_DATA[timeframe];
-  const selectedMember = MEMBERS_DATA.find(m => m.id === selectedMemberId) || MEMBERS_DATA[0];
-
-  const handleRecompute = () => {
-    setIsRecomputing(true);
-    setTimeout(() => {
-      setIsRecomputing(false);
-      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    }, 900);
-  };
+  const data = TIMEFRAME_DATA[timeframe];
+  const maxCompleted = Math.max(...data.map(d => d.completed));
+  const totalCompleted = data.reduce((s, d) => s + d.completed, 0);
+  const totalBlocked = data.reduce((s, d) => s + d.blocked, 0);
+  const avgSentiment = (data.reduce((s, d) => s + d.sentiment, 0) / data.length).toFixed(1);
+  const totalXp = data.reduce((s, d) => s + d.xp, 0);
+  const standupRate = Math.round((MEMBERS_DATA.filter(m => m.standupConsistency >= 80).length / MEMBERS_DATA.length) * 100);
+  const avgReliability = Math.round(MEMBERS_DATA.reduce((s, m) => s + m.reliabilityScore, 0) / MEMBERS_DATA.length);
 
   const handleSendPraise = (name: string) => {
-    confetti({ particleCount: 70, spread: 70, origin: { y: 0.7 } });
     setPraiseSent(name);
     setTimeout(() => setPraiseSent(null), 3000);
   };
 
-  // SVG Chart Calculations for Velocity Curve
-  const maxCompleted = Math.max(...velocityData.map(d => d.completed), 10);
-  const chartHeight = 180;
-  const chartWidth = 700;
-  const paddingX = 30;
-  const paddingY = 25;
-
-  const getCoordinates = (index: number, val: number, max: number) => {
-    const x = paddingX + (index / (velocityData.length - 1)) * (chartWidth - paddingX * 2);
-    const y = chartHeight - paddingY - (val / max) * (chartHeight - paddingY * 2);
-    return { x, y };
-  };
-
-  // Generate SVG Path for Completed Quests
-  const pointsCompleted = velocityData.map((d, i) => getCoordinates(i, d.completed, maxCompleted));
-  const pathD = pointsCompleted.reduce((acc, p, i, arr) => {
-    if (i === 0) return `M ${p.x} ${p.y}`;
-    const prev = arr[i - 1];
-    const cpX1 = prev.x + (p.x - prev.x) / 2;
-    const cpX2 = cpX1;
-    return `${acc} C ${cpX1} ${prev.y}, ${cpX2} ${p.y}, ${p.x} ${p.y}`;
-  }, '');
-
-  // Closed area path for gradient
-  const areaD = `${pathD} L ${pointsCompleted[pointsCompleted.length - 1].x} ${chartHeight - paddingY} L ${pointsCompleted[0].x} ${chartHeight - paddingY} Z`;
-
-  // Circular gauge circumference helper
-  const renderRadialGauge = (score: number, color: string) => {
-    const radius = 38;
-    const circ = 2 * Math.PI * radius;
-    const strokeDash = (score / 100) * circ;
-    return (
-      <div className="relative w-24 h-24 flex items-center justify-center">
-        <svg className="w-full h-full transform -rotate-90">
-          <circle
-            cx="48"
-            cy="48"
-            r={radius}
-            stroke="currentColor"
-            strokeWidth="7"
-            className="text-zinc-100 dark:text-zinc-800"
-            fill="transparent"
-          />
-          <circle
-            cx="48"
-            cy="48"
-            r={radius}
-            stroke={color}
-            strokeWidth="7"
-            strokeDasharray={circ}
-            strokeDashoffset={circ - strokeDash}
-            strokeLinecap="round"
-            className="transition-all duration-700 ease-out"
-            fill="transparent"
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-base font-bold text-zinc-950 dark:text-white">{score}%</span>
-        </div>
-      </div>
-    );
-  };
-
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
-      
-      {/* Page Header with Timeframe and Recompute */}
-      <PageHeader
-        title="Performance & Burnout Intelligence"
-        subtitle="Sprint burnup curves, real-time burnout telemetry, and DeepSeek V4.1 Flash coaching recommendations."
-        action={
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Timeframe Selector Pills */}
-            <div className="flex items-center p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium">
-              {(['7d', '14d', '30d'] as const).map((tf) => (
+    <div className="min-h-screen bg-zinc-50/50 dark:bg-zinc-950">
+      {/* Page Header */}
+      <div className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-6 py-4">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
+              Performance Intelligence › Analytics
+            </p>
+            <h1 className="text-lg font-bold text-zinc-950 dark:text-white mt-0.5">
+              Team Velocity & Delivery Intelligence
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Timeframe selector */}
+            <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-lg p-0.5 gap-0.5">
+              {(['7d', '14d', '30d'] as const).map(tf => (
                 <button
                   key={tf}
-                  type="button"
                   onClick={() => setTimeframe(tf)}
-                  className={`px-3 py-1 rounded-lg transition-colors ${
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
                     timeframe === tf
-                      ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white font-semibold shadow-xs'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-sm'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
                   }`}
                 >
-                  {tf === '7d' ? '7 Days' : tf === '14d' ? 'Sprint 3 (14d)' : '30 Days'}
+                  {tf}
                 </button>
               ))}
             </div>
-
+            <button className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white text-xs font-semibold transition-colors">
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
             <button
-              type="button"
-              disabled={isRecomputing}
-              onClick={handleRecompute}
-              className="px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+              onClick={() => window.location.reload()}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRecomputing ? 'animate-spin' : ''}`} />
-              <span>{isRecomputing ? 'Processing...' : 'Recompute AI'}</span>
+              <RefreshCw className="w-3.5 h-3.5" />
+              Recompute
             </button>
           </div>
-        }
-      />
-
-      {/* 4 Interactive Executive KPI Cards with Mini Sparklines */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        
-        {/* KPI 1: Delivery Reliability */}
-        <div className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs mb-3">
-            <span className="font-semibold uppercase tracking-wider text-zinc-400">Delivery Reliability</span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
-            </span>
-          </div>
-          <div>
-            <div className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
-              91.0%
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                +3.2% vs sprint 2
-              </span>
-              <svg className="w-16 h-6 text-emerald-500 stroke-current fill-none stroke-2">
-                <path d="M 0 18 Q 8 16, 16 12 T 32 10 T 48 4 T 64 2" />
-              </svg>
-            </div>
-          </div>
         </div>
-
-        {/* KPI 2: Sprint Velocity Burnup */}
-        <div className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs mb-3">
-            <span className="font-semibold uppercase tracking-wider text-zinc-400">Sprint 3 Burnup</span>
-            <span className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-              <Zap className="w-4 h-4" />
-            </span>
-          </div>
-          <div>
-            <div className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
-              142 <span className="text-sm font-normal text-zinc-400">/ 160 SP</span>
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                88.7% on target
-              </span>
-              <div className="w-16 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
-                <div className="h-full bg-indigo-600 rounded-full" style={{ width: '88.7%' }} />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 3: Mean Time to Unblock (MTTU) */}
-        <div className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs mb-3">
-            <span className="font-semibold uppercase tracking-wider text-zinc-400">Mean Time to Unblock</span>
-            <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400">
-              <Clock className="w-4 h-4" />
-            </span>
-          </div>
-          <div>
-            <div className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
-              2.4 <span className="text-base font-normal text-zinc-400">hrs</span>
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                -58% vs last month
-              </span>
-              <svg className="w-16 h-6 text-blue-500 stroke-current fill-none stroke-2">
-                <path d="M 0 4 Q 16 10, 32 14 T 64 20" />
-              </svg>
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 4: Burnout Early Warning Index */}
-        <div className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs mb-3">
-            <span className="font-semibold uppercase tracking-wider text-zinc-400">Burnout Watchlist</span>
-            <span className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="w-4 h-4" />
-            </span>
-          </div>
-          <div>
-            <div className="text-3xl font-bold tracking-tight text-amber-600 dark:text-amber-400 flex items-center gap-2">
-              1 Alert
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-            </div>
-            <div className="flex items-center justify-between mt-2 text-xs text-zinc-500">
-              <span>Rohan (API quota bottleneck)</span>
-              <span className="text-indigo-600 dark:text-indigo-400 font-semibold cursor-pointer" onClick={() => setSelectedMemberId('rohan')}>
-                Inspect →
-              </span>
-            </div>
-          </div>
-        </div>
-
       </div>
 
-      {/* MAJOR VISUALIZATION 1: Interactive Sprint Velocity & Burnup Area Chart */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 sm:p-7 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-100 dark:border-zinc-800">
-          <div>
-            <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-indigo-500" />
-              <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-                Sprint Velocity & Quests Completed Curve
-              </h3>
-            </div>
-            <p className="text-xs text-zinc-400 mt-1">
-              Daily engineering momentum vs blocker stalls across {timeframe === '7d' ? 'the past 7 days' : timeframe === '14d' ? 'Sprint 3' : 'the month'}.
-            </p>
-          </div>
+      <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
 
-          {/* Metric View Tabs */}
-          <div className="flex items-center gap-1.5">
-            <div className="flex items-center gap-4 text-xs font-medium text-zinc-500 pr-2">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
-                Quests Closed
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                Blocker Stalls
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* The SVG Canvas */}
-        <div className="relative w-full overflow-x-auto">
-          <div className="min-w-[640px]">
-            <svg
-              viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className="w-full h-56 overflow-visible"
-            >
-              <defs>
-                <linearGradient id="velocityGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#6366f1" stopOpacity="0.35" />
-                  <stop offset="100%" stopColor="#6366f1" stopOpacity="0.00" />
-                </linearGradient>
-              </defs>
-
-              {/* Grid Lines */}
-              {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
-                const y = paddingY + ratio * (chartHeight - paddingY * 2);
-                return (
-                  <g key={i}>
-                    <line
-                      x1={paddingX}
-                      y1={y}
-                      x2={chartWidth - paddingX}
-                      y2={y}
-                      stroke="currentColor"
-                      strokeDasharray="4 4"
-                      className="text-zinc-100 dark:text-zinc-800/80"
-                    />
-                    <text
-                      x={paddingX - 8}
-                      y={y + 3}
-                      textAnchor="end"
-                      className="text-[9px] fill-zinc-400 font-mono"
-                    >
-                      {Math.round((1 - ratio) * maxCompleted)}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Gradient Area */}
-              <path d={areaD} fill="url(#velocityGradient)" />
-
-              {/* Main Line */}
-              <path
-                d={pathD}
-                fill="none"
-                stroke="#6366f1"
-                strokeWidth="3"
-                strokeLinecap="round"
-                className="transition-all duration-300"
-              />
-
-              {/* Data Points */}
-              {velocityData.map((d, i) => {
-                const { x, y } = getCoordinates(i, d.completed, maxCompleted);
-                const hasBlocker = d.blocked > 0;
-                const isHovered = hoveredPoint?.date === d.date;
-
-                return (
-                  <g key={i} className="cursor-pointer">
-                    {/* Interactive Column hit area */}
-                    <rect
-                      x={x - 14}
-                      y={0}
-                      width={28}
-                      height={chartHeight}
-                      fill="transparent"
-                      onMouseEnter={() => setHoveredPoint(d)}
-                      onMouseLeave={() => setHoveredPoint(null)}
-                    />
-
-                    {/* Blocker Marker if any */}
-                    {hasBlocker && (
-                      <circle
-                        cx={x}
-                        cy={y}
-                        r={isHovered ? 7 : 5}
-                        fill="#ef4444"
-                        className="transition-all duration-150 animate-pulse"
-                      />
-                    )}
-
-                    {/* Quests Point Circle */}
-                    <circle
-                      cx={x}
-                      cy={y}
-                      r={isHovered ? 6 : 4}
-                      fill={hasBlocker ? '#ef4444' : '#6366f1'}
-                      stroke="white"
-                      strokeWidth="2"
-                      className="dark:stroke-zinc-900 transition-all duration-150"
-                    />
-
-                    {/* X-Axis Date Labels */}
-                    <text
-                      x={x}
-                      y={chartHeight - 6}
-                      textAnchor="middle"
-                      className={`text-[10px] font-mono transition-colors ${
-                        isHovered ? 'fill-indigo-600 dark:fill-indigo-400 font-bold' : 'fill-zinc-400'
-                      }`}
-                    >
-                      {d.day}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-
-            {/* Interactive Floating Tooltip */}
-            {hoveredPoint && (
-              <div className="mt-3 p-3.5 rounded-2xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xl flex items-center justify-between text-xs animate-in fade-in duration-200">
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-sm">{hoveredPoint.date} ({hoveredPoint.day})</span>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-400 dark:text-indigo-600 font-mono text-[11px] font-bold">
-                    +{hoveredPoint.xp} XP Minted
-                  </span>
+        {/* KPI Metric Strip */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[
+            {
+              label: 'Team Velocity Index',
+              value: totalCompleted,
+              unit: 'tasks',
+              delta: '+14%',
+              up: true,
+              icon: <Zap className="w-4 h-4 text-indigo-500" />,
+              accent: 'bg-indigo-500',
+            },
+            {
+              label: 'Avg Delivery Reliability',
+              value: `${avgReliability}%`,
+              unit: '',
+              delta: '+3pp',
+              up: true,
+              icon: <ShieldCheck className="w-4 h-4 text-emerald-500" />,
+              accent: 'bg-emerald-500',
+            },
+            {
+              label: 'Active Blockers',
+              value: totalBlocked,
+              unit: 'incidents',
+              delta: '-2 vs prior',
+              up: false,
+              icon: <AlertTriangle className="w-4 h-4 text-rose-500" />,
+              accent: 'bg-rose-500',
+              invertDelta: true,
+            },
+            {
+              label: 'Standup Adherence Rate',
+              value: `${standupRate}%`,
+              unit: '',
+              delta: 'Stable',
+              up: true,
+              icon: <Activity className="w-4 h-4 text-amber-500" />,
+              accent: 'bg-amber-500',
+            },
+          ].map((kpi) => (
+            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 overflow-hidden">
+              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
+              <div className="pl-2">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
+                  {kpi.icon}
                 </div>
-                <div className="flex items-center gap-4">
-                  <span className="text-emerald-400 dark:text-emerald-600 font-bold">
-                    ✓ {hoveredPoint.completed} Quests Closed
-                  </span>
-                  {hoveredPoint.blocked > 0 ? (
-                    <span className="text-rose-400 dark:text-rose-600 font-bold">
-                      ⚠️ {hoveredPoint.blocked} Blocker Reported
-                    </span>
+                <p className="text-3xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+                  {kpi.value}
+                  {kpi.unit && <span className="text-sm font-medium text-zinc-400 ml-1">{kpi.unit}</span>}
+                </p>
+                <div className="mt-1 flex items-center gap-1">
+                  {(kpi.invertDelta ? !kpi.up : kpi.up) ? (
+                    <TrendingUp className="w-3 h-3 text-emerald-500" />
                   ) : (
-                    <span className="text-zinc-400 text-[11px]">Zero Blockers</span>
+                    <TrendingDown className="w-3 h-3 text-rose-500" />
                   )}
-                  <span className="text-zinc-400 text-[11px]">
-                    Team Morale: {hoveredPoint.sentiment}/10
+                  <span className={`text-xs font-semibold ${(kpi.invertDelta ? !kpi.up : kpi.up) ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    {kpi.delta}
                   </span>
+                  <span className="text-xs text-zinc-400">vs prior period</span>
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          ))}
         </div>
 
-      </div>
+        {/* Chart + Sentiment Row */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
 
-      {/* MAJOR VISUALIZATION 2 & 3: Burnout Radar Scatter Matrix + Domain Distribution */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
-        {/* Left: Burnout Sentinel Radar (7 Cols) */}
-        <div className="lg:col-span-7 bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
-            <div>
-              <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                <span>Team Burnout Risk Matrix</span>
-              </h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Workload Volume vs Blocker Resolution Latency vs Daily Sentiment.
-              </p>
+          {/* Velocity Bar Chart */}
+          <div className="lg:col-span-2 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Delivery Throughput</p>
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white mt-0.5">Completed vs Blocked · {timeframe}</h3>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-zinc-500">
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block" />Completed</span>
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-400 inline-block" />Blocked</span>
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-[10px] font-medium text-zinc-400">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Safe Zone</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Watch Zone</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> Hazard Zone</span>
+            {/* SVG Bar Chart */}
+            <div className="relative">
+              <svg width="100%" viewBox={`0 0 ${data.length * 48} 120`} preserveAspectRatio="none" className="overflow-visible">
+                {data.map((d, i) => {
+                  const barH = maxCompleted > 0 ? (d.completed / maxCompleted) * 90 : 0;
+                  const blockH = maxCompleted > 0 ? (d.blocked / maxCompleted) * 90 : 0;
+                  const x = i * 48;
+                  return (
+                    <g key={i}>
+                      {/* Completed bar */}
+                      <rect
+                        x={x + 4}
+                        y={100 - barH}
+                        width={18}
+                        height={barH}
+                        rx={3}
+                        className="fill-indigo-500"
+                        opacity={0.9}
+                      />
+                      {/* Blocked bar */}
+                      <rect
+                        x={x + 26}
+                        y={100 - blockH}
+                        width={18}
+                        height={blockH}
+                        rx={3}
+                        className="fill-rose-400"
+                        opacity={0.85}
+                      />
+                      {/* Day label */}
+                      <text
+                        x={x + 24}
+                        y={115}
+                        textAnchor="middle"
+                        className="fill-zinc-400 dark:fill-zinc-500"
+                        style={{ fontSize: 9, fontFamily: 'inherit' }}
+                      >
+                        {d.day}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
           </div>
 
-          {/* Interactive Matrix Plot Canvas */}
-          <div className="relative h-64 rounded-2xl bg-zinc-50/70 dark:bg-zinc-950/50 border border-zinc-200/80 dark:border-zinc-800/80 p-4 flex flex-col justify-between overflow-hidden">
-            
-            {/* Visual Zone Backgrounds */}
-            <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 opacity-30 pointer-events-none">
-              <div className="bg-emerald-500/10 border-r border-b border-zinc-200 dark:border-zinc-800" />
-              <div className="bg-amber-500/10 border-b border-zinc-200 dark:border-zinc-800" />
-              <div className="bg-blue-500/10 border-r border-zinc-200 dark:border-zinc-800" />
-              <div className="bg-rose-500/10" />
-            </div>
-
-            {/* Matrix Labels */}
-            <div className="relative z-10 flex justify-between text-[10px] font-mono text-zinc-400">
-              <span>High Workload</span>
-              <span>Stalled Latency</span>
-            </div>
-
-            {/* Plotted Engineers */}
-            <div className="relative z-10 h-full w-full">
-              {/* Rohan Sharma (High workload + Quota Latency -> Yellow Zone) */}
-              <div
-                onClick={() => setSelectedMemberId('rohan')}
-                className={`absolute transition-all cursor-pointer group ${
-                  selectedMemberId === 'rohan' ? 'scale-110 z-20' : 'z-10'
-                }`}
-                style={{ top: '35%', left: '68%' }}
-              >
-                <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 border-2 border-amber-500 p-1.5 rounded-full shadow-lg">
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-[10px]">
-                    RS
-                  </div>
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white pr-2">
-                    Rohan (4.1h)
-                  </span>
-                </div>
-                <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold text-center mt-1">
-                  ⚠️ Burnout Watch
-                </div>
+          {/* Sentiment & XP Summary */}
+          <div className="flex flex-col gap-4">
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5 flex-1">
+              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-3">Sentiment Pulse</p>
+              <div className="flex items-end gap-2">
+                <span className="text-4xl font-bold tabular-nums text-zinc-950 dark:text-white">{avgSentiment}</span>
+                <span className="text-sm text-zinc-400 mb-1">/ 10</span>
               </div>
-
-              {/* Ananya Verma (High volume + Ultra Low Latency -> Green Safe Zone) */}
-              <div
-                onClick={() => setSelectedMemberId('ananya')}
-                className={`absolute transition-all cursor-pointer group ${
-                  selectedMemberId === 'ananya' ? 'scale-110 z-20' : 'z-10'
-                }`}
-                style={{ top: '22%', left: '20%' }}
-              >
-                <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 border-2 border-emerald-500 p-1.5 rounded-full shadow-lg">
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-purple-500 to-pink-600 text-white flex items-center justify-center font-bold text-[10px]">
-                    AV
-                  </div>
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white pr-2">
-                    Ananya (1.2h)
-                  </span>
-                </div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold text-center mt-1">
-                  🟢 High Velocity
-                </div>
-              </div>
-
-              {/* Devansh Kulkarni (Moderate Volume + Moderate Latency -> Green Zone) */}
-              <div
-                onClick={() => setSelectedMemberId('devansh')}
-                className={`absolute transition-all cursor-pointer group ${
-                  selectedMemberId === 'devansh' ? 'scale-110 z-20' : 'z-10'
-                }`}
-                style={{ top: '65%', left: '38%' }}
-              >
-                <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 border-2 border-emerald-500 p-1.5 rounded-full shadow-lg">
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center font-bold text-[10px]">
-                    DK
-                  </div>
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white pr-2">
-                    Devansh (2.8h)
-                  </span>
-                </div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold text-center mt-1">
-                  🟢 Balanced
-                </div>
-              </div>
-            </div>
-
-            <div className="relative z-10 flex justify-between text-[10px] font-mono text-zinc-400">
-              <span>← Fast Unblocking (0h)</span>
-              <span>Slow Resolution (12h+) →</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Quest Domain Distribution (5 Cols) */}
-        <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
-          <div className="pb-3 border-b border-zinc-100 dark:border-zinc-800">
-            <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-              <Layers className="w-4 h-4 text-indigo-500" />
-              <span>Technology & Task Distribution</span>
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              XP and sprint effort allocation by architecture tier.
-            </p>
-          </div>
-
-          {/* Segmented Progress Bar */}
-          <div className="space-y-2">
-            <div className="h-4 w-full rounded-full overflow-hidden flex bg-zinc-100 dark:bg-zinc-800">
-              {CATEGORIES_DATA.map((cat, i) => (
+              <div className="mt-3 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
                 <div
-                  key={i}
-                  style={{ width: `${cat.share}%`, backgroundColor: cat.color }}
-                  title={`${cat.name}: ${cat.share}%`}
-                  className="h-full transition-all hover:opacity-80"
+                  className="h-full bg-gradient-to-r from-emerald-400 to-indigo-500 rounded-full"
+                  style={{ width: `${(parseFloat(avgSentiment) / 10) * 100}%` }}
                 />
-              ))}
+              </div>
+              <p className="text-xs text-zinc-500 mt-2">Avg daily morale score from standup sentiment analysis</p>
+            </div>
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5 flex-1">
+              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-3">XP Generated</p>
+              <div className="flex items-end gap-2">
+                <span className="text-4xl font-bold tabular-nums text-zinc-950 dark:text-white">{totalXp.toLocaleString()}</span>
+                <span className="text-sm text-zinc-400 mb-1">pts</span>
+              </div>
+              <div className="flex items-center gap-1 mt-2">
+                <Flame className="w-3.5 h-3.5 text-amber-500" />
+                <span className="text-xs text-zinc-500">Across all engineers this period</span>
+              </div>
             </div>
           </div>
+        </div>
 
-          {/* Breakdown Rows */}
-          <div className="space-y-3 pt-2">
-            {CATEGORIES_DATA.map((cat, i) => (
-              <div
-                key={i}
-                className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: cat.color }}
-                  />
-                  <div>
-                    <span className="font-semibold text-zinc-900 dark:text-white block">
-                      {cat.name}
-                    </span>
-                    <span className="text-[10px] text-zinc-400">
-                      {cat.xp} XP generated
-                    </span>
-                  </div>
-                </div>
+        {/* Member Performance Intelligence Table */}
+        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+          <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Engineer Performance</p>
+              <h3 className="text-sm font-bold text-zinc-950 dark:text-white mt-0.5">Individual Delivery Intelligence</h3>
+            </div>
+            <span className="text-xs text-zinc-400 font-medium">Click row to drill down</span>
+          </div>
 
-                <span className="text-sm font-bold font-mono text-zinc-900 dark:text-white">
-                  {cat.share}%
-                </span>
-              </div>
-            ))}
+          {/* Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/40">
+                  <th className="text-left px-5 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-48">Engineer</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Reliability</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Standup %</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Arch Score</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Blocker TTR</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Burnout Risk</th>
+                  <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">XP</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {MEMBERS_DATA.map((member) => (
+                  <tr
+                    key={member.id}
+                    onClick={() => setSelectedMember(member)}
+                    className={`cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50 ${
+                      selectedMember.id === member.id ? 'bg-indigo-50/50 dark:bg-indigo-500/5' : ''
+                    } ${member.burnoutRisk === 'High' ? 'border-l-2 border-l-rose-400' : ''}`}
+                  >
+                    <td className="px-5 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-7 h-7 rounded-full bg-gradient-to-br ${member.avatarColor} flex items-center justify-center text-white font-bold text-[10px] shrink-0`}>
+                          {member.initials}
+                        </div>
+                        <div>
+                          <p className="font-semibold text-zinc-900 dark:text-white">{member.name}</p>
+                          <p className="text-zinc-400 text-[10px]">{member.role.split(' ').slice(0, 3).join(' ')}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="w-16 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${member.reliabilityScore >= 90 ? 'bg-emerald-500' : member.reliabilityScore >= 75 ? 'bg-amber-500' : 'bg-rose-500'}`}
+                            style={{ width: `${member.reliabilityScore}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-zinc-700 dark:text-zinc-300">{member.reliabilityScore}%</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="w-16 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${member.standupConsistency >= 90 ? 'bg-emerald-500' : member.standupConsistency >= 75 ? 'bg-amber-500' : 'bg-rose-500'}`}
+                            style={{ width: `${member.standupConsistency}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-zinc-700 dark:text-zinc-300">{member.standupConsistency}%</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-zinc-700 dark:text-zinc-300">{member.architectureScore}/100</td>
+                    <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400 font-mono">{member.blockerResolutionTime}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ${burnoutBadge(member.burnoutRisk)}`}>
+                        {member.burnoutRisk}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1">
+                        <Flame className="w-3 h-3 text-amber-500" />
+                        <span className="font-mono font-semibold text-zinc-900 dark:text-white">{member.xpTotal.toLocaleString()}</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
 
-      </div>
-
-      {/* MAJOR INTERACTIVE SECTION: Individual Engineer Deep Dive & AI Coaching */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 sm:p-8 shadow-sm space-y-6">
-        
-        {/* Selector Tabs for Teammates */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-zinc-100 dark:border-zinc-800">
-          <div>
-            <h3 className="text-base font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-500" />
-              <span>Interactive Engineer Diagnostic Hub</span>
-            </h3>
-            <p className="text-xs text-zinc-400 mt-1">
-              Select an engineer to view real-time radial completion gauges, blocker root causes, and AI 1-on-1 coaching cards.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto p-1 bg-zinc-100 dark:bg-zinc-800 rounded-2xl">
-            {MEMBERS_DATA.map(m => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSelectedMemberId(m.id)}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-                  selectedMemberId === m.id
-                    ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-              >
-                <div className={`w-5 h-5 rounded-full bg-gradient-to-br ${m.avatarColor} text-white flex items-center justify-center text-[9px] font-bold`}>
-                  {m.initials}
-                </div>
-                <span>{m.name.split(' ')[0]}</span>
-                {m.burnoutRisk === 'Medium' && (
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Selected Member Diagnostic View */}
-        <div className="space-y-6">
-          
-          {/* Profile Header & Stats */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800">
-            <div className="flex items-center gap-4">
-              <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${selectedMember.avatarColor} text-white flex items-center justify-center font-bold text-xl shadow-md shrink-0`}>
+        {/* Selected Member Deep-Dive */}
+        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+          <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${selectedMember.avatarColor} flex items-center justify-center text-white font-bold text-sm`}>
                 {selectedMember.initials}
               </div>
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="text-base font-bold text-zinc-950 dark:text-white">
-                    {selectedMember.name}
-                  </h4>
-                  <Badge color={selectedMember.burnoutRisk === 'Low' ? 'emerald' : 'yellow'}>
-                    {selectedMember.burnoutRisk === 'Low' ? '🟢 Low Burnout Risk' : '🟡 Burnout Watch'}
-                  </Badge>
-                </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  {selectedMember.role} • {selectedMember.level}
-                </p>
+                <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Engineer Deep-Dive</p>
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white">{selectedMember.name} · {selectedMember.role}</h3>
               </div>
             </div>
-
-            {/* Quick Counters */}
-            <div className="flex items-center gap-5 text-xs">
-              <div>
-                <span className="text-[10px] text-zinc-400 block uppercase font-semibold">Total XP</span>
-                <span className="font-mono font-bold text-amber-500 text-sm">
-                  {selectedMember.xpTotal.toLocaleString()} XP
-                </span>
-              </div>
-              <div className="h-8 w-px bg-zinc-200 dark:bg-zinc-800" />
-              <div>
-                <span className="text-[10px] text-zinc-400 block uppercase font-semibold">Standup Streak</span>
-                <span className="font-bold text-rose-500 text-sm">
-                  {selectedMember.streakDays} Days 🔥
-                </span>
-              </div>
-              <div className="h-8 w-px bg-zinc-200 dark:bg-zinc-800" />
-              <div>
-                <span className="text-[10px] text-zinc-400 block uppercase font-semibold">MTTU</span>
-                <span className="font-bold text-zinc-900 dark:text-white text-sm">
-                  {selectedMember.blockerResolutionTime}
-                </span>
-              </div>
-            </div>
+            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold uppercase tracking-wider ring-1 ${burnoutBadge(selectedMember.burnoutRisk)}`}>
+              Burnout Risk: {selectedMember.burnoutRisk}
+            </span>
           </div>
 
-          {/* 3 Circular Radial Progress Gauges */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            
-            {/* Gauge 1: Reliability */}
-            <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center flex flex-col items-center justify-center">
-              {renderRadialGauge(selectedMember.reliabilityScore, '#10b981')}
-              <h5 className="text-xs font-bold text-zinc-900 dark:text-white mt-2">
-                On-Time Delivery Reliability
-              </h5>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                {selectedMember.reliabilityScore >= 90 ? 'Consistently ahead of ETA' : 'Pacing with minor buffer needed'}
-              </p>
-            </div>
-
-            {/* Gauge 2: Consistency */}
-            <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center flex flex-col items-center justify-center">
-              {renderRadialGauge(selectedMember.standupConsistency, '#6366f1')}
-              <h5 className="text-xs font-bold text-zinc-900 dark:text-white mt-2">
-                Daily Standup Consistency
-              </h5>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                {selectedMember.standupConsistency >= 90 ? 'Flawless daily reporting habit' : '2 missed updates this cycle'}
-              </p>
-            </div>
-
-            {/* Gauge 3: Architecture Quality */}
-            <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center flex flex-col items-center justify-center">
-              {renderRadialGauge(selectedMember.architectureScore, '#38bdf8')}
-              <h5 className="text-xs font-bold text-zinc-900 dark:text-white mt-2">
-                Code & Security Score
-              </h5>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                Branch coverage & CWE-1236 compliance
-              </p>
-            </div>
-
-          </div>
-
-          {/* Active Blocker Alert Banner (If present) */}
-          {selectedMember.recentBlocker && selectedMember.burnoutRisk === 'Medium' && (
-            <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-800 dark:text-rose-300 flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-                <div>
-                  <span className="font-bold block">Active Critical Bottleneck:</span>
-                  <p className="mt-0.5">{selectedMember.recentBlocker}</p>
+          <div className="p-5 grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Score ledger */}
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Performance Ledger</p>
+              {[
+                { label: 'Delivery Reliability', value: selectedMember.reliabilityScore, unit: '%' },
+                { label: 'Standup Consistency', value: selectedMember.standupConsistency, unit: '%' },
+                { label: 'Architecture Score', value: selectedMember.architectureScore, unit: '/100' },
+              ].map(metric => (
+                <div key={metric.label}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-zinc-500">{metric.label}</span>
+                    <span className="text-xs font-mono font-bold text-zinc-900 dark:text-white">{metric.value}{metric.unit}</span>
+                  </div>
+                  <div className="h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        metric.value >= 90 ? 'bg-emerald-500' : metric.value >= 75 ? 'bg-amber-500' : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${metric.value}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/app/meetings')}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs shrink-0 flex items-center gap-1 shadow-xs"
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>Schedule Resolution</span>
-              </button>
-            </div>
-          )}
-
-          {/* AI 1-on-1 Coaching Card & Action Buttons */}
-          <div className="p-6 rounded-3xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-500/20 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-indigo-100 dark:border-indigo-500/20">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-500" />
-                <h4 className="text-sm font-bold text-indigo-950 dark:text-indigo-200">
-                  DeepSeek V4.1 Flash Coaching Card for Leadership
-                </h4>
-              </div>
-              <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
-                Updated Daily via DeepSeek Sentinel
-              </span>
-            </div>
-
-            <ul className="space-y-2 text-xs text-zinc-700 dark:text-zinc-300">
-              {selectedMember.aiFeedback.map((point, idx) => (
-                <li key={idx} className="flex items-start gap-2.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
-                  <span className="leading-relaxed">{point}</span>
-                </li>
               ))}
-            </ul>
+              <div className="pt-2 grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
+                  <p className="text-zinc-400 text-[10px] uppercase tracking-wider">XP Total</p>
+                  <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.xpTotal.toLocaleString()}</p>
+                </div>
+                <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
+                  <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Day Streak</p>
+                  <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.streakDays}d 🔥</p>
+                </div>
+                <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
+                  <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Tasks Done</p>
+                  <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.completedTasks}</p>
+                </div>
+                <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
+                  <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Blocker TTR</p>
+                  <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.blockerResolutionTime}</p>
+                </div>
+              </div>
+            </div>
 
-            {/* Direct 1-on-1 Action Buttons */}
-            <div className="pt-3 border-t border-indigo-100 dark:border-indigo-500/20 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+            {/* AI Coaching Card */}
+            <div className="lg:col-span-2 space-y-4">
+              {selectedMember.recentBlocker && (
+                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 flex items-start gap-3">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold text-rose-800 dark:text-rose-300">Active Blocker</p>
+                    <p className="text-xs text-rose-700 dark:text-rose-400 mt-0.5">{selectedMember.recentBlocker}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/app/meetings')}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0 flex items-center gap-1 transition-colors"
+                  >
+                    <Video className="w-3 h-3" />
+                    Resolve
+                  </button>
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-500/20">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-500" />
+                    <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">Questo Leadership Agent · Performance Intelligence</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-indigo-500 dark:text-indigo-400">Synthesized Daily</span>
+                </div>
+                <ul className="space-y-2">
+                  {selectedMember.aiFeedback.map((point, idx) => (
+                    <li key={idx} className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
+                      <span className="leading-relaxed">{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => navigate('/app/meetings')}
-                  className="px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 >
                   <Video className="w-3.5 h-3.5" />
-                  <span>Schedule 1-on-1 Google Meet</span>
+                  Schedule 1-on-1 Meet
                 </button>
-
                 <button
                   type="button"
                   onClick={() => handleSendPraise(selectedMember.name)}
-                  className="px-4 py-2 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-amber-400 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 >
                   <Award className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Award +50 Bonus XP</span>
+                  Award +50 Bonus XP
                 </button>
-
                 <button
                   type="button"
                   onClick={() => navigate('/app/leaves')}
-                  className="px-4 py-2 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Freeze Streak for Exam</span>
+                  Freeze Streak
                 </button>
+                {praiseSent && (
+                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400 animate-pulse">
+                    🎉 +50 XP awarded to {praiseSent}!
+                  </span>
+                )}
               </div>
-
-              {praiseSent && (
-                <span className="text-xs font-bold text-amber-600 dark:text-amber-400 animate-in fade-in">
-                  🎉 +50 Bonus XP awarded to {praiseSent}!
-                </span>
-              )}
             </div>
           </div>
-
         </div>
 
       </div>
-
     </div>
   );
 };

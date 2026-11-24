@@ -91,7 +91,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox, onSubmitEod }) => {
 
       {/* Subhead (ADPList Style: text-lg to text-xl, warm gray, max-w-2xl) */}
       <p className="mt-5 text-lg sm:text-xl text-zinc-600 dark:text-zinc-300 font-normal leading-relaxed max-w-2xl mx-auto">
-        Turn daily blocker chaos into forward momentum. Deconstruct milestones with Gemini 2.5 Flash, resolve engineering hurdles, and automate ops across your entire workspace.
+        Turn daily blocker chaos into forward momentum. Deconstruct milestones with our Autonomous Agent, resolve engineering hurdles, and automate ops across your entire workspace.
       </p>
 
       {/* Primary Action Buttons (ADPList Pill Button Sizing) */}
@@ -117,7 +117,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox, onSubmitEod }) => {
 
       {/* Micro Info Text */}
       <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-        Includes instant Gemini Sentinel triage • Zero setup required • Free for teams
+        Includes instant Sentinel Agent triage • Zero setup required • Free for teams
       </p>
 
       {/* Domain Category Filter Pills (ADPList Style) */}
@@ -167,7 +167,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox, onSubmitEod }) => {
                 Get unstuck on technical hurdles
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Priorities, dependency bottlenecks, and "what should I do next?" — surfaced instantly to the CTO with Gemini 2.5 sentiment scoring.
+                Priorities, dependency bottlenecks, and "what should I do next?" — surfaced instantly to the CTO with our Sentinel Agent sentiment scoring.
               </p>
             </div>
 
@@ -213,7 +213,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox, onSubmitEod }) => {
                 Level up engineering craft
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Sharpen delivery with 1-on-1 Google Meet syncs, 7-day velocity telemetry, and continuous AI coaching assessments.
+                Sharpen delivery with 1-on-1 Google Meet syncs, 7-day velocity telemetry, and continuous Agent coaching assessments.
               </p>
             </div>
 

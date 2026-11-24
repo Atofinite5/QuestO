@@ -17,7 +17,7 @@ export const FeatureShowcase: React.FC = () => {
           Built for Velocity, Concurrency & Security
         </h2>
         <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-300 mt-4 leading-relaxed">
-          Questo combines serverless Google Apps Script, Gemini 2.5 Flash thinking heuristics, and n8n pipelines into an enterprise operational engine.
+          Questo combines serverless Google Apps Script, our Autonomous Sentinel Agent, and n8n pipelines into an enterprise operational engine.
         </p>
       </div>
 
@@ -36,10 +36,10 @@ export const FeatureShowcase: React.FC = () => {
                 Autonomous Triage
               </span>
               <h3 className="text-2xl font-bold text-zinc-950 dark:text-white mt-1 mb-3">
-                Gemini 2.5 Flash Thinking Sentinel
+                Our Autonomous Sentinel Agent
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-xl">
-                Every intern daily report is synthesized within 15ms. Gemini extracts latent roadblocks, scores sentiment, evaluates technical blockers, and suggests exact operational directives directly to the CTO.
+                Every intern daily report is synthesized within 15ms. Our Sentinel Agent extracts latent roadblocks, scores sentiment, evaluates technical blockers, and suggests exact operational directives directly to the CTO.
               </p>
             </div>
 

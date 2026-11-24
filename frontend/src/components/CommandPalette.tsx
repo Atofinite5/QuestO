@@ -61,7 +61,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     {
       id: 'analytics',
       title: 'Team Velocity & Coaching Radar',
-      subtitle: 'Inspect delivery reliability, MTTR, streaks, and AI coaching',
+      subtitle: 'Inspect delivery reliability, MTTR, streaks, and Agent coaching',
       icon: Award,
       category: 'Navigation',
       action: () => { onSelectTab('analytics'); onClose(); }

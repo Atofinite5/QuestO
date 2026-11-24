@@ -2,7 +2,7 @@
  * Questo Enterprise 2.0 — Shared Type Definitions
  */
 
-export type UserRole = 'CEO' | 'CTO' | 'TEAM_LEAD' | 'ENGINEER' | 'INTERN';
+export type UserRole = 'SUPER_ADMIN' | 'CEO' | 'CTO' | 'TEAM_LEAD' | 'ENGINEER' | 'INTERN';
 
 export interface User {
   id: string;

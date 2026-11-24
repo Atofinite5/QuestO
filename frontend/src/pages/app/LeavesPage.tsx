@@ -9,6 +9,7 @@ import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
+import { PERMISSIONS } from '../../lib/permissions';
 
 export const LeavesPage: React.FC = () => {
   const { user } = useAuth();
@@ -158,9 +159,9 @@ export const LeavesPage: React.FC = () => {
               </div>
 
               {item.status === 'Pending' && (
-                user?.role === 'INTERN' ? (
+                !PERMISSIONS.canApproveLeaves(user?.role) ? (
                   <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-500/20">
-                    Pending review by CTO & Leads
+                    Pending review by Manager & Leadership
                   </span>
                 ) : (
                   <div className="flex items-center gap-2">

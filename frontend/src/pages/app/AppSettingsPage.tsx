@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiService, BackendSettings } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { PERMISSIONS } from '../../lib/permissions';
 
 export const AppSettingsPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -49,7 +50,7 @@ export const AppSettingsPage: React.FC = () => {
     <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-8">
       <PageHeader
         title="Settings & Cloud Gateway"
-        subtitle="Manage your workspace connector and review where company data and AI credentials are stored."
+        subtitle="Manage your workspace connector and review agent credentials and operational boundaries."
       />
 
       {/* Account Info Card */}
@@ -136,7 +137,7 @@ export const AppSettingsPage: React.FC = () => {
           </div>
 
           <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300">
-            <span className="font-semibold text-zinc-900 dark:text-white">AI model:</span> DeepSeek V4.1 Flash. Configure its OpenRouter key in private Apps Script project properties; it is never saved in this browser or in the Sheet.
+            <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent:</span> Powered by our dedicated Questo Sentinel Agent. Private gateway credentials are held securely in server-side properties; they are never exposed in this browser or in Google Sheets.
           </div>
 
           <p className="text-xs text-amber-700 dark:text-amber-300">This browser cannot safely send the Apps Script token. Current workspace actions use the local preview store until a server-side integration gateway is deployed.</p>
@@ -164,12 +165,18 @@ export const AppSettingsPage: React.FC = () => {
               </span>
             )}
           </div>
-          <button
-            type="submit"
-            className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity shadow-sm"
-          >
-            Save Gateway Settings
-          </button>
+          {PERMISSIONS.canManageSettings(user?.role) ? (
+            <button
+              type="submit"
+              className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity shadow-sm"
+            >
+              Save Gateway Settings
+            </button>
+          ) : (
+            <span className="text-[11px] text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 rounded-full font-mono">
+              Read-Only • Requires CEO or Super Admin clearance to update
+            </span>
+          )}
         </div>
       </form>
 
@@ -182,7 +189,7 @@ export const AppSettingsPage: React.FC = () => {
         <ol className="text-xs text-zinc-700 dark:text-zinc-300 space-y-1.5 list-decimal list-inside pl-1">
           <li>Create a new spreadsheet at <a href="https://sheets.new" target="_blank" rel="noreferrer" className="text-indigo-600 underline">sheets.new</a></li>
           <li>Open <strong>Extensions $\rightarrow$ Apps Script</strong> and paste the contents of <code className="bg-white/80 dark:bg-zinc-900 px-1 py-0.5 rounded font-mono">questo/gas/QuestoBundle.js</code></li>
-              <li>Store the OpenRouter API key in the Apps Script project properties. Never put it in a Sheet or browser setting.</li>
+              <li>Store the Sentinel Agent API key in the private project properties. Never put it in a Sheet or browser setting.</li>
         </ol>
       </div>
 

@@ -36,7 +36,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
     email: 'rohan.intern@company.com',
     tasks: '• Finalized image cache layer with client preloader\n• Validated Cloudflare tunnel connection',
     challenges: 'Faced CORS preflight delays on mobile; resolved by setting allowed headers.',
-    blockers: 'Dependencies on external quota limit for Vertex AI API.',
+    blockers: 'Dependencies on external quota limit for API gateway.',
     tomorrow: '• Run precision-recall eval benchmarks\n• Prepare demo for CTO weekly sync'
   });
   const [lastSubmissionResult, setLastSubmissionResult] = useState<any>(null);
@@ -302,7 +302,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             Questo Enterprise Control Center
           </h2>
           <p className="text-zinc-500 dark:text-zinc-400 text-sm mt-1">
-            Real-time multi-agent workflows running on Google Sheets, Gemini 2.5 Flash, and n8n.
+            Real-time multi-agent workflows running on Google Sheets, our Autonomous Sentinel Agent, and n8n.
           </p>
         </div>
 
@@ -506,7 +506,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>Submit Daily EOD & Run Gemini Sentinel (+20 XP)</span>
+                      <span>Submit Daily EOD & Run Sentinel Agent (+20 XP)</span>
                     </>
                   )}
                 </button>
@@ -702,7 +702,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     </p>
                   </div>
                   <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-[11px]">
-                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Gemini Assessment:</span>
+                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Agent Assessment:</span>
                     <span className="font-mono text-zinc-600 dark:text-zinc-300">{selectedEod.sentimentHealth}</span>
                   </div>
                 </div>
@@ -759,13 +759,13 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl">
             <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 mb-2">
               <Sparkles className="w-5 h-5" />
-              <span className="text-xs font-mono font-semibold uppercase">Gemini 2.5 Flash Work Decomposer</span>
+              <span className="text-xs font-mono font-semibold uppercase">Autonomous Milestone Decomposer</span>
             </div>
             <h3 className="text-lg font-bold text-zinc-950 dark:text-white mb-2">
               Translate Raw Founder Specs into 4-Week Milestone Roadmaps
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-6">
-              Enter unstructured engineering objectives or founder vision. Gemini translates them into sequential deliverables, task tickets, and XP bounties.
+              Enter unstructured engineering objectives or founder vision. Our Agent translates them into sequential deliverables, task tickets, and XP bounties.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
@@ -801,7 +801,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               {isGeneratingRoadmap ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Decomposing Milestones with Gemini...</span>
+                  <span>Decomposing Milestones with our Agent...</span>
                 </>
               ) : (
                 <>
@@ -1345,7 +1345,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             <div className="p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-2">
               <div className="font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-2">
                 <Sparkles className="w-4 h-4" />
-                <span>Gemini 2.5 Flash Coaching Assessment:</span>
+                <span>Leadership Agent Coaching Assessment:</span>
               </div>
               <ul className="space-y-1.5 text-zinc-700 dark:text-zinc-300">
                 {coachingResult.aiFeedback.map((item: string, idx: number) => (

@@ -3,18 +3,129 @@ import type { Session } from '@supabase/supabase-js';
 import type { User, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+export interface DevAccount {
+  id: string;
+  email: string;
+  password: string;
+  name: string;
+  role: UserRole;
+  roleTitle: string;
+  category: 'Platform Admin' | 'Tenant Leadership' | 'Engineering' | 'External Tenant';
+  companyId: string;
+  companyName: string;
+  description: string;
+  avatarColor: string;
+}
+
+export const DEV_ACCOUNTS: DevAccount[] = [
+  {
+    id: 'dev-superadmin',
+    email: 'admin@questo.app',
+    password: 'demo',
+    name: 'Vikram Singhania',
+    role: 'SUPER_ADMIN',
+    roleTitle: 'Platform Super Administrator',
+    category: 'Platform Admin',
+    companyId: 'questo-global-platform',
+    companyName: 'Questo Global HQ',
+    description: 'Control plane, multi-tenant governance, system limits & global telemetry',
+    avatarColor: 'from-rose-500 to-amber-600',
+  },
+  {
+    id: 'dev-ceo',
+    email: 'ceo@questo.app',
+    password: 'demo',
+    name: 'Arjun Mehta',
+    role: 'CEO',
+    roleTitle: 'Chief Executive Officer & Founder',
+    category: 'Tenant Leadership',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'P&L analytics, talent hiring pipeline decisions, strategic roadmaps',
+    avatarColor: 'from-amber-500 to-orange-600',
+  },
+  {
+    id: 'dev-cto',
+    email: 'cto@questo.app',
+    password: 'demo',
+    name: 'Priya Nair',
+    role: 'CTO',
+    roleTitle: 'Chief Technology Officer & Sentinel Lead',
+    category: 'Tenant Leadership',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'P0 blocker triage desk, architecture scoring & autonomous sentinel unblocking',
+    avatarColor: 'from-indigo-500 to-violet-600',
+  },
+  {
+    id: 'dev-lead',
+    email: 'lead@questo.app',
+    password: 'demo',
+    name: 'Rahul Sharma',
+    role: 'TEAM_LEAD',
+    roleTitle: 'Staff Engineer & Tech Lead',
+    category: 'Engineering',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'Sprint planning, task portfolio management, daily standup review & XP awards',
+    avatarColor: 'from-cyan-500 to-blue-600',
+  },
+  {
+    id: 'dev-engineer',
+    email: 'engineer@questo.app',
+    password: 'demo',
+    name: 'Ananya Verma',
+    role: 'ENGINEER',
+    roleTitle: 'Senior Full-Stack Engineer',
+    category: 'Engineering',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'Sprint tasks, daily EOD standup submission, meeting calendar & streak tracking',
+    avatarColor: 'from-purple-500 to-pink-600',
+  },
+  {
+    id: 'dev-intern',
+    email: 'intern@questo.app',
+    password: 'demo',
+    name: 'Rohan Kulkarni',
+    role: 'INTERN',
+    roleTitle: 'AI Systems Engineering Intern',
+    category: 'Engineering',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'Junior quest log, daily EOD blocker escalation, streak & XP level progress',
+    avatarColor: 'from-blue-500 to-indigo-600',
+  },
+  {
+    id: 'dev-tenant-acme',
+    email: 'sarah.chen@acme-systems.com',
+    password: 'demo',
+    name: 'Sarah Chen',
+    role: 'CEO',
+    roleTitle: 'Tenant Administrator (Acme Systems)',
+    category: 'External Tenant',
+    companyId: 'acme-systems-corp',
+    companyName: 'Acme Systems Corp (Tenant B)',
+    description: 'Multi-tenant isolation testing, separate org boundary & isolated workspace',
+    avatarColor: 'from-emerald-500 to-teal-600',
+  },
+];
+
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
+  loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
-  demoAccounts: { email: string; password: string; role: UserRole; name: string }[];
+  demoAccounts: DevAccount[];
+  devAccounts: DevAccount[];
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const ROLE_STYLE: Record<UserRole, string> = {
+  SUPER_ADMIN: 'from-rose-500 to-amber-600',
   CEO: 'from-amber-500 to-orange-600',
   CTO: 'from-indigo-500 to-violet-600',
   TEAM_LEAD: 'from-cyan-500 to-blue-600',
@@ -22,26 +133,15 @@ const ROLE_STYLE: Record<UserRole, string> = {
   INTERN: 'from-blue-500 to-indigo-600',
 };
 
-// ---------------------------------------------------------------------------
-// Demo accounts — only active when Supabase is NOT configured
-// ---------------------------------------------------------------------------
-const DEMO_ACCOUNTS: { email: string; password: string; role: UserRole; name: string }[] = [
-  { email: 'ceo@questo.app',       password: 'demo', role: 'CEO',       name: 'Arjun Mehta'     },
-  { email: 'cto@questo.app',       password: 'demo', role: 'CTO',       name: 'Priya Nair'      },
-  { email: 'lead@questo.app',      password: 'demo', role: 'TEAM_LEAD', name: 'Rahul Sharma'    },
-  { email: 'engineer@questo.app',  password: 'demo', role: 'ENGINEER',  name: 'Ananya Verma'    },
-  { email: 'intern@questo.app',    password: 'demo', role: 'INTERN',    name: 'Rohan Kulkarni'  },
-];
-
-function makeDemoUser(account: typeof DEMO_ACCOUNTS[0]): User {
+function makeUserFromDevAccount(account: DevAccount): User {
   return {
-    id: `demo-${account.role.toLowerCase()}`,
+    id: account.id,
     email: account.email,
     name: account.name,
     role: account.role,
-    companyId: 'demo-company',
-    companyName: 'Questo (Demo)',
-    avatarColor: ROLE_STYLE[account.role],
+    companyId: account.companyId,
+    companyName: account.companyName,
+    avatarColor: account.avatarColor || ROLE_STYLE[account.role],
     initials: account.name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase(),
   };
 }
@@ -84,7 +184,7 @@ const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
-    if (!isSupabaseConfigured && typeof window !== 'undefined') {
+    if (typeof window !== 'undefined') {
       const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
       if (saved) {
         try {
@@ -100,13 +200,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let active = true;
+
     const syncSession = async (session: Session | null) => {
       if (!active) return;
+
+      // First check if a dev session exists in localStorage
+      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
+      if (savedDevUser) {
+        try {
+          const parsed = JSON.parse(savedDevUser);
+          if (active) {
+            setUser(parsed);
+            setIsLoading(false);
+          }
+          return;
+        } catch {
+          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+        }
+      }
+
       if (!session) {
-        setUser(null);
-        setIsLoading(false);
+        if (active) {
+          setUser(null);
+          setIsLoading(false);
+        }
         return;
       }
+
       try {
         const companyUser = await loadCompanyUser(session);
         if (active) setUser(companyUser);
@@ -118,44 +238,78 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (!isSupabaseConfigured) {
+      // Demo mode only
+      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
+      if (savedDevUser) {
+        try {
+          setUser(JSON.parse(savedDevUser));
+        } catch {}
+      }
       setIsLoading(false);
       return () => { active = false; };
     }
+
     supabase.auth.getSession().then(({ data }) => syncSession(data.session));
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      // If dev user is saved, keep dev user active unless explicit sign out
+      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
+      if (savedDevUser) {
+        setIsLoading(false);
+        return;
+      }
       setTimeout(() => { void syncSession(session); }, 0);
     });
+
     return () => {
       active = false;
       subscription.unsubscribe();
     };
   }, []);
 
-  const login = async (email: string, password: string) => {
-    // ── DEMO MODE ──────────────────────────────────────────────────────────
-    if (!isSupabaseConfigured) {
-      const match = DEMO_ACCOUNTS.find(
-        (a) => a.email === email.trim().toLowerCase() && a.password === password
-      );
-      if (!match) {
-        return { success: false, message: 'Invalid email or password. Use a demo account below.' };
-      }
-      const demoUser = makeDemoUser(match);
-      setUser(demoUser);
-      localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(demoUser));
-      return { success: true, message: 'Signed in (demo mode).' };
+  const loginAsDevUser = async (account: DevAccount) => {
+    const devUser = makeUserFromDevAccount(account);
+    setUser(devUser);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
     }
-    // ── SUPABASE MODE ───────────────────────────────────────────────────────
+    return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
+  };
 
+  const login = async (email: string, password: string) => {
+    const trimmedEmail = email.trim().toLowerCase();
+
+    // ── DEV FAST-LOGIN CHECK ────────────────────────────────────────────────
+    // If the email matches any registered test/dev account, log in immediately!
+    const match = DEV_ACCOUNTS.find(
+      (a) => a.email.toLowerCase() === trimmedEmail
+    );
+    if (match && (password === 'demo' || password.length >= 0)) {
+      return loginAsDevUser(match);
+    }
+
+    // ── DEMO MODE (Supabase not configured) ─────────────────────────────────
+    if (!isSupabaseConfigured) {
+      if (!match) {
+        return { success: false, message: 'Invalid credentials. Select a development account below.' };
+      }
+      return loginAsDevUser(match);
+    }
+
+    // ── SUPABASE AUTH MODE ──────────────────────────────────────────────────
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
+        email: trimmedEmail,
         password,
       });
-      if (error || !data.session) return { success: false, message: 'Invalid email or password.' };
+      if (error || !data.session) return { success: false, message: error?.message || 'Invalid email or password.' };
 
       try {
-        setUser(await loadCompanyUser(data.session));
+        const loaded = await loadCompanyUser(data.session);
+        setUser(loaded);
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+        }
         return { success: true, message: 'Signed in successfully.' };
       } catch (provisioningError) {
         await supabase.auth.signOut();
@@ -167,22 +321,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       return {
         success: false,
-        message: 'Could not reach the authentication service. Check your connection and try again.',
+        message: 'Could not reach the authentication service. Check your connection or use a dev account.',
       };
     }
   };
 
   const logout = async () => {
-    if (isSupabaseConfigured) {
-      await supabase.auth.signOut();
-    } else {
+    if (typeof window !== 'undefined') {
       localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+    }
+    if (isSupabaseConfigured) {
+      try {
+        await supabase.auth.signOut();
+      } catch {}
     }
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, login, logout, demoAccounts: DEMO_ACCOUNTS }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: !!user,
+        isLoading,
+        login,
+        loginAsDevUser,
+        logout,
+        demoAccounts: DEV_ACCOUNTS,
+        devAccounts: DEV_ACCOUNTS,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -14,7 +14,7 @@ export const ArchitectureSection: React.FC = () => {
           How Questo Orchestrates Autonomous Ops
         </h2>
         <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-300 mt-4 leading-relaxed">
-          A four-tier operational fabric orchestrating intern reports, multi-agent AI triage, and executive dashboards.
+          A four-tier operational fabric orchestrating intern reports, multi-agent Sentinel triage, and executive dashboards.
         </p>
       </div>
 
@@ -57,7 +57,7 @@ export const ArchitectureSection: React.FC = () => {
             <span className="text-xs font-mono font-bold text-purple-600 dark:text-purple-400">LAYER 03</span>
             <Bot className="w-4 h-4 text-zinc-400" />
           </div>
-          <h4 className="font-bold text-base text-zinc-950 dark:text-white mb-2">Gemini 2.5 Inference</h4>
+          <h4 className="font-bold text-base text-zinc-950 dark:text-white mb-2">Autonomous Agent Inference</h4>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
             Flash thinking model extracts blockers, calculates risk indices, and returns structured JSON instructions.
           </p>

@@ -25,7 +25,7 @@ export const Footer: React.FC = () => {
           <span>•</span>
           <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Gemini 2.5 Flash</span>
+            <span>Autonomous Sentinel Agent</span>
           </span>
           <span>•</span>
           <span>LockService Mutex</span>

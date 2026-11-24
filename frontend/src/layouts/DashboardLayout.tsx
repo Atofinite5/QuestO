@@ -2,7 +2,7 @@
  * Questo Enterprise 2.0 — Dashboard Shell Layout
  * 
  * Professional sidebar navigation + top bar + content area.
- * Inspired by Linear, Vercel Dashboard, and Notion.
+ * Dynamic Role-Based Access Control (RBAC) navigation.
  */
 
 import React, { useState } from 'react';
@@ -10,16 +10,22 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ClipboardList, ListChecks, Map as MapIcon,
   Users, UserPlus, CalendarOff, Video, BarChart3, Settings,
-  ChevronLeft, ChevronRight, LogOut, Search, Bell, ExternalLink,
-  Sparkles, PanelLeftClose, PanelLeft, Command, Sun, Moon,
+  LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
+  PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
+  Server, CheckCircle2, BellRing
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth, DevAccount } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
+import { useNotifications } from '../contexts/NotificationContext';
+import { Logo } from '../components/ui/Logo';
+import { PERMISSIONS } from '../lib/permissions';
 
 interface SidebarLink {
   label: string;
   path: string;
   icon: React.ReactNode;
   badge?: number;
+  allowed?: boolean;
 }
 
 interface SidebarSection {
@@ -28,62 +34,92 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, devAccounts, loginAsDevUser } = useAuth();
+  const { darkMode, toggleTheme } = useTheme();
+  const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification } = useNotifications();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(() =>
-    document.documentElement.classList.contains('dark')
-  );
-
-  const toggleTheme = () => {
-    if (darkMode) {
-      document.documentElement.classList.remove('dark');
-      setDarkMode(false);
-    } else {
-      document.documentElement.classList.add('dark');
-      setDarkMode(true);
-    }
-  };
+  const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
 
   const handleLogout = () => {
     logout();
     navigate('/login');
   };
 
-  const sections: SidebarSection[] = [
-    {
-      title: 'OVERVIEW',
+  const handleSwitchAccount = async (account: DevAccount) => {
+    await loginAsDevUser(account);
+    setDevSwitcherOpen(false);
+  };
+
+  const role = user?.role;
+
+  // Build role-tailored sidebar navigation
+  const sections: SidebarSection[] = [];
+
+  // Super Admin Platform section
+  if (PERMISSIONS.canAccessPlatformControlPlane(role)) {
+    sections.push({
+      title: 'PLATFORM CONTROL',
       links: [
-        { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { label: 'Organizations & Limits', path: '/app/platform', icon: <Server className="w-4 h-4 text-rose-500" /> },
       ],
-    },
-    {
-      title: 'WORK',
-      links: [
-        { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
-        { label: 'Tasks & Quests', path: '/app/tasks', icon: <ListChecks className="w-4 h-4" /> },
-        { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> },
-      ],
-    },
-    {
-      title: 'PEOPLE',
-      links: [
-        { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
-        { label: 'Talent Pipeline', path: '/app/talent', icon: <UserPlus className="w-4 h-4" /> },
-        { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
-      ],
-    },
-    {
-      title: 'OPERATIONS',
-      links: [
-        { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
-        { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
-      ],
-    },
+    });
+  }
+
+  // General Overview
+  sections.push({
+    title: 'OVERVIEW',
+    links: [
+      { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
+    ],
+  });
+
+  // Work section
+  sections.push({
+    title: 'WORK',
+    links: [
+      { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
+      { label: 'Tasks & Quests', path: '/app/tasks', icon: <ListChecks className="w-4 h-4" /> },
+      { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> },
+    ],
+  });
+
+  // People section with Role-based filtering
+  const peopleLinks: SidebarLink[] = [
+    { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
   ];
+
+  if (PERMISSIONS.canAccessTalent(role)) {
+    peopleLinks.push({ 
+      label: 'Talent Pipeline', 
+      path: '/app/talent', 
+      icon: <UserPlus className="w-4 h-4" /> 
+    });
+  }
+
+  peopleLinks.push({ 
+    label: 'Leaves & PTO', 
+    path: '/app/leaves', 
+    icon: <CalendarOff className="w-4 h-4" /> 
+  });
+
+  sections.push({
+    title: 'PEOPLE',
+    links: peopleLinks,
+  });
+
+  // Operations
+  sections.push({
+    title: 'OPERATIONS',
+    links: [
+      { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
+      { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
+    ],
+  });
 
   const isActivePath = (path: string) => {
     if (path === '/app') return location.pathname === '/app';
@@ -94,7 +130,7 @@ export const DashboardLayout: React.FC = () => {
     <div className="flex flex-col h-full">
       {/* Brand */}
       <div className={`flex items-center gap-2.5 px-4 h-14 border-b border-zinc-200 dark:border-zinc-800 shrink-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-        <img src="/logo.svg" alt="" className="w-8 h-8 shrink-0" />
+        <Logo size={28} className="w-7 h-7 shrink-0" />
         {!sidebarCollapsed && (
           <div className="flex flex-col min-w-0">
             <span className="font-bold text-sm text-zinc-950 dark:text-white truncate">Questo</span>
@@ -132,11 +168,6 @@ export const DashboardLayout: React.FC = () => {
                     {link.icon}
                   </span>
                   {!sidebarCollapsed && <span className="truncate">{link.label}</span>}
-                  {!sidebarCollapsed && link.badge !== undefined && link.badge > 0 && (
-                    <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">
-                      {link.badge}
-                    </span>
-                  )}
                 </NavLink>
               ))}
             </div>
@@ -144,22 +175,27 @@ export const DashboardLayout: React.FC = () => {
         ))}
       </nav>
 
-      {/* Bottom: Settings + Collapse */}
-      <div className="border-t border-zinc-200 dark:border-zinc-800 px-2.5 py-2.5 space-y-0.5 shrink-0">
-        <NavLink
-          to="/app/settings"
-          className={() =>
-            `group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
-              isActivePath('/app/settings')
-                ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white'
-                : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-200'
-            } ${sidebarCollapsed ? 'justify-center' : ''}`
-          }
-          title={sidebarCollapsed ? 'Settings' : undefined}
-        >
-          <Settings className={`w-4 h-4 shrink-0 ${isActivePath('/app/settings') ? 'text-indigo-600 dark:text-indigo-400' : 'text-zinc-400 dark:text-zinc-500'}`} />
-          {!sidebarCollapsed && <span>Settings</span>}
-        </NavLink>
+      {/* Bottom Actions */}
+      <div className="border-t border-zinc-200 dark:border-zinc-800 px-2.5 py-2 space-y-1 shrink-0">
+        {/* Settings link — only shown if user has settings clearance */}
+        {PERMISSIONS.canAccessSettings(role) && (
+          <NavLink
+            to="/app/settings"
+            onClick={() => setMobileMenuOpen(false)}
+            className={() =>
+              `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                isActivePath('/app/settings')
+                  ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-200'
+              } ${sidebarCollapsed ? 'justify-center' : ''}`
+            }
+            title={sidebarCollapsed ? 'Settings' : undefined}
+          >
+            <Settings className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Settings</span>}
+          </NavLink>
+        )}
+
         <button
           type="button"
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -167,6 +203,25 @@ export const DashboardLayout: React.FC = () => {
         >
           {sidebarCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           {!sidebarCollapsed && <span>Collapse</span>}
+        </button>
+      </div>
+
+      {/* Dev Switcher Button */}
+      <div className="px-2.5 pb-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setDevSwitcherOpen(true)}
+          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-[11px] font-semibold transition-colors ${
+            sidebarCollapsed ? 'justify-center' : ''
+          }`}
+          title="Switch role in development"
+        >
+          <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          {!sidebarCollapsed && (
+            <span className="truncate">
+              Dev Switcher: <span className="font-bold">{user?.role?.replace('_', ' ') || 'User'}</span>
+            </span>
+          )}
         </button>
       </div>
 
@@ -193,12 +248,22 @@ export const DashboardLayout: React.FC = () => {
           {userMenuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
-              <div className={`absolute z-50 bottom-full mb-1 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[180px] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl py-1`}>
+              <div className={`absolute z-50 bottom-full mb-1 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[200px] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl py-1`}>
                 <div className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
-                  <p className="text-xs font-medium text-zinc-900 dark:text-white">{user?.name}</p>
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-white">{user?.name}</p>
                   <p className="text-[10px] text-zinc-500 truncate">{user?.email}</p>
+                  <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono mt-0.5 truncate">{user?.companyName}</p>
                 </div>
                 <button
+                  type="button"
+                  onClick={() => { setDevSwitcherOpen(true); setUserMenuOpen(false); }}
+                  className="flex items-center gap-2 w-full px-3 py-2 text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors font-medium"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Dev Role Switcher
+                </button>
+                <button
+                  type="button"
                   onClick={() => { navigate('/'); setUserMenuOpen(false); }}
                   className="flex items-center gap-2 w-full px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
                 >
@@ -206,6 +271,7 @@ export const DashboardLayout: React.FC = () => {
                   Back to Website
                 </button>
                 <button
+                  type="button"
                   onClick={() => { handleLogout(); setUserMenuOpen(false); }}
                   className="flex items-center gap-2 w-full px-3 py-2 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
                 >
@@ -255,15 +321,36 @@ export const DashboardLayout: React.FC = () => {
               <PanelLeft className="w-4 h-4" />
             </button>
 
-            {/* Search */}
-            <div className="hidden sm:flex items-center gap-2 px-3 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs text-zinc-400 dark:text-zinc-500 w-64 cursor-pointer hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors">
-              <Search className="w-3.5 h-3.5" />
-              <span>Search anything...</span>
-              <kbd className="ml-auto px-1.5 py-0.5 rounded text-[10px] font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">⌘K</kbd>
+            {/* Tenant badge */}
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+              <span className="font-semibold text-zinc-800 dark:text-zinc-200">{user?.companyName || 'Questo'}</span>
+              <span className="text-zinc-300 dark:text-zinc-700">•</span>
+              <span className={`text-[11px] font-mono px-2 py-0.5 rounded-full ${
+                user?.role === 'SUPER_ADMIN' 
+                  ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                  : user?.role === 'CEO'
+                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                  : user?.role === 'CTO'
+                  ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+              }`}>
+                {user?.role?.replace('_', ' ')}
+              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Dev Switcher Pill (Top Bar) */}
+            <button
+              type="button"
+              onClick={() => setDevSwitcherOpen(true)}
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-colors"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-500" />
+              <span>Switch Role</span>
+            </button>
+
             {/* Theme Toggle */}
             <button
               type="button"
@@ -274,22 +361,128 @@ export const DashboardLayout: React.FC = () => {
               {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Notifications */}
-            <button
-              type="button"
-              className="relative w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-            >
-              <Bell className="w-4 h-4" />
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500" />
-            </button>
+            {/* Notifications with Working Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotificationOpen(!notificationOpen)}
+                className="relative w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                title="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white font-mono text-[9px] font-bold flex items-center justify-center animate-pulse">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
 
-            {/* Quick AI Action */}
+              {/* Notification Center Popover */}
+              {notificationOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setNotificationOpen(false)} />
+                  <div className="absolute right-0 top-10 w-80 sm:w-96 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-50 overflow-hidden text-xs animate-in fade-in zoom-in-95 duration-150">
+                    {/* Header */}
+                    <div className="p-3.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-800/30">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-bold text-zinc-950 dark:text-white">Workspace Activity</h3>
+                        {unreadCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-mono text-[10px] font-bold border border-rose-500/20">
+                            {unreadCount} new
+                          </span>
+                        )}
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllAsRead}
+                          className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          Mark all as read
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Notification list */}
+                    <div className="max-h-80 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/60">
+                      {notifications.length === 0 ? (
+                        <div className="p-8 text-center text-zinc-400">
+                          <CheckCircle2 className="w-8 h-8 mx-auto mb-2 opacity-30 text-emerald-500" />
+                          <p className="font-semibold text-zinc-700 dark:text-zinc-300">You're all caught up!</p>
+                          <p className="text-[11px] mt-0.5">No notifications in your queue.</p>
+                        </div>
+                      ) : (
+                        notifications.map(notif => (
+                          <div
+                            key={notif.id}
+                            onClick={() => {
+                              markAsRead(notif.id);
+                              if (notif.actionUrl) {
+                                navigate(notif.actionUrl);
+                                setNotificationOpen(false);
+                              }
+                            }}
+                            className={`p-3.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer transition-colors flex items-start gap-3 relative ${
+                              !notif.read ? 'bg-indigo-50/25 dark:bg-indigo-950/15' : ''
+                            }`}
+                          >
+                            {!notif.read && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 absolute left-2 top-5" />
+                            )}
+                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                              notif.type === 'blocker' ? 'bg-rose-50 dark:bg-rose-500/10 text-rose-600' :
+                              notif.type === 'quest' ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-600' :
+                              notif.type === 'leave' ? 'bg-purple-50 dark:bg-purple-500/10 text-purple-600' :
+                              notif.type === 'nudge' ? 'bg-cyan-50 dark:bg-cyan-500/10 text-cyan-600' :
+                              'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600'
+                            }`}>
+                              {notif.type === 'blocker' && <ShieldAlert className="w-4 h-4" />}
+                              {notif.type === 'quest' && <Zap className="w-4 h-4" />}
+                              {notif.type === 'leave' && <CalendarOff className="w-4 h-4" />}
+                              {notif.type === 'nudge' && <BellRing className="w-4 h-4" />}
+                              {notif.type === 'standup' && <ClipboardList className="w-4 h-4" />}
+                              {notif.type === 'directive' && <Sparkles className="w-4 h-4" />}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-1">
+                                <p className="font-semibold text-zinc-900 dark:text-white truncate text-xs">
+                                  {notif.title}
+                                </p>
+                                <span className="text-[10px] text-zinc-400 whitespace-nowrap">{notif.timestamp}</span>
+                              </div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 line-clamp-2 leading-relaxed">
+                                {notif.message}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearNotification(notif.id);
+                              }}
+                              className="text-zinc-400 hover:text-zinc-600 p-1"
+                              title="Dismiss"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Quick Agent Action */}
             <button
               type="button"
               className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              AI Action
+              Agent Action
             </button>
           </div>
         </header>
@@ -299,7 +492,96 @@ export const DashboardLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      {/* Dev Role Switcher Modal */}
+      {devSwitcherOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
+            
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <Zap className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
+                    Fast Role & Tenant Switcher
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Switch personas instantly to verify dynamic navigation and role-based clearance permissions.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDevSwitcherOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
+              {devAccounts.map((acc) => {
+                const isActive = user?.email === acc.email;
+
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => handleSwitchAccount(acc)}
+                    className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
+                      isActive
+                        ? 'bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-500/40 ring-1 ring-indigo-500/20'
+                        : 'bg-zinc-50 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 hover:bg-zinc-100/60 dark:hover:bg-zinc-800/80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${acc.avatarColor} flex items-center justify-center text-white text-[11px] font-bold shrink-0`}>
+                          {acc.name.split(' ').map(p => p[0]).join('').slice(0, 2)}
+                        </div>
+                        <div>
+                          <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">{acc.name}</p>
+                          <p className="text-[10px] text-zinc-400 font-mono truncate">{acc.email}</p>
+                        </div>
+                      </div>
+                      {isActive && (
+                        <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full shrink-0">
+                          <Check className="w-3 h-3" />
+                          <span>Active</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md">
+                        {acc.role.replace('_', ' ')}
+                      </span>
+                      <span className="text-zinc-400 truncate max-w-[140px]">
+                        {acc.companyName}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
+              <span>Notice how the sidebar navigation adapts automatically when you change personas.</span>
+              <button
+                type="button"
+                onClick={() => setDevSwitcherOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium"
+              >
+                Close
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };
-

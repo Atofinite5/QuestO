@@ -115,7 +115,7 @@ export const MeetingsPage: React.FC = () => {
                 <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>AI Pre-Meeting Blocker Agenda:</span>
+                    <span>Sentinel Pre-Meeting Blocker Agenda:</span>
                   </div>
                   <ul className="text-xs text-zinc-600 dark:text-zinc-400 space-y-1 pl-1">
                     {m.agenda.map((ag, i) => (
