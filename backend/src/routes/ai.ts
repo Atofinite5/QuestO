@@ -23,7 +23,9 @@ aiRouter.post('/agent', async (req, res) => {
   ]);
 
   const activeBlockers = eods.filter((e) => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
-  const blockedTasks = tasks.filter((t) => t.status === 'Blocked');
+  const blockedTasks = tasks.filter(
+    (t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
+  );
   const openTasks = tasks.filter((t) => t.status !== 'Done');
   const doneTasks = tasks.filter((t) => t.status === 'Done');
   const pendingLeaves = leaves.filter((l) => l.status === 'Pending');
@@ -312,50 +314,171 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
 });
 
 /* ─── 5. Blind Rubric Candidate Screening ──────────────────── */
+interface CompetencyScore {
+  dimension: string;
+  score: number;
+  rationale: string;
+}
+
+interface StructuredInterviewQuestion {
+  focusArea: string;
+  question: string;
+  signalToVerify: string;
+}
+
 aiRouter.post('/talent/screen', async (req, res) => {
-  const { name, role, skills } = req.body || {};
+  const { name, role, skills, feedback } = req.body || {};
   const skillsList = String(skills || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  const candidateSummary = String(feedback || '').trim();
 
   const live = await AiService.generateJson<{
     fitScore: number;
+    hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
     recommendation: string;
     summary: string;
+    competencies?: CompetencyScore[];
     strengths: string[];
-    interviewQuestions: string[];
+    risks?: string[];
+    structuredQuestions?: StructuredInterviewQuestion[];
+    interviewQuestions?: string[];
   }>(
-    `Candidate: ${name || 'Applicant'}\nTarget Role: ${role || 'Engineering'}\nSkills: ${skills || ''}`,
-    'You are a staff technical interviewer. Return JSON with keys: fitScore (integer 0-100), recommendation, summary (2 sentences), strengths (array of 3 strings), interviewQuestions (array of 3 deep technical questions tailored to their skills).',
-    (d) => Boolean(d?.summary && Array.isArray(d?.interviewQuestions))
+    `Candidate: ${name || 'Applicant'}\nTarget Role: ${role || 'Engineering'}\nStated Skills: ${skills || 'Not listed'}\nRecruiter / Resume Highlights: ${candidateSummary || 'None provided'}`,
+    [
+      'You are a Fortune 500 Principal Engineer and Bar-Raiser interviewer on a Hiring Committee.',
+      'Return valid JSON with exact keys:',
+      '- fitScore: integer 0-100',
+      '- hireBar: one of "Strong Hire", "Hire", "Lean Hire", "Hold / Probe Deeper"',
+      '- recommendation: concise executive decision headline (max 7 words)',
+      '- summary: concise 2-sentence committee calibration brief referencing real signals and gaps',
+      '- competencies: array of exactly 4 objects { dimension, score (0-100), rationale (short 1-line) } covering "Technical Depth", "Systems & Scale", "Role Alignment", "Ownership Signal"',
+      '- strengths: array of 3 concise evidence-backed strings',
+      '- risks: array of 2 concise probe/gap strings interviewers should verify',
+      '- structuredQuestions: array of 3 objects { focusArea (2-3 words), question (deep practical prompt), signalToVerify (what a senior strong answer covers) }',
+    ].join('\n'),
+    (d) =>
+      Boolean(
+        d?.summary &&
+          (Array.isArray(d?.structuredQuestions) || Array.isArray(d?.interviewQuestions))
+      )
   );
 
   if (live) {
-    return res.json({ status: 'success', provider: live.provider, ...live.data });
+    const rawStructured = Array.isArray(live.data.structuredQuestions)
+      ? live.data.structuredQuestions.filter((q) => q?.question)
+      : [];
+    const fallbackQuestions = Array.isArray(live.data.interviewQuestions)
+      ? live.data.interviewQuestions
+      : [];
+    const structuredQuestions: StructuredInterviewQuestion[] =
+      rawStructured.length > 0
+        ? rawStructured
+        : fallbackQuestions.map((q, idx) => ({
+            focusArea: skillsList[idx] || 'Core Engineering',
+            question: q,
+            signalToVerify: 'Explains trade-offs, failure modes, and measurable production impact.',
+          }));
+    const score = Number.isFinite(Number(live.data.fitScore))
+      ? Math.max(0, Math.min(100, Math.round(Number(live.data.fitScore))))
+      : 78;
+    const hireBar =
+      live.data.hireBar ||
+      (score >= 88
+        ? 'Strong Hire'
+        : score >= 76
+        ? 'Hire'
+        : score >= 65
+        ? 'Lean Hire'
+        : 'Hold / Probe Deeper');
+
+    return res.json({
+      status: 'success',
+      provider: live.provider,
+      fitScore: score,
+      hireBar,
+      recommendation: live.data.recommendation,
+      summary: live.data.summary,
+      competencies: Array.isArray(live.data.competencies) ? live.data.competencies : [],
+      strengths: Array.isArray(live.data.strengths) ? live.data.strengths : [],
+      risks: Array.isArray(live.data.risks) ? live.data.risks : [],
+      structuredQuestions,
+      interviewQuestions: structuredQuestions.map((q) => q.question),
+    });
   }
 
-  const stackKeywords = ['react', 'typescript', 'docker', 'kubernetes', 'rust', 'pytorch', 'node', 'python', 'terraform', 'langchain'];
+  const stackKeywords = ['react', 'typescript', 'docker', 'kubernetes', 'rust', 'pytorch', 'node', 'python', 'terraform', 'langchain', 'postgres', 'aws', 'cuda'];
   const matches = skillsList.filter((s) => stackKeywords.some((k) => s.toLowerCase().includes(k)));
-  const fitScore = Math.min(96, 72 + matches.length * 6);
+  const fitScore = Math.min(96, 72 + matches.length * 5 + (candidateSummary.length > 40 ? 4 : 0));
   const topSkills = skillsList.slice(0, 3);
+  const hireBar =
+    fitScore >= 88
+      ? 'Strong Hire'
+      : fitScore >= 76
+      ? 'Hire'
+      : fitScore >= 65
+      ? 'Lean Hire'
+      : 'Hold / Probe Deeper';
+
+  const structuredQuestions: StructuredInterviewQuestion[] = [
+    {
+      focusArea: topSkills[0] || 'Production Reliability',
+      question: `Walk through a production bottleneck or failure mode you diagnosed involving ${topSkills[0] || 'distributed state'}, and how you verified the fix under load.`,
+      signalToVerify: 'Articulates observability metrics (p95 latency, error rate), root-cause isolation, and regression safeguards.',
+    },
+    {
+      focusArea: topSkills[1] || 'System Design',
+      question: `How would you architect idempotency, backpressure, and graceful degradation around ${topSkills[1] || 'core API workflows'} at 10x traffic?`,
+      signalToVerify: 'Covers bounded queues, deduplication keys, timeout budgets, and clear blast-radius containment.',
+    },
+    {
+      focusArea: topSkills[2] || 'Architecture Trade-offs',
+      question: `Describe a technical trade-off you drove when adopting or migrating ${topSkills[2] || 'infrastructure tooling'} — what did you give up and how did it age?`,
+      signalToVerify: 'Demonstrates pragmatic cost/complexity awareness and willingness to measure outcomes objectively.',
+    },
+  ];
 
   res.json({
     status: 'success',
     provider: 'local-fallback',
     fitScore,
-    recommendation: fitScore >= 85 ? 'Strong Technical Match — Fast-Track to Technical Round' : 'Promising Profile — Schedule Screening Call',
-    summary: `Candidate demonstrates ${skillsList.length} verified technical competencies aligned with ${role || 'core engineering'}, with strongest alignment in ${topSkills.join(', ') || 'full-stack fundamentals'}.`,
+    hireBar,
+    recommendation: fitScore >= 85 ? 'Fast-Track to Onsite Loop' : 'Proceed to Technical Screen',
+    summary: `Candidate demonstrates ${skillsList.length} relevant competencies for ${role || 'core engineering'}, anchored by ${topSkills.join(', ') || 'full-stack fundamentals'}. Interviewers should validate production scale depth and architectural ownership.`,
+    competencies: [
+      {
+        dimension: 'Technical Depth',
+        score: Math.min(95, fitScore + 2),
+        rationale: `Strong overlap across ${topSkills.join(', ') || 'core stack'}.`,
+      },
+      {
+        dimension: 'Systems & Scale',
+        score: Math.max(62, fitScore - 4),
+        rationale: 'Verify fault tolerance and observability in live loop.',
+      },
+      {
+        dimension: 'Role Alignment',
+        score: Math.min(96, fitScore + 3),
+        rationale: `Capabilities map cleanly to ${role || 'target role'}.`,
+      },
+      {
+        dimension: 'Ownership Signal',
+        score: candidateSummary ? Math.min(94, fitScore + 1) : 72,
+        rationale: candidateSummary ? 'Backed by sourcing highlights.' : 'Probe end-to-end delivery scope.',
+      },
+    ],
     strengths: [
-      `Direct stack overlap: ${matches.join(', ') || topSkills.join(', ') || 'Modern web & systems'}`,
-      `Breadth across ${skillsList.length} stated tooling areas`,
-      'Well-positioned for fast startup execution with minimal onboarding friction',
+      `Direct stack alignment: ${matches.join(', ') || topSkills.join(', ') || 'Modern engineering stack'}`,
+      `Versatile coverage across ${skillsList.length || 1} technical domains`,
+      candidateSummary ? 'Positive initial sourcing & technical signal noted' : 'Transferable fundamentals suited to fast iteration',
     ],
-    interviewQuestions: [
-      `Walk through a production bottleneck you debugged involving ${topSkills[0] || 'distributed state'} and how you measured the fix.`,
-      `How would you design idempotency and rate-limit fallbacks when integrating ${topSkills[1] || 'external APIs'}?`,
-      `What trade-offs do you evaluate before introducing ${topSkills[2] || 'new infrastructure'} into a small team's stack?`,
+    risks: [
+      `Validate hands-on production depth vs coursework/prototype scope in ${topSkills[0] || 'primary stack'}`,
+      'Confirm cross-team design review and incident response maturity',
     ],
+    structuredQuestions,
+    interviewQuestions: structuredQuestions.map((q) => q.question),
   });
 });
 
@@ -410,5 +533,175 @@ aiRouter.post('/leaves/impact', async (req, res) => {
       priority: t.priority,
       status: t.status,
     })),
+  });
+});
+
+/* ─── 7. Audio Transcription (Groq Whisper Large v3) ───────── */
+aiRouter.post('/transcribe', async (req, res) => {
+  const { audioBase64, mimeType, fileName, language, prompt } = req.body || {};
+  if (!audioBase64 || typeof audioBase64 !== 'string') {
+    return res.status(400).json({ status: 'error', message: 'audioBase64 is required' });
+  }
+
+  if (!AiService.getStatus().isAudioLive) {
+    return res.status(503).json({
+      status: 'error',
+      message: 'GROQ_API_KEY is not configured in backend/.env',
+    });
+  }
+
+  try {
+    const result = await AiService.transcribeAudio({
+      audioBase64,
+      mimeType,
+      fileName,
+      language,
+      prompt,
+    });
+    res.json({ status: 'success', ...result });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Audio transcription failed';
+    res.status(502).json({ status: 'error', message: msg });
+  }
+});
+
+/* ─── 8. Industry ATS Resume Parser (PDF / DOCX / TXT + AI) ── */
+async function extractResumeText(params: {
+  fileBase64?: string;
+  fileName?: string;
+  mimeType?: string;
+  rawText?: string;
+}): Promise<string> {
+  if (params.rawText && params.rawText.trim().length > 0) {
+    return params.rawText.trim();
+  }
+  if (!params.fileBase64 || typeof params.fileBase64 !== 'string') {
+    throw new Error('Provide either a resume file or pasted resume text.');
+  }
+
+  const raw = params.fileBase64.includes(',') ? params.fileBase64.split(',')[1] : params.fileBase64;
+  const buf = Buffer.from(raw, 'base64');
+  if (buf.length === 0) {
+    throw new Error('Uploaded resume file is empty.');
+  }
+
+  const lowerName = (params.fileName || '').toLowerCase();
+  const lowerMime = (params.mimeType || '').toLowerCase();
+
+  if (lowerName.endsWith('.pdf') || lowerMime.includes('pdf')) {
+    const { extractText } = await import('unpdf');
+    const out = await extractText(new Uint8Array(buf), { mergePages: true });
+    return String(out?.text || '').trim();
+  }
+
+  if (lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml')) {
+    const mammoth = await import('mammoth');
+    const out = await mammoth.extractRawText({ buffer: buf });
+    return String(out?.value || '').trim();
+  }
+
+  return buf.toString('utf8').trim();
+}
+
+const KNOWN_TECH_SKILLS = [
+  'TypeScript', 'JavaScript', 'React', 'Next.js', 'Node.js', 'Python', 'PyTorch',
+  'TensorFlow', 'LangChain', 'Docker', 'Kubernetes', 'Terraform', 'AWS', 'GCP',
+  'PostgreSQL', 'Supabase', 'Redis', 'GraphQL', 'REST', 'Tailwind CSS', 'Rust',
+  'Go', 'Java', 'C++', 'SQL', 'Git', 'FastAPI', 'Express', 'n8n', 'Figma',
+];
+
+function regexFallbackResumeParse(text: string) {
+  const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  const phoneMatch = text.match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/);
+  const urlMatch = text.match(/https?:\/\/(?:www\.)?(?:linkedin\.com|github\.com|drive\.google\.com|[\w.-]+)[^\s),>]+/i);
+  const firstLines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 1 && l.length < 60 && !l.includes('@') && !/^https?:/i.test(l));
+  const candidateName = firstLines[0]?.replace(/[^a-zA-Z\s.-]/g, '').trim() || '';
+  const skills = KNOWN_TECH_SKILLS.filter((skill) =>
+    new RegExp(`\\b${skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)
+  ).slice(0, 10);
+
+  return {
+    name: candidateName,
+    email: emailMatch?.[0] || '',
+    phone: phoneMatch?.[0]?.trim() || '',
+    location: '',
+    resumeUrl: urlMatch?.[0] || '',
+    role: skills.some((s) => ['PyTorch', 'TensorFlow', 'LangChain'].includes(s))
+      ? 'AI Systems Engineering Intern'
+      : 'Full-Stack Engineering Intern',
+    experienceYears: 'Entry / Intern',
+    skills,
+    summary: firstLines.slice(1, 3).join(' · ').slice(0, 180),
+  };
+}
+
+aiRouter.post('/talent/parse-resume', async (req, res) => {
+  const { fileBase64, fileName, mimeType, rawText } = req.body || {};
+
+  let extractedText = '';
+  try {
+    extractedText = await extractResumeText({ fileBase64, fileName, mimeType, rawText });
+  } catch (err) {
+    return res.status(400).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Unable to read resume file.',
+    });
+  }
+
+  const trimmed = extractedText.replace(/\s+\n/g, '\n').trim();
+  if (trimmed.length < 20) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'Could not extract readable text from the resume. Ensure it is text-based PDF/DOCX or paste text directly.',
+    });
+  }
+
+  const snippet = trimmed.slice(0, 12000);
+  const live = await AiService.generateJson<{
+    name?: string;
+    email?: string;
+    phone?: string;
+    location?: string;
+    resumeUrl?: string;
+    role?: string;
+    experienceYears?: string;
+    skills?: string[];
+    summary?: string;
+  }>(
+    `Resume Text:\n"""\n${snippet}\n"""`,
+    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and return JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn, GitHub, or portfolio URL if present, else empty string), role (best-fit engineering or product role title inferred from resume), experienceYears (concise string like "Intern", "1-2 yrs", "3-5 yrs"), skills (array of up to 10 concise technical/domain skill strings), summary (1-2 sentence objective candidate highlight grounded strictly in the resume). Never invent facts not present in the resume.',
+    (d) => Boolean(d && (d.name || d.email || Array.isArray(d.skills)))
+  );
+
+  const fallback = regexFallbackResumeParse(trimmed);
+  if (live) {
+    const parsedSkills = Array.isArray(live.data.skills)
+      ? Array.from(new Set(live.data.skills.map((s) => String(s).trim()).filter(Boolean))).slice(0, 10)
+      : fallback.skills;
+
+    return res.json({
+      status: 'success',
+      provider: live.provider,
+      name: String(live.data.name || fallback.name || '').trim(),
+      email: String(live.data.email || fallback.email || '').trim(),
+      phone: String(live.data.phone || fallback.phone || '').trim(),
+      location: String(live.data.location || '').trim(),
+      resumeUrl: String(live.data.resumeUrl || fallback.resumeUrl || '').trim(),
+      role: String(live.data.role || fallback.role || 'Full-Stack Engineering Intern').trim(),
+      experienceYears: String(live.data.experienceYears || 'Entry / Intern').trim(),
+      skills: parsedSkills,
+      summary: String(live.data.summary || fallback.summary || '').trim(),
+      extractedLength: trimmed.length,
+    });
+  }
+
+  return res.json({
+    status: 'success',
+    provider: 'local-fallback',
+    ...fallback,
+    extractedLength: trimmed.length,
   });
 });

@@ -82,15 +82,42 @@ export interface AgentResponse {
 
 export interface AiStatus {
   provider: string;
+  fallbackProvider?: string;
   model: string;
   isLive: boolean;
+  audioProvider?: string;
+  audioModel?: string;
+  isAudioLive?: boolean;
   capabilities: {
     agentCopilot: boolean;
     standupTriage: boolean;
     roadmapDeconstructor: boolean;
     candidateScreening: boolean;
     leaveImpact: boolean;
+    audioTranscription?: boolean;
   };
+}
+
+export interface AudioTranscriptionResult {
+  text: string;
+  provider: string;
+  model: string;
+  language?: string;
+  durationSeconds?: number;
+}
+
+export interface ParsedResumeResult {
+  provider: string;
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  resumeUrl: string;
+  role: string;
+  experienceYears: string;
+  skills: string[];
+  summary: string;
+  extractedLength: number;
 }
 
 export interface StandupTriageResult {
@@ -100,13 +127,29 @@ export interface StandupTriageResult {
   suggestedAction: string;
 }
 
+export interface CompetencyScore {
+  dimension: string;
+  score: number;
+  rationale: string;
+}
+
+export interface StructuredInterviewQuestion {
+  focusArea: string;
+  question: string;
+  signalToVerify: string;
+}
+
 export interface CandidateScreeningResult {
   provider?: string;
   fitScore: number;
+  hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
   recommendation: string;
   summary: string;
+  competencies?: CompetencyScore[];
   strengths: string[];
+  risks?: string[];
   interviewQuestions: string[];
+  structuredQuestions?: StructuredInterviewQuestion[];
 }
 
 export interface LeaveImpactResult {
@@ -129,6 +172,10 @@ export interface BackendHealth {
     gasConfigured: boolean;
     aiConfigured: boolean;
     aiProvider?: string;
+    aiFallbackProvider?: string;
+    audioConfigured?: boolean;
+    audioProvider?: string;
+    audioModel?: string;
     n8nConfigured: boolean;
   };
 }
@@ -149,95 +196,9 @@ const STORAGE_MEETINGS_KEY = 'questo_meetings';
 const STORAGE_TEAM_KEY = 'questo_team';
 const STORAGE_ORGS_KEY = 'questo_orgs';
 
-const DEFAULT_EODS: InternEodItem[] = [
-  {
-    updateId: 'EOD-3042',
-    timestamp: '2026-09-15 17:45:00',
-    internEmail: 'rohan.intern@company.com',
-    internName: 'Rohan Sharma',
-    doneYesterday: '📋 TASKS COMPLETED:\n• Built Cloudflare tunnel caching fallback for image retrieval.\n• Integrated client preloader memory cache.\n\n⚡ CHALLENGES OVERCOME:\nEncountered SSL handshake latency; resolved via TCP keep-alive tuning.',
-    plannedToday: '• Execute precision-recall benchmarks on image crawler.\n• Prepare milestone demo for CTO sync.',
-    blockers: 'Dependencies on external quota limit for API gateway.',
-    hasBlocker: true,
-    sentimentHealth: '7/10 - Focused velocity, but external infrastructure bottleneck detected',
-    extractedRisks: 'P0 Dependency: API gateway quota limit may stall week 2 eval milestone if not unblocked today.',
-    xpAwarded: 20,
-    reviewStatus: '🚨 Blocker Escalated',
-    ctoFeedback: '',
-  },
-  {
-    updateId: 'EOD-2991',
-    timestamp: '2026-09-15 16:30:00',
-    internEmail: 'ananya.dev@company.com',
-    internName: 'Ananya Verma',
-    doneYesterday: '📋 TASKS COMPLETED:\n• Implemented zero-formula-injection sanitization for CSV imports.\n• Authored 14 unit test assertions.',
-    plannedToday: '• Integrate webhook dispatcher with n8n workflow engine.',
-    blockers: 'None',
-    hasBlocker: false,
-    sentimentHealth: '9/10 - Exceptional momentum and robust code coverage',
-    extractedRisks: 'None',
-    xpAwarded: 20,
-    reviewStatus: '✅ Acknowledged & Unblocked by CTO',
-    ctoFeedback: 'Great work on the sanitization layer! Approved for staging merge.',
-  },
-  {
-    updateId: 'EOD-2884',
-    timestamp: '2026-09-14 18:00:00',
-    internEmail: 'dev.intern@company.com',
-    internName: 'Devansh Kulkarni',
-    doneYesterday: '📋 TASKS COMPLETED:\n• Set up local Docker eval harness.\n• Benchmarked ScaNN vector search latency.',
-    plannedToday: '• Add hybrid sparse/dense reranking.',
-    blockers: 'None',
-    hasBlocker: false,
-    sentimentHealth: '8/10 - Solid progress on architecture foundation',
-    extractedRisks: 'None',
-    xpAwarded: 20,
-    reviewStatus: '✅ Acknowledged & Unblocked by CTO',
-    ctoFeedback: 'Well done. ScaNN benchmarks look very promising.',
-  },
-];
-
-const DEFAULT_APPLICANTS: ApplicantItem[] = [
-  {
-    appId: 'APP-1001',
-    name: 'Aarav Patel',
-    email: 'aarav.patel@stanford.edu',
-    role: 'AI Systems Engineering Intern',
-    skills: 'PyTorch, Rust, LangChain, Distributed Eval, CUDA',
-    resumeUrl: 'https://drive.google.com/sample_resume_aarav',
-    decision: 'Selected',
-    feedback: 'Outstanding open-source contribution to vector search benchmarks. Top candidate.',
-    timestamp: '2026-09-12 14:20:00',
-  },
-  {
-    appId: 'APP-1002',
-    name: 'Maya Sen',
-    email: 'maya.sen@cmu.edu',
-    role: 'Full-Stack Operations Intern',
-    skills: 'React 19, TypeScript, Tailwind, Google Apps Script, Node.js',
-    resumeUrl: 'https://drive.google.com/sample_resume_maya',
-    decision: 'Pending',
-    feedback: '',
-    timestamp: '2026-09-14 10:15:00',
-  },
-  {
-    appId: 'APP-1003',
-    name: 'Vikram Joshi',
-    email: 'vikram.j@berkeley.edu',
-    role: 'Infra & Reliability Engineering',
-    skills: 'Docker, Kubernetes, GCP Cloud Run, Terraform',
-    resumeUrl: 'https://drive.google.com/sample_resume_vikram',
-    decision: 'Pending',
-    feedback: '',
-    timestamp: '2026-09-15 09:40:00',
-  },
-];
-
-const DEFAULT_ORGS: TenantOrgItem[] = [
-  { id: 'org-questo-primary', name: 'Questo Technologies', slug: 'questo-tech', status: 'ACTIVE', plan: 'Enterprise 2.0', currency: 'USD', memberCount: 24, aiTokensUsed: '1,420,500', createdAt: '2026-08-14', region: 'ap-south-1' },
-  { id: 'org-acme-corp', name: 'Acme Systems Corp', slug: 'acme-systems', status: 'ACTIVE', plan: 'Growth Scale', currency: 'USD', memberCount: 8, aiTokensUsed: '342,100', createdAt: '2026-10-02', region: 'us-east-1' },
-  { id: 'org-vertex-labs', name: 'Vertex Robotics Labs', slug: 'vertex-robotics', status: 'PROVISIONING', plan: 'Enterprise 2.0', currency: 'USD', memberCount: 15, aiTokensUsed: '84,000', createdAt: '2026-11-20', region: 'eu-central-1' },
-];
+const DEFAULT_EODS: InternEodItem[] = [];
+const DEFAULT_APPLICANTS: ApplicantItem[] = [];
+const DEFAULT_ORGS: TenantOrgItem[] = [];
 
 export class ApiService {
   public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -326,7 +287,7 @@ export class ApiService {
   // --- Intern Daily EOD Operations ---
   public static async getRecentEods(): Promise<InternEodItem[]> {
     const remote = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods');
-    if (remote?.status === 'success' && Array.isArray(remote.eods) && remote.eods.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.eods)) {
       localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(remote.eods));
       return remote.eods;
     }
@@ -461,7 +422,7 @@ export class ApiService {
   // --- Applicant Pipeline Operations ---
   public static async getApplicants(): Promise<ApplicantItem[]> {
     const remote = await this.requestBackend<{ status: string; applicants?: ApplicantItem[] }>('/api/applicants');
-    if (remote?.status === 'success' && Array.isArray(remote.applicants) && remote.applicants.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.applicants)) {
       localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(remote.applicants));
       return remote.applicants;
     }
@@ -495,9 +456,10 @@ export class ApiService {
       name: app.name || 'Candidate',
       email: app.email || '',
       role: app.role || 'Software Engineering Intern',
-      skills: app.skills || 'Python, TypeScript, React',
-      resumeUrl: app.resumeUrl || 'https://drive.google.com/sample_resume',
+      skills: app.skills || '',
+      resumeUrl: app.resumeUrl || '',
       decision: 'Pending',
+      feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     };
     localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify([newApp, ...list]));
@@ -511,93 +473,35 @@ export class ApiService {
       body: JSON.stringify({ visionText: workDetails, internName, weeksCount }),
       signal: AbortSignal.timeout(35000),
     });
-    if (remote?.status === 'success' && Array.isArray(remote.milestones) && remote.milestones.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.milestones)) {
       return remote.milestones;
     }
-
-    return [
-      {
-        week: 1,
-        title: 'Environment Harness & Baseline Architecture',
-        deliverables: [
-          'Set up local development container and testing harness',
-          'Configure Google Cloud Platform credentials and secrets',
-          'Implement core data schemas and sanitization layers',
-        ],
-        xpBounty: 150,
-        tasks: [
-          { id: 'T-101', title: 'Local repo bootstrap & Dockerfile', description: 'Create reproducible containerized environment', xp: 40 },
-          { id: 'T-102', title: 'Input sanitization & security checks', description: 'Neutralize formula injection CWE-1236', xp: 50 },
-          { id: 'T-103', title: 'Unit test suite with 90%+ branch coverage', description: 'Write mock test harnesses', xp: 60 },
-        ],
-      },
-      {
-        week: 2,
-        title: 'Core Engine Implementation & Model Integration',
-        deliverables: [
-          'Integrate Sentinel Agent connector with prompt schema',
-          'Implement structured JSON validation and clean parsing',
-          'Benchmark token latency and error fallback channels',
-        ],
-        xpBounty: 200,
-        tasks: [
-          { id: 'T-201', title: 'Sentinel Agent integration', description: 'Wire temperature 0.2 JSON schema endpoint', xp: 60 },
-          { id: 'T-202', title: 'Inbound POST router & idempotency cache', description: 'Prevent duplicate webhook execution', xp: 70 },
-          { id: 'T-203', title: 'Real-time telemetry event logging', description: 'Log latency to operations sheet', xp: 70 },
-        ],
-      },
-      {
-        week: 3,
-        title: 'Real-Time CTO Alert Sentinel & Automation Workflows',
-        deliverables: [
-          'Daily EOD reporting portal with 3-part structured fields',
-          'Automated blocker detection and risk-escalation engine',
-          'n8n multi-agent webhook event synchronization',
-        ],
-        xpBounty: 250,
-        tasks: [
-          { id: 'T-301', title: 'n8n Incident webhook dispatcher', description: 'Send high-urgency notifications directly to CTO', xp: 90 },
-          { id: 'T-302', title: 'Automated Google Meet scheduler', description: 'Generate calendar invites on blocker triage', xp: 80 },
-          { id: 'T-303', title: 'Sentiment radar analytics visualizer', description: '7-day rolling velocity charts', xp: 80 },
-        ],
-      },
-      {
-        week: 4,
-        title: 'Production Deployment & End-to-End Verification',
-        deliverables: [
-          'Execute multi-user load stress benchmark (100+ req/s)',
-          'Verify production zero-CORS frontend integration',
-          'Final milestone presentation & evaluation signoff',
-        ],
-        xpBounty: 300,
-        tasks: [
-          { id: 'T-401', title: 'End-to-end integration test run', description: 'Verify zero console errors and strict data consistency', xp: 100 },
-          { id: 'T-402', title: 'Production Apps Script deployment', description: 'Configure script properties and deploy web app', xp: 100 },
-          { id: 'T-403', title: 'Final engineering review & demo', description: 'Present achieved KPIs to CTO and leadership', xp: 100 },
-        ],
-      },
-    ];
+    return [];
   }
 
   // ── Tasks ─────────────────────────────────────────────────────────────────
 
-  private static readonly DEFAULT_TASKS: import('../types').TaskItem[] = [
-    { taskId: 'QST-1001', title: 'Build Cloudflare tunnel caching fallback', description: 'Implement resilient caching for image retrieval pipeline to handle latency spikes.', assignee: 'Rohan Sharma', assigneeEmail: 'rohan.intern@company.com', priority: 'P1 - High', status: 'In Progress', xpBounty: 60, createdAt: '2026-09-10 10:00:00', deadline: '2026-09-20 18:00:00', tags: ['infra', 'caching'] },
-    { taskId: 'QST-1002', title: 'Zero-formula-injection sanitization for CSV imports', description: 'CWE-1236 mitigation on all data ingestion paths in Google Apps Script.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P0 - Blocker', status: 'Done', xpBounty: 100, createdAt: '2026-09-11 09:00:00', deadline: '2026-09-13 18:00:00', completedAt: '2026-09-12 16:30:00', tags: ['security', 'backend'] },
-    { taskId: 'QST-1003', title: 'Integrate webhook dispatcher with n8n engine', description: 'Wire bidirectional event pipeline between GAS doPost(e) and n8n webhook nodes.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P1 - High', status: 'In Review', xpBounty: 60, createdAt: '2026-09-12 08:00:00', deadline: '2026-09-18 18:00:00', tags: ['n8n', 'integration'] },
-    { taskId: 'QST-1004', title: 'Precision-recall benchmarks on image crawler', description: 'Evaluate vector retrieval accuracy across 500 test benchmark items.', assignee: 'Rohan Sharma', assigneeEmail: 'rohan.intern@company.com', priority: 'P0 - Blocker', status: 'Blocked', xpBounty: 100, createdAt: '2026-09-12 11:00:00', deadline: '2026-09-16 18:00:00', blockerDetails: 'External quota limit on API gateway — waiting for infra team quota grant.', tags: ['agent', 'evaluation'] },
-    { taskId: 'QST-1005', title: 'Set up local Docker eval harness', description: 'Reproducible containerized test environment for regression runs.', assignee: 'Devansh Kulkarni', assigneeEmail: 'dev.intern@company.com', priority: 'P2 - Medium', status: 'Done', xpBounty: 30, createdAt: '2026-09-11 14:00:00', deadline: '2026-09-15 18:00:00', completedAt: '2026-09-14 18:00:00', tags: ['devops', 'docker'] },
-    { taskId: 'QST-1006', title: 'Hybrid sparse/dense reranking module', description: 'Implement ScaNN vector search + BM25 reciprocal rank fusion.', assignee: 'Devansh Kulkarni', assigneeEmail: 'dev.intern@company.com', priority: 'P2 - Medium', status: 'Open', xpBounty: 30, createdAt: '2026-09-15 09:00:00', deadline: '2026-09-22 18:00:00', tags: ['search', 'AI'] },
-    { taskId: 'QST-1007', title: 'Write 14 unit test assertions for sanitization layer', description: 'Full branch coverage ensuring malicious characters are escaped.', assignee: 'Ananya Verma', assigneeEmail: 'ananya.dev@company.com', priority: 'P2 - Medium', status: 'Done', xpBounty: 30, createdAt: '2026-09-11 10:00:00', deadline: '2026-09-13 18:00:00', completedAt: '2026-09-12 15:00:00', tags: ['testing'] },
-  ];
+  private static normalizeTask(task: import('../types').TaskItem): import('../types').TaskItem {
+    const s = task.status as string;
+    const mapped: import('../types').TaskItem['status'] =
+      s === 'In Progress' || s === 'Ready' || s === 'In Review' || s === 'Done' || s === 'Backlog'
+        ? (s as import('../types').TaskItem['status'])
+        : s === 'Blocked'
+        ? 'Ready'
+        : 'Backlog';
+    return mapped === task.status ? task : { ...task, status: mapped };
+  }
+
+  private static readonly DEFAULT_TASKS: import('../types').TaskItem[] = [];
 
   public static async getTasks(): Promise<import('../types').TaskItem[]> {
     const remote = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks');
-    if (remote?.status === 'success' && Array.isArray(remote.tasks) && remote.tasks.length > 0) {
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(remote.tasks));
-      return remote.tasks;
+    if (remote?.status === 'success' && Array.isArray(remote.tasks)) {
+      const normalized = remote.tasks.map(t => this.normalizeTask(t));
+      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(normalized));
+      return normalized;
     }
-    return this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS);
+    return this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS).map(t => this.normalizeTask(t));
   }
 
   public static async saveTask(task: import('../types').TaskItem): Promise<void> {
@@ -679,15 +583,11 @@ export class ApiService {
 
   // ── Leaves ────────────────────────────────────────────────────────────────
 
-  private static readonly DEFAULT_LEAVES: import('../types').LeaveRequest[] = [
-    { leaveId: 'LVE-1001', employeeEmail: 'rohan.intern@company.com', employeeName: 'Rohan Sharma', leaveType: 'Exam / Study', startDate: '2026-09-20', endDate: '2026-09-23', daysCount: 4, reason: 'University semester exams — Computer Networks & Distributed Systems', status: 'Pending', streakProtected: false, tasksRescheduled: 0, submittedAt: '2026-09-15 10:00:00' },
-    { leaveId: 'LVE-1002', employeeEmail: 'ananya.dev@company.com', employeeName: 'Ananya Verma', leaveType: 'Personal', startDate: '2026-09-25', endDate: '2026-09-25', daysCount: 1, reason: 'Family engagement event', status: 'Approved', approverEmail: 'lead@questo.app', streakProtected: true, tasksRescheduled: 1, submittedAt: '2026-09-14 14:00:00' },
-    { leaveId: 'LVE-1003', employeeEmail: 'dev.intern@company.com', employeeName: 'Devansh Kulkarni', leaveType: 'Sick', startDate: '2026-09-16', endDate: '2026-09-16', daysCount: 1, reason: 'Viral fever recovery', status: 'Approved', approverEmail: 'lead@questo.app', streakProtected: true, tasksRescheduled: 0, submittedAt: '2026-09-16 09:00:00' },
-  ];
+  private static readonly DEFAULT_LEAVES: import('../types').LeaveRequest[] = [];
 
   public static async getLeaves(): Promise<import('../types').LeaveRequest[]> {
     const remote = await this.requestBackend<{ status: string; leaves?: import('../types').LeaveRequest[] }>('/api/leaves');
-    if (remote?.status === 'success' && Array.isArray(remote.leaves) && remote.leaves.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.leaves)) {
       localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(remote.leaves));
       return remote.leaves;
     }
@@ -724,14 +624,11 @@ export class ApiService {
 
   // ── Meetings ──────────────────────────────────────────────────────────────
 
-  private static readonly DEFAULT_MEETINGS: import('../types').MeetingItem[] = [
-    { meetingId: 'MTG-001', title: '1-on-1 CTO Blocker Resolution & Mentorship', attendees: ['cto@questo.app', 'rohan.intern@company.com'], meetLink: 'https://meet.google.com/kvr-nxpw-qtm', scheduledAt: '2026-09-16 15:00:00', duration: 30, type: '1-on-1 Mentorship', agenda: ['1. API gateway quota limit triage & local caching fallback review', '2. Cloudflare tunnel SSL handshake latency mitigation discussion', '3. Week 2 milestone re-scoping and mentor guidance'], createdBy: 'cto@questo.app', status: 'Scheduled' },
-    { meetingId: 'MTG-002', title: 'Weekly Engineering Sprint & Retrospective', attendees: ['lead@questo.app', 'ananya.dev@company.com', 'dev.intern@company.com'], meetLink: 'https://meet.google.com/zbw-hfya-vbc', scheduledAt: '2026-09-15 10:00:00', duration: 45, type: 'Sprint Planning', agenda: ['1. Sprint 3 backlog review and quest allocations', '2. Exam leave window capacity adjustments', '3. Code hygiene and CWE-1236 sanitization signoff'], createdBy: 'lead@questo.app', status: 'Completed' },
-  ];
+  private static readonly DEFAULT_MEETINGS: import('../types').MeetingItem[] = [];
 
   public static async getMeetings(): Promise<import('../types').MeetingItem[]> {
     const remote = await this.requestBackend<{ status: string; meetings?: import('../types').MeetingItem[] }>('/api/meetings');
-    if (remote?.status === 'success' && Array.isArray(remote.meetings) && remote.meetings.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.meetings)) {
       localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(remote.meetings));
       return remote.meetings;
     }
@@ -750,17 +647,11 @@ export class ApiService {
 
   // ── Team ──────────────────────────────────────────────────────────────────
 
-  private static readonly DEFAULT_TEAM: import('../types').TeamMember[] = [
-    { email: 'cto@questo.app', name: 'Aditya Kumar', role: 'CTO', title: 'Chief Technology Officer', department: 'Engineering', reportsTo: 'founder@questo.app', totalXp: 15200, level: 17, streakDays: 42, tasksCompleted: 183, deliveryReliability: 97, avatarColor: 'from-indigo-500 to-violet-600', initials: 'AK', joinedAt: '2026-01-01', status: 'Active' },
-    { email: 'lead@questo.app', name: 'Priya Patel', role: 'TEAM_LEAD', title: 'Engineering Lead', department: 'Engineering', reportsTo: 'cto@questo.app', totalXp: 8600, level: 13, streakDays: 28, tasksCompleted: 94, deliveryReliability: 94, avatarColor: 'from-cyan-500 to-blue-600', initials: 'PP', joinedAt: '2026-02-15', status: 'Active' },
-    { email: 'ananya.dev@company.com', name: 'Ananya Verma', role: 'ENGINEER', title: 'Software Engineer', department: 'Engineering', reportsTo: 'lead@questo.app', totalXp: 4200, level: 9, streakDays: 21, tasksCompleted: 47, deliveryReliability: 92, avatarColor: 'from-purple-500 to-pink-600', initials: 'AV', joinedAt: '2026-03-01', status: 'Active' },
-    { email: 'rohan.intern@company.com', name: 'Rohan Sharma', role: 'INTERN', title: 'AI Systems Engineering Intern', department: 'AI Research', reportsTo: 'lead@questo.app', totalXp: 1420, level: 4, streakDays: 14, tasksCompleted: 12, deliveryReliability: 86, avatarColor: 'from-blue-500 to-indigo-600', initials: 'RS', joinedAt: '2026-09-01', status: 'Active' },
-    { email: 'dev.intern@company.com', name: 'Devansh Kulkarni', role: 'INTERN', title: 'Infrastructure & Data Intern', department: 'Platform', reportsTo: 'lead@questo.app', totalXp: 980, level: 3, streakDays: 11, tasksCompleted: 8, deliveryReliability: 90, avatarColor: 'from-emerald-500 to-teal-600', initials: 'DK', joinedAt: '2026-09-01', status: 'Active' },
-  ];
+  private static readonly DEFAULT_TEAM: import('../types').TeamMember[] = [];
 
   public static async getTeam(): Promise<import('../types').TeamMember[]> {
     const remote = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team');
-    if (remote?.status === 'success' && Array.isArray(remote.team) && remote.team.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.team)) {
       localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(remote.team));
       return remote.team;
     }
@@ -771,7 +662,7 @@ export class ApiService {
 
   public static async getOrganizations(): Promise<TenantOrgItem[]> {
     const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
-    if (remote?.status === 'success' && Array.isArray(remote.orgs) && remote.orgs.length > 0) {
+    if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
       localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(remote.orgs));
       return remote.orgs;
     }
@@ -849,6 +740,7 @@ export class ApiService {
     name: string;
     role: string;
     skills: string;
+    feedback?: string;
   }): Promise<CandidateScreeningResult> {
     const remote = await this.requestBackend<CandidateScreeningResult & { status: string }>('/api/ai/talent/screen', {
       method: 'POST',
@@ -856,14 +748,40 @@ export class ApiService {
       signal: AbortSignal.timeout(35000),
     });
     if (remote?.summary) return remote;
+    const primarySkill = applicant.skills.split(',')[0]?.trim() || 'your core stack';
     return {
       provider: 'local-fallback',
       fitScore: 84,
-      recommendation: 'Strong Technical Match — Proceed to Screening',
-      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}.`,
-      strengths: [applicant.skills, 'Startup engineering readiness'],
+      hireBar: 'Hire',
+      recommendation: 'Proceed to Technical Screen',
+      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. Validate architecture depth under production load.`,
+      competencies: [
+        { dimension: 'Technical Depth', score: 86, rationale: `Strong foundation in ${primarySkill}.` },
+        { dimension: 'Systems & Scale', score: 80, rationale: 'Verify latency & fault-tolerance patterns.' },
+        { dimension: 'Role Alignment', score: 85, rationale: `Aligned with ${applicant.role}.` },
+        { dimension: 'Ownership Signal', score: 82, rationale: 'Explore end-to-end project ownership.' },
+      ],
+      strengths: [applicant.skills, 'Strong technical foundation', 'Rapid onboarding readiness'],
+      risks: [`Probe production scale experience beyond prototypes in ${primarySkill}`, 'Verify system observability habits'],
+      structuredQuestions: [
+        {
+          focusArea: primarySkill,
+          question: `Walk through a complex system you built using ${primarySkill} and how you handled failure modes.`,
+          signalToVerify: 'Demonstrates measurable debugging, bottleneck isolation, and architectural ownership.',
+        },
+        {
+          focusArea: 'Reliability & Scale',
+          question: 'How do you debug latency bottlenecks and quota limits in production?',
+          signalToVerify: 'Covers p95 tracing, backpressure, caching layers, and graceful degradation.',
+        },
+        {
+          focusArea: 'Engineering Quality',
+          question: 'Describe a time you improved code safety or test coverage on a tight deadline.',
+          signalToVerify: 'Balances shipping velocity with targeted high-leverage test assertions.',
+        },
+      ],
       interviewQuestions: [
-        `Walk through a complex system you built using ${applicant.skills.split(',')[0] || 'your core stack'}.`,
+        `Walk through a complex system you built using ${primarySkill}.`,
         'How do you debug latency bottlenecks and quota limits in production?',
         'Describe a time you improved code safety or test coverage on a tight deadline.',
       ],
@@ -887,5 +805,44 @@ export class ApiService {
       recommendation: `Safe to approve and protect ${leave.employeeName}'s streak; check sprint queue for handoffs.`,
       impactedTasks: [],
     };
+  }
+
+  public static async transcribeAudio(payload: {
+    audioBase64: string;
+    mimeType?: string;
+    fileName?: string;
+    language?: string;
+    prompt?: string;
+  }): Promise<AudioTranscriptionResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Audio transcription failed (HTTP ${res.status})`);
+    }
+    return data as AudioTranscriptionResult;
+  }
+
+  public static async parseResume(payload: {
+    fileBase64?: string;
+    fileName?: string;
+    mimeType?: string;
+    rawText?: string;
+  }): Promise<ParsedResumeResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/talent/parse-resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Resume parsing failed (HTTP ${res.status})`);
+    }
+    return data as ParsedResumeResult;
   }
 }

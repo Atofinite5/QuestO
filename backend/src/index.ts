@@ -15,11 +15,12 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 /* ─── Health & Service Discovery ───────────────────────────── */
 app.get('/health', async (_req, res) => {
   const dbHealth = await DataService.checkHealth();
+  const aiStatus = AiService.getStatus();
   res.json({
     status: 'ok',
     service: 'questo-backend',
@@ -31,8 +32,12 @@ app.get('/health', async (_req, res) => {
       supabaseConnected: dbHealth.connected,
       supabaseNote: dbHealth.message,
       gasConfigured: Boolean(env.gasWebAppUrl),
-      aiConfigured: AiService.getStatus().isLive,
-      aiProvider: AiService.getStatus().provider,
+      aiConfigured: aiStatus.isLive,
+      aiProvider: aiStatus.provider,
+      aiFallbackProvider: aiStatus.fallbackProvider,
+      audioConfigured: aiStatus.isAudioLive,
+      audioProvider: aiStatus.audioProvider,
+      audioModel: aiStatus.audioModel,
       n8nConfigured: Boolean(env.n8nWebhookUrl),
     },
     timestamp: new Date().toISOString(),
@@ -162,7 +167,7 @@ app.post('/api/tasks/batch', async (req, res) => {
   res.status(201).json({ status: 'success', count: incoming.length, tasks });
 });
 
-const VALID_TASK_STATUSES: TaskRecord['status'][] = ['Open', 'In Progress', 'Blocked', 'In Review', 'Done'];
+const VALID_TASK_STATUSES: TaskRecord['status'][] = ['Backlog', 'In Progress', 'Ready', 'In Review', 'Done'];
 const VALID_LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
 const VALID_APPLICANT_DECISIONS = ['Pending', 'Selected', 'Rejected'] as const;
 
@@ -247,13 +252,13 @@ app.post('/api/applicants', async (req, res) => {
   }
   const newApp = {
     appId: appItem.appId || 'APP-' + Math.floor(1004 + Math.random() * 8000),
-    name: appItem.name,
-    email: appItem.email || '',
-    role: appItem.role || 'Software Engineering Intern',
-    skills: appItem.skills || 'Python, TypeScript, React',
-    resumeUrl: appItem.resumeUrl || 'https://drive.google.com/sample_resume',
+    name: String(appItem.name).trim(),
+    email: String(appItem.email || '').trim(),
+    role: String(appItem.role || 'Software Engineering Intern').trim(),
+    skills: String(appItem.skills || '').trim(),
+    resumeUrl: String(appItem.resumeUrl || '').trim(),
     decision: 'Pending' as const,
-    feedback: '',
+    feedback: String(appItem.feedback || '').trim(),
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
   };
   await DataService.createApplicant(newApp);

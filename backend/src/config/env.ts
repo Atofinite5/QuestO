@@ -13,5 +13,9 @@ export const env = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   openAiApiKey: process.env.OPENAI_API_KEY || '',
   aiModel: process.env.AI_MODEL || 'openai/gpt-oss-120b',
+  groqApiKey: process.env.GROQ_API_KEY || '',
+  groqBaseUrl: (process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, ''),
+  groqChatModel: process.env.GROQ_CHAT_MODEL || process.env.AI_MODEL || 'openai/gpt-oss-120b',
+  groqTranscribeModel: process.env.GROQ_TRANSCRIBE_MODEL || 'whisper-large-v3',
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
 };

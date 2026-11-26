@@ -131,6 +131,9 @@ export const AppSettingsPage: React.FC = () => {
                 <span className={`px-2 py-0.5 rounded-md ${health.integrations.aiConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
                   Agent Keys: {health.integrations.aiConfigured ? 'Configured' : 'Unset in backend/.env'}
                 </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.audioConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Audio STT: {health.integrations.audioConfigured ? `Groq (${health.integrations.audioModel || 'whisper-large-v3'})` : 'Add GROQ_API_KEY in backend/.env'}
+                </span>
               </div>
             )}
           </div>
@@ -162,21 +165,26 @@ export const AppSettingsPage: React.FC = () => {
 
           <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300 space-y-1.5">
             <div>
-              <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent Engine:</span> Powered by our dedicated Questo Sentinel Agent. Add your AiCredits key (<code className="font-mono">AI_PROVIDER_API_KEY</code>) and model (<code className="font-mono">AI_MODEL</code>) in <code className="font-mono">backend/.env</code> (base URL: <code className="font-mono">https://aicredits.in/v1</code>).
+              <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent Engine:</span> Primary LLM via Groq (<code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">GROQ_CHAT_MODEL=openai/gpt-oss-120b</code>), automatic fallback via AiCredits (<code className="font-mono">AI_PROVIDER_API_KEY</code>), and Audio STT via Groq (<code className="font-mono">whisper-large-v3</code>) in <code className="font-mono">backend/.env</code>.
             </div>
             {aiStatus && (
               <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
                 <span className={`px-2 py-0.5 rounded-md ${aiStatus.isLive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
-                  Provider: {aiStatus.isLive ? aiStatus.provider : 'Telemetry Fallback (set AI_PROVIDER_API_KEY in backend/.env)'}
+                  Primary LLM: {aiStatus.isLive ? `${aiStatus.provider} (${aiStatus.model})` : 'Telemetry Fallback (set GROQ_API_KEY or AI_PROVIDER_API_KEY)'}
                 </span>
-                <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
-                  5/5 AI Endpoints Ready
+                {aiStatus.fallbackProvider && (
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                    Fallback: {aiStatus.fallbackProvider}
+                  </span>
+                )}
+                <span className={`px-2 py-0.5 rounded-md ${aiStatus.isAudioLive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
+                  Audio: {aiStatus.isAudioLive ? `${aiStatus.audioProvider} (${aiStatus.audioModel})` : `Groq ${aiStatus.audioModel || 'whisper-large-v3'} (set GROQ_API_KEY)`}
                 </span>
               </div>
             )}
           </div>
 
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">Secret tokens (<code className="font-mono">AI_PROVIDER_API_KEY</code>, <code className="font-mono">GAS_SHARED_TOKEN</code>, <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>) belong strictly in <code className="font-mono">backend/.env</code>.</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Secret tokens (<code className="font-mono">AI_PROVIDER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">GAS_SHARED_TOKEN</code>, <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>) belong strictly in <code className="font-mono">backend/.env</code>.</p>
 
           <div>
             <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">
