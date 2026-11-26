@@ -16,8 +16,7 @@ export const TeamPage: React.FC = () => {
   }, []);
 
   const top3 = [...team].sort((a, b) => b.totalXp - a.totalXp).slice(0, 3);
-  if (top3.length < 3) return null; // loading guard
-  const podiumOrder = [top3[1], top3[0], top3[2]];
+  const podiumOrder = top3.length >= 3 ? [top3[1], top3[0], top3[2]] : [];
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
@@ -26,8 +25,17 @@ export const TeamPage: React.FC = () => {
         subtitle="Track engineer streaks, XP progression, and delivery reliability."
       />
 
-      {/* Leaderboard Podium (Top 3) */}
-      <div>
+      {team.length === 0 ? (
+        <div className="p-10 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-2">
+          <Users className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
+          <p className="text-sm font-semibold text-zinc-900 dark:text-white">No team members found</p>
+          <p className="text-xs text-zinc-400">Connect the backend microservice / Supabase database to load your organization roster.</p>
+        </div>
+      ) : (
+        <>
+          {/* Leaderboard Podium (Top 3) */}
+          {podiumOrder.length === 3 && (
+            <div>
         <div className="flex items-center gap-2 mb-4">
           <Award className="w-4 h-4 text-amber-500" />
           <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
@@ -121,6 +129,7 @@ export const TeamPage: React.FC = () => {
           </div>
         </div>
       </div>
+          )}
 
       {/* Full Leaderboard Table */}
       <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-sm overflow-hidden">
@@ -200,6 +209,8 @@ export const TeamPage: React.FC = () => {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiService, RoadmapMilestone } from '../../services/api';
 import { TaskItem } from '../../types';
+import { useAuth } from '../../contexts/AuthContext';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
 
 interface ActiveInitiative {
@@ -28,153 +29,25 @@ interface ActiveInitiative {
   milestones: RoadmapMilestone[];
 }
 
-const DEFAULT_INITIATIVES: ActiveInitiative[] = [
-  {
-    id: 'init-eval-framework',
-    title: 'Multi-Agent Evaluation Framework & Sentinel Engine',
-    objective: 'Build end-to-end evaluation harness, real-time CTO risk triage sentinel, and production deployment on Cloud Run.',
-    status: 'In Progress',
-    totalXp: 950,
-    lead: 'Rohan Sharma',
-    targetQuarter: 'Q3 Sprint 4',
-    milestones: [
-      {
-        week: 1,
-        title: 'Local Test Harness & Schema Sanitization',
-        deliverables: [
-          'Wire local benchmark test harness with mock inputs',
-          'Implement structured JSON schema validation & parsing',
-          'Benchmark prompt execution token latency across 100 test cases'
-        ],
-        xpBounty: 200,
-        tasks: [
-          { id: 'T-101', title: 'Author schema validation unit tests', description: 'Validate strict type contracts', xp: 60 },
-          { id: 'T-102', title: 'Local mock server harness', description: 'Simulate inbound webhooks offline', xp: 70 },
-          { id: 'T-103', title: 'Sanitize prompt injection edge-cases', description: 'CWE-1236 compliance tests', xp: 70 },
-        ]
-      },
-      {
-        week: 2,
-        title: 'High-Concurrency Caching & Idempotency Router',
-        deliverables: [
-          'Author Redis/Memory cache with 5-minute TTL',
-          'Implement idempotency keys for all incoming webhooks',
-          'Mitigate API gateway quota exhaustion through local caching'
-        ],
-        xpBounty: 250,
-        tasks: [
-          { id: 'T-201', title: 'Sentinel Agent connector schema', description: 'Wire temperature 0.2 JSON schema endpoint', xp: 60 },
-          { id: 'T-202', title: 'Inbound POST router & idempotency cache', description: 'Prevent duplicate webhook execution', xp: 90 },
-          { id: 'T-203', title: 'Real-time telemetry event logging', description: 'Log latency to operations sheet', xp: 100 },
-        ]
-      },
-      {
-        week: 3,
-        title: 'Real-Time CTO Alert Sentinel & Automation Workflows',
-        deliverables: [
-          'Connect n8n incident dispatcher for P0 blocker escalation',
-          'Auto-generate Google Meet 1-on-1 triage calendar invites',
-          'Synthesize daily sentiment radar with streak protection'
-        ],
-        xpBounty: 250,
-        tasks: [
-          { id: 'T-301', title: 'n8n Incident webhook dispatcher', description: 'Send high-urgency notifications directly to CTO', xp: 90 },
-          { id: 'T-302', title: 'Automated Google Meet scheduler', description: 'Generate calendar invites on blocker triage', xp: 80 },
-          { id: 'T-303', title: 'Sentiment radar analytics visualizer', description: '7-day rolling velocity charts', xp: 80 },
-        ]
-      },
-      {
-        week: 4,
-        title: 'Production Multi-Tenant Deployment & RLS Verification',
-        deliverables: [
-          'Deploy containerized backend to GCP Cloud Run',
-          'Verify Supabase Row-Level Security across company tenant boundaries',
-          'Final milestone demo with executive leadership'
-        ],
-        xpBounty: 250,
-        tasks: [
-          { id: 'T-401', title: 'Cloud Run production container build', description: 'Multi-stage Dockerfile with non-root user', xp: 90 },
-          { id: 'T-402', title: 'PostgreSQL RLS tenant isolation test suite', description: 'Verify cross-tenant data leakage prevention', xp: 90 },
-          { id: 'T-403', title: 'Executive demonstration & handoff', description: 'Present telemetry KPIs to CTO & CEO', xp: 70 },
-        ]
-      }
-    ]
-  },
-  {
-    id: 'init-tenant-rls',
-    title: 'Zero-Trust Multi-Tenant Isolation & Supabase PostgreSQL RLS',
-    objective: 'Implement cryptographic tenant boundaries, company-scoped JWT tokens, and automated audit trails.',
-    status: 'In Progress',
-    totalXp: 1200,
-    lead: 'Ananya Verma',
-    targetQuarter: 'Q4 Sprint 1',
-    milestones: [
-      {
-        week: 1,
-        title: 'Database Schema Partitioning & RLS Policies',
-        deliverables: [
-          'Add company_id foreign key constraint across all tables',
-          'Write strict Row-Level Security SELECT/INSERT/UPDATE policies',
-          'Penetration testing verifying zero cross-tenant leakage'
-        ],
-        xpBounty: 300,
-        tasks: [
-          { id: 'T-RLS-01', title: 'Company foreign key migration script', description: 'Run PostgreSQL migration', xp: 100 },
-          { id: 'T-RLS-02', title: 'Define RLS security policies', description: 'Lock access by auth.jwt() -> company_id', xp: 100 },
-          { id: 'T-RLS-03', title: 'Execute cross-tenant attack harness', description: 'Verify HTTP 403 on cross queries', xp: 100 },
-        ]
-      },
-      {
-        week: 2,
-        title: 'Fast Context Switcher & Audit Log Stream',
-        deliverables: [
-          'Wire Fast Role & Tenant Switcher modal in frontend',
-          'Log every privilege escalation event to immutable audit table',
-          'Connect Super Admin Control Plane views'
-        ],
-        xpBounty: 300,
-        tasks: [
-          { id: 'T-RLS-04', title: 'Build fast tenant switcher component', description: 'One-click role impersonation for testing', xp: 100 },
-          { id: 'T-RLS-05', title: 'Audit event streaming trigger', description: 'Store user, role, and action in audit ledger', xp: 100 },
-          { id: 'T-RLS-06', title: 'Super Admin Control Plane UI', description: 'Tenant management dashboard', xp: 100 },
-        ]
-      }
-    ]
-  },
-  {
-    id: 'init-realtime-radar',
-    title: 'Executive Real-Time Radar & Push Triage',
-    objective: 'Live WebSocket feed of team velocity, automated blocker escalations, and 1-click Slack digests.',
-    status: 'Planning',
-    totalXp: 800,
-    lead: 'Devansh Kulkarni',
-    targetQuarter: 'Q4 Sprint 2',
-    milestones: [
-      {
-        week: 1,
-        title: 'Real-Time Telemetry Pipeline & WebSocket Hub',
-        deliverables: [
-          'Set up SSE/WebSocket event hub for live activity updates',
-          'Design Bloomberg-grade latency and velocity graphs',
-          'Connect Slack and Google Meet calendar webhooks'
-        ],
-        xpBounty: 400,
-        tasks: [
-          { id: 'T-RADAR-01', title: 'SSE event hub implementation', description: 'Live event streaming to dashboard', xp: 150 },
-          { id: 'T-RADAR-02', title: 'Telemetry graph components', description: 'Sparklines and variance pills', xp: 150 },
-          { id: 'T-RADAR-03', title: 'Slack bot digest notification node', description: 'Webhook integration node', xp: 100 },
-        ]
-      }
-    ]
-  }
-];
+const STORAGE_INITIATIVES_KEY = 'questo_initiatives';
 
 export const RoadmapsPage: React.FC = () => {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'initiatives' | 'deconstructor'>('initiatives');
-  const [initiatives, setInitiatives] = useState<ActiveInitiative[]>(DEFAULT_INITIATIVES);
-  const [selectedInitiative, setSelectedInitiative] = useState<ActiveInitiative>(DEFAULT_INITIATIVES[0]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [initiatives, setInitiatives] = useState<ActiveInitiative[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_INITIATIVES_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return [];
+  });
+  const [selectedInitiative, setSelectedInitiative] = useState<ActiveInitiative | null>(() => initiatives[0] || null);
+  const [isLoading] = useState(false);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_INITIATIVES_KEY, JSON.stringify(initiatives)); } catch { /* ignore */ }
+  }, [initiatives]);
 
   // Checked deliverables interactive state (persisted in localStorage)
   const [checkedDeliverables, setCheckedDeliverables] = useState<Record<string, boolean>>(() => {
@@ -182,20 +55,7 @@ export const RoadmapsPage: React.FC = () => {
       const saved = localStorage.getItem('questo_roadmap_deliverables');
       if (saved) return JSON.parse(saved);
     } catch { /* ignore */ }
-    return {
-      'init-eval-framework-0-0': true,
-      'init-eval-framework-0-1': true,
-      'init-eval-framework-0-2': true,
-      'init-eval-framework-1-0': true,
-      'init-eval-framework-1-1': true,
-      'init-eval-framework-1-2': false,
-      'init-eval-framework-2-0': false,
-      'init-eval-framework-2-1': false,
-      'init-eval-framework-2-2': false,
-      'init-eval-framework-3-0': false,
-      'init-eval-framework-3-1': false,
-      'init-eval-framework-3-2': false,
-    };
+    return {};
   });
 
   useEffect(() => {
@@ -203,11 +63,9 @@ export const RoadmapsPage: React.FC = () => {
   }, [checkedDeliverables]);
 
   // Deconstructor Form State
-  const [visionText, setVisionText] = useState(
-    'Build a real-time Redis caching and idempotency router for Google Apps Script to mitigate API quota limits. Include CWE-1236 mitigation and automated P0 incident alerts to the CTO.'
-  );
-  const [internName, setInternName] = useState('Rohan Sharma');
-  const [internEmail, setInternEmail] = useState('rohan.intern@company.com');
+  const [visionText, setVisionText] = useState('');
+  const [internName, setInternName] = useState(user?.name || '');
+  const [internEmail, setInternEmail] = useState(user?.email || '');
   const [weeksCount, setWeeksCount] = useState(4);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
@@ -216,6 +74,7 @@ export const RoadmapsPage: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleToggleDeliverable = (mIdx: number, dIdx: number) => {
+    if (!selectedInitiative) return;
     const key = `${selectedInitiative.id}-${mIdx}-${dIdx}`;
     const nextState = !checkedDeliverables[key];
 
@@ -292,7 +151,7 @@ export const RoadmapsPage: React.FC = () => {
           assignee: internName,
           assigneeEmail: internEmail,
           priority,
-          status: 'Open',
+          status: 'Backlog',
           xpBounty: Math.max(10, Number(task.xp) || 50),
           createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
           deadline: deadlineStr,
@@ -302,12 +161,24 @@ export const RoadmapsPage: React.FC = () => {
     });
 
     await ApiService.saveTasksBatch(provisionedTasks);
+    const createdInit: ActiveInitiative = {
+      id: `init-${batchStamp}`,
+      title: visionText.split(/[.!?]/)[0].slice(0, 72) || 'Provisioned Roadmap Initiative',
+      objective: visionText,
+      status: 'In Progress',
+      totalXp: generatedRoadmap.reduce((sum, m) => sum + (Number(m.xpBounty) || 0), 0),
+      lead: internName || user?.name || 'Assignee',
+      targetQuarter: `${weeksCount}W Sprint`,
+      milestones: generatedRoadmap,
+    };
+    setInitiatives(prev => [createdInit, ...prev]);
+    setSelectedInitiative(createdInit);
     setIsProvisioning(false);
     setProvisionedCount(provisionedTasks.length);
 
     confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
     setStatusMessage(
-      `🎉 Accepted! Provisioned ${provisionedTasks.length} milestone quests directly into the Task Queue for ${internName}.`
+      `🎉 Accepted! Provisioned ${provisionedTasks.length} milestone quests directly into the Task Queue for ${internName || 'the team'}.`
     );
   };
 
@@ -315,7 +186,7 @@ export const RoadmapsPage: React.FC = () => {
     return <RoadmapsSkeleton />;
   }
 
-  const currentProgress = getInitiativeProgress(selectedInitiative);
+  const currentProgress = selectedInitiative ? getInitiativeProgress(selectedInitiative) : 0;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -365,6 +236,23 @@ export const RoadmapsPage: React.FC = () => {
 
       {/* ── TAB 1: ACTIVE INITIATIVES & GANTT ROADMAP ── */}
       {activeTab === 'initiatives' && (
+        initiatives.length === 0 || !selectedInitiative ? (
+          <div className="p-12 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-3">
+            <Layers className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
+            <h3 className="text-sm font-bold text-zinc-950 dark:text-white">No active roadmap initiatives yet</h3>
+            <p className="text-xs text-zinc-400 max-w-md mx-auto">
+              Use the Milestone Deconstructor to break down a goal with AI and provision real initiatives & tasks.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveTab('deconstructor')}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Open Milestone Deconstructor</span>
+            </button>
+          </div>
+        ) : (
         <div className="space-y-6">
           
           {/* Initiative Selector Cards */}
@@ -569,6 +457,7 @@ export const RoadmapsPage: React.FC = () => {
           </div>
 
         </div>
+        )
       )}
 
       {/* ── TAB 2: AUTONOMOUS VISION DECONSTRUCTOR ── */}

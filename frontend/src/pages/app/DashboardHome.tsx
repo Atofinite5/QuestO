@@ -148,15 +148,21 @@ export const DashboardHome: React.FC = () => {
   // ── Derived KPIs ─────────────────────────────────────────
   const activeTasks = tasks.filter(t => t.status !== 'Done');
   const doneTasks = tasks.filter(t => t.status === 'Done');
-  const blockedTasks = tasks.filter(t => t.status === 'Blocked');
+  const blockedTasks = tasks.filter(t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker'));
   const completionRate = tasks.length ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
   const totalXp = team.reduce((a, m) => a + (m.totalXp || 0), 0);
   const topMember = [...team].sort((a, b) => (b.totalXp || 0) - (a.totalXp || 0))[0];
   const standupRate = team.length ? Math.min(100, Math.round((new Set(eods.map(e => e.internEmail.toLowerCase())).size / team.length) * 100)) : 0;
   const activeBlockers = eods.filter(e => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
-  const sprintVelocity = [26, 32, 29, 38, doneTasks.length || 35]; // last 5 sprints
-  const reliabilityTrend = [84, 87, 82, 91, completionRate || 88];
-  const avgReliability = team.length ? Math.round(team.reduce((a, m) => a + (m.deliveryReliability || 88), 0) / team.length) : 91;
+  const sprintVelocity = [
+    tasks.filter(t => t.status === 'Backlog').length,
+    tasks.filter(t => t.status === 'Ready').length,
+    tasks.filter(t => t.status === 'In Progress').length,
+    tasks.filter(t => t.status === 'In Review').length,
+    doneTasks.length,
+  ];
+  const avgReliability = team.length ? Math.round(team.reduce((a, m) => a + (m.deliveryReliability || 0), 0) / team.length) : 0;
+  const reliabilityTrend = team.length ? team.map(m => m.deliveryReliability || 0) : [0, 0];
 
   // My tasks if intern
   const myTasks = tasks.filter(t =>
@@ -311,8 +317,8 @@ export const DashboardHome: React.FC = () => {
               <div className="p-5 flex items-end justify-between">
                 <div>
                   <p className="text-xs text-zinc-400 uppercase tracking-wider mb-1">Tasks Completed</p>
-                  <p className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-white">{doneTasks.length + 29}</p>
-                  <Delta value={+12} suffix="% MoM" />
+                  <p className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-white">{doneTasks.length}</p>
+                  <Delta value={completionRate} suffix="% Done" />
                 </div>
                 <Sparkline data={sprintVelocity} color="#6366f1" />
               </div>
@@ -360,7 +366,7 @@ export const DashboardHome: React.FC = () => {
                     >
                       <td className="px-5 py-3">
                         <div className="flex items-start gap-2">
-                          {task.status === 'Blocked' && <AlertOctagon className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />}
+                          {Boolean(task.blockerDetails) && <AlertOctagon className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />}
                           <div>
                             <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 leading-tight line-clamp-1">{task.title}</p>
                             <p className="text-[11px] text-zinc-400 font-mono">{task.taskId}</p>
@@ -384,7 +390,7 @@ export const DashboardHome: React.FC = () => {
                       <td className="px-3 py-3">
                         <Pill
                           label={task.status}
-                          color={task.status === 'Blocked' ? 'rose' : task.status === 'In Progress' ? 'blue' : task.status === 'In Review' ? 'violet' : 'amber'}
+                          color={task.status === 'In Progress' ? 'blue' : task.status === 'Ready' ? 'emerald' : task.status === 'In Review' ? 'violet' : 'amber'}
                         />
                       </td>
                       <td className="px-5 py-3 text-right">

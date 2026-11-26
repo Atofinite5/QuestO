@@ -67,6 +67,18 @@ export const DashboardLayout: React.FC = () => {
   const handleSwitchAccount = async (account: DevAccount) => {
     await loginAsDevUser(account);
     setDevSwitcherOpen(false);
+    setUserMenuOpen(false);
+    setMobileMenuOpen(false);
+    setAgentResult(null);
+
+    const p = location.pathname;
+    if (
+      (p.startsWith('/app/platform') && !PERMISSIONS.canAccessPlatformControlPlane(account.role)) ||
+      (p.startsWith('/app/talent') && !PERMISSIONS.canAccessTalent(account.role)) ||
+      (p.startsWith('/app/settings') && !PERMISSIONS.canAccessSettings(account.role))
+    ) {
+      navigate('/app', { replace: true });
+    }
   };
 
   const role = user?.role;
@@ -391,7 +403,7 @@ export const DashboardLayout: React.FC = () => {
             <button
               type="button"
               onClick={() => setDevSwitcherOpen(true)}
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-colors cursor-pointer"
             >
               <Zap className="w-3.5 h-3.5 text-amber-500" />
               <span>Switch Role</span>
@@ -539,14 +551,20 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          <Outlet key={user?.id || 'anon'} />
         </main>
       </div>
 
       {/* Dev Role Switcher Modal */}
       {devSwitcherOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setDevSwitcherOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">

@@ -6,62 +6,10 @@ import {
   ExternalLink, Key, Clock, AlertTriangle 
 } from 'lucide-react';
 
-interface TenantOrg {
-  id: string;
-  name: string;
-  slug: string;
-  status: 'ACTIVE' | 'PROVISIONING' | 'SUSPENDED';
-  plan: 'Enterprise 2.0' | 'Growth Scale' | 'Starter';
-  currency: 'USD' | 'INR' | 'EUR';
-  memberCount: number;
-  aiTokensUsed: string;
-  createdAt: string;
-  region: string;
-}
-
-const INITIAL_ORGS: TenantOrg[] = [
-  {
-    id: 'org-questo-primary',
-    name: 'Questo Technologies',
-    slug: 'questo-tech',
-    status: 'ACTIVE',
-    plan: 'Enterprise 2.0',
-    currency: 'USD',
-    memberCount: 24,
-    aiTokensUsed: '1,420,500',
-    createdAt: '2026-08-14',
-    region: 'ap-south-1',
-  },
-  {
-    id: 'org-acme-corp',
-    name: 'Acme Systems Corp',
-    slug: 'acme-systems',
-    status: 'ACTIVE',
-    plan: 'Growth Scale',
-    currency: 'USD',
-    memberCount: 8,
-    aiTokensUsed: '342,100',
-    createdAt: '2026-10-02',
-    region: 'us-east-1',
-  },
-  {
-    id: 'org-vertex-labs',
-    name: 'Vertex Robotics Labs',
-    slug: 'vertex-robotics',
-    status: 'PROVISIONING',
-    plan: 'Enterprise 2.0',
-    currency: 'USD',
-    memberCount: 15,
-    aiTokensUsed: '84,000',
-    createdAt: '2026-11-20',
-    region: 'eu-central-1',
-  },
-];
-
 export const PlatformAdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'organizations' | 'limits' | 'audit'>('organizations');
   const [searchQuery, setSearchQuery] = useState('');
-  const [orgs, setOrgs] = useState<TenantOrgItem[]>(INITIAL_ORGS);
+  const [orgs, setOrgs] = useState<TenantOrgItem[]>([]);
   const [showProvisionModal, setShowProvisionModal] = useState(false);
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgPlan, setNewOrgPlan] = useState<'Enterprise 2.0' | 'Growth Scale' | 'Starter'>('Enterprise 2.0');
@@ -250,18 +198,16 @@ export const PlatformAdminPage: React.FC = () => {
         <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 space-y-3">
           <h3 className="text-sm font-bold text-zinc-950 dark:text-white">Security & Cryptographic Audit Stream</h3>
           <div className="space-y-2 font-mono text-[11px] text-zinc-500">
-            <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 flex items-center justify-between">
-              <span>[2026-11-24 17:42:01] TENANT_PROVISIONED: Acme Systems Corp (ap-south-1)</span>
-              <span className="text-emerald-500">200 OK</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 flex items-center justify-between">
-              <span>[2026-11-24 16:11:32] RLS_ENFORCEMENT_CHECK: 100% compliant across 8 tables</span>
-              <span className="text-indigo-500">PASSED</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 flex items-center justify-between">
-              <span>[2026-11-24 15:02:19] SENTINEL_AGENT_KEY_ROTATED: Automated weekly rotation</span>
-              <span className="text-emerald-500">SUCCESS</span>
-            </div>
+            {orgs.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-4 text-center">No tenant audit events recorded yet.</p>
+            ) : (
+              orgs.map((org) => (
+                <div key={org.id} className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 flex items-center justify-between">
+                  <span>[{org.createdAt}] TENANT_SYNC: {org.name} ({org.region}) · {org.plan}</span>
+                  <span className="text-emerald-500">{org.status}</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

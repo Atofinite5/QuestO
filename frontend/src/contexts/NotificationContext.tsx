@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import { UserRole } from '../types';
+import { useAuth } from './AuthContext';
 
 export interface AppNotification {
   id: string;
@@ -8,6 +10,23 @@ export interface AppNotification {
   timestamp: string;
   read: boolean;
   actionUrl?: string;
+  companyId: string;
+  targetRoles?: UserRole[];
+  targetEmails?: string[];
+  targetNames?: string[];
+  readBy?: string[];
+  dismissedBy?: string[];
+}
+
+export interface AddNotificationInput {
+  title: string;
+  message: string;
+  type?: AppNotification['type'];
+  actionUrl?: string;
+  companyId?: string;
+  targetRoles?: UserRole[];
+  targetEmails?: string[];
+  targetNames?: string[];
 }
 
 interface NotificationContextType {
@@ -16,90 +35,103 @@ interface NotificationContextType {
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   clearNotification: (id: string) => void;
-  addNotification: (item: {
-    title: string;
-    message: string;
-    type?: AppNotification['type'];
-    actionUrl?: string;
-  }) => void;
+  addNotification: (item: AddNotificationInput) => void;
 }
 
-const STORAGE_KEY = 'questo_notifications_v2';
-
-const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'notif-1',
-    title: '🚨 P0 Blocker Escalated',
-    message: 'Rohan Sharma escalated an API gateway quota bottleneck requiring CTO unblocking.',
-    type: 'blocker',
-    timestamp: '12m ago',
-    read: false,
-    actionUrl: '/app/standups',
-  },
-  {
-    id: 'notif-2',
-    title: '⚡ Quest Bounty Completed',
-    message: 'Ananya Verma merged CWE-1236 sanitization layer (+100 XP awarded).',
-    type: 'quest',
-    timestamp: '45m ago',
-    read: false,
-    actionUrl: '/app/tasks',
-  },
-  {
-    id: 'notif-3',
-    title: '🌴 Leave Request Submitted',
-    message: 'Rohan Sharma requested 4 days Exam / Study leave (streak protection pending).',
-    type: 'leave',
-    timestamp: '2h ago',
-    read: false,
-    actionUrl: '/app/leaves',
-  },
-  {
-    id: 'notif-4',
-    title: '🎯 Strategic Milestone Progress',
-    message: 'Multi-Agent Evaluation Framework initiative reached 68% deliverables completion.',
-    type: 'directive',
-    timestamp: '3h ago',
-    read: true,
-    actionUrl: '/app/roadmaps',
-  },
-];
+const STORAGE_KEY = 'questo_notifications_v3';
+const LEGACY_STORAGE_KEY = 'questo_notifications_v2';
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => {
+  const { user } = useAuth();
+
+  const [allNotifications, setAllNotifications] = useState<AppNotification[]>(() => {
     try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) return JSON.parse(saved);
     } catch {
       // fallback
     }
-    return INITIAL_NOTIFICATIONS;
+    return [];
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(allNotifications));
     } catch {
       // ignore
     }
-  }, [notifications]);
+  }, [allNotifications]);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const userKey = (user?.email || user?.id || '').toLowerCase();
+
+  const visibleNotifications = useMemo(() => {
+    if (!user) return [];
+
+    return allNotifications
+      .filter((n) => {
+        // Strict multi-tenant isolation
+        if (n.companyId && user.companyId && n.companyId !== user.companyId) {
+          return false;
+        }
+        // Per-user dismissal
+        if (userKey && (n.dismissedBy || []).includes(userKey)) {
+          return false;
+        }
+
+        const roleMatch = Boolean(n.targetRoles?.includes(user.role));
+        const emailMatch = Boolean(
+          n.targetEmails?.some((e) => e && e.toLowerCase() === user.email.toLowerCase())
+        );
+        const nameMatch = Boolean(
+          n.targetNames?.some((nm) => nm && nm.toLowerCase() === user.name.toLowerCase())
+        );
+
+        // Require an explicit recipient match so notifications never leak across roles
+        return roleMatch || emailMatch || nameMatch;
+      })
+      .map((n) => ({
+        ...n,
+        read: userKey ? (n.readBy || []).includes(userKey) || n.read : n.read,
+      }));
+  }, [allNotifications, user, userKey]);
+
+  const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
   const markAsRead = (id: string) => {
-    setNotifications(prev =>
-      prev.map(n => (n.id === id ? { ...n, read: true } : n))
+    if (!userKey) return;
+    setAllNotifications((prev) =>
+      prev.map((n) =>
+        n.id === id
+          ? { ...n, readBy: Array.from(new Set([...(n.readBy || []), userKey])) }
+          : n
+      )
     );
   };
 
   const markAllAsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    if (!userKey) return;
+    const visibleIds = new Set(visibleNotifications.map((n) => n.id));
+    setAllNotifications((prev) =>
+      prev.map((n) =>
+        visibleIds.has(n.id)
+          ? { ...n, readBy: Array.from(new Set([...(n.readBy || []), userKey])) }
+          : n
+      )
+    );
   };
 
   const clearNotification = (id: string) => {
-    setNotifications(prev => prev.filter(n => n.id !== id));
+    if (!userKey) return;
+    setAllNotifications((prev) =>
+      prev.map((n) =>
+        n.id === id
+          ? { ...n, dismissedBy: Array.from(new Set([...(n.dismissedBy || []), userKey])) }
+          : n
+      )
+    );
   };
 
   const addNotification = ({
@@ -107,28 +139,39 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     message,
     type = 'standup',
     actionUrl,
-  }: {
-    title: string;
-    message: string;
-    type?: AppNotification['type'];
-    actionUrl?: string;
-  }) => {
+    companyId,
+    targetRoles,
+    targetEmails,
+    targetNames,
+  }: AddNotificationInput) => {
+    const resolvedCompany = companyId || user?.companyId || 'questo-technologies';
+    const hasExplicitTarget =
+      (targetRoles && targetRoles.length > 0) ||
+      (targetEmails && targetEmails.length > 0) ||
+      (targetNames && targetNames.length > 0);
+
     const newNotif: AppNotification = {
-      id: `notif-${Date.now()}`,
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
       message,
       type,
       timestamp: 'Just now',
       read: false,
       actionUrl,
+      companyId: resolvedCompany,
+      targetRoles: hasExplicitTarget ? targetRoles : user ? [user.role] : undefined,
+      targetEmails: targetEmails?.filter(Boolean),
+      targetNames: targetNames?.filter(Boolean),
+      readBy: [],
+      dismissedBy: [],
     };
-    setNotifications(prev => [newNotif, ...prev]);
+    setAllNotifications((prev) => [newNotif, ...prev].slice(0, 100));
   };
 
   return (
     <NotificationContext.Provider
       value={{
-        notifications,
+        notifications: visibleNotifications,
         unreadCount,
         markAsRead,
         markAllAsRead,
