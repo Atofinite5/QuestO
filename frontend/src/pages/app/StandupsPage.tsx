@@ -3,14 +3,14 @@
  * Design: Linear Asynchronous Standups × Geekbot × Salesforce Activity Stream
  * Complete daily team adherence, task auto-import, morale pulse, and CTO unblocking.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import {
   Send, AlertOctagon, CheckCircle2, Clock, Search,
   Filter, ChevronDown, ChevronUp, MessageSquare, Flame,
   FileText, Circle, ArrowUpRight, Sparkles, User, Calendar,
   Copy, Check, AlertTriangle, ShieldCheck, Zap, RefreshCw,
-  TrendingUp, Users, ArrowRight, BellRing, Sparkle
+  TrendingUp, Users, ArrowRight, BellRing, Sparkle, Mic, Square, Upload
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -45,11 +45,10 @@ const StandupRow: React.FC<{
   const initials = eod.internName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
 
   return (
-    <div className={`rounded-2xl border transition-all ${
-      eod.hasBlocker
-        ? 'border-rose-300/80 dark:border-rose-500/30 bg-rose-50/20 dark:bg-rose-500/5'
-        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
-    }`}>
+    <div className={`rounded-2xl border transition-all ${eod.hasBlocker
+      ? 'border-rose-300/80 dark:border-rose-500/30 bg-rose-50/20 dark:bg-rose-500/5'
+      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
+      }`}>
       {/* Row Header */}
       <div
         onClick={onToggle}
@@ -95,21 +94,21 @@ const StandupRow: React.FC<{
       {/* Expanded Details */}
       {isExpanded && (
         <div className="px-4 pb-4 pt-1 border-t border-zinc-100 dark:border-zinc-800/80 space-y-3.5 text-xs">
-          
-          {/* Completed Yesterday */}
+
+          {/* Completed Today */}
           <div>
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
-              Done Yesterday / Delivered
+              Completed Today / Delivered
             </span>
             <p className="text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed bg-zinc-50 dark:bg-zinc-800/40 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
               {eod.doneYesterday}
             </p>
           </div>
 
-          {/* Planned Today */}
+          {/* Planned Tomorrow */}
           <div>
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
-              Planned For Today
+              Planned For Tomorrow
             </span>
             <p className="text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed bg-zinc-50 dark:bg-zinc-800/40 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
               {eod.plannedToday}
@@ -216,6 +215,20 @@ export const StandupsPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastResult, setLastResult] = useState<any>(null);
   const [copiedDigest, setCopiedDigest] = useState(false);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [isAutoFilled, setIsAutoFilled] = useState(false);
+  const [preAutoFill, setPreAutoFill] = useState<{
+    tasks: string;
+    tomorrow: string;
+    blockers: string;
+    isHardBlocker: boolean;
+    sentiment: string;
+  } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   // Nudge states
   const [nudgedMembers, setNudgedMembers] = useState<Record<string, boolean>>({});
@@ -253,28 +266,126 @@ export const StandupsPage: React.FC = () => {
     setIsLoading(false);
   };
 
-  // 1-Click Auto-Fill from Assigned Tasks
+  const transcribeBlob = async (blob: Blob, fileName: string) => {
+    setIsTranscribingAudio(true);
+    setAudioError(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read audio file'));
+        reader.readAsDataURL(blob);
+      });
+      const result = await ApiService.transcribeAudio({
+        audioBase64: base64,
+        mimeType: blob.type || 'audio/webm',
+        fileName,
+        prompt: 'Engineering daily standup update describing shipped work, tasks, and blockers.',
+      });
+      if (result.text) {
+        setForm(f => ({
+          ...f,
+          tasks: f.tasks ? `${f.tasks}\n${result.text}` : result.text,
+        }));
+      }
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : 'Audio transcription failed');
+    } finally {
+      setIsTranscribingAudio(false);
+    }
+  };
+
+  const handleToggleVoiceRecord = async () => {
+    setAudioError(null);
+    if (isRecordingAudio) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+      return;
+    }
+
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setAudioError('Microphone recording not supported in this browser; upload an audio file instead.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        void transcribeBlob(audioBlob, 'standup-voice.webm');
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingAudio(true);
+    } catch {
+      setAudioError('Microphone permission denied or unavailable.');
+    }
+  };
+
+  const handleAudioFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await transcribeBlob(file, file.name);
+  };
+
+  // 1-Click Auto-Fill Toggle from Real Tasks
   const handleAutoFillFromTasks = () => {
-    const myTasks = tasks.filter(t => 
-      t.assigneeEmail.toLowerCase() === (user?.email || '').toLowerCase() ||
-      t.assignee.toLowerCase().includes((user?.name || '').toLowerCase())
+    setAudioError(null);
+
+    if (isAutoFilled) {
+      setForm(f => ({
+        ...f,
+        tasks: preAutoFill?.tasks ?? '',
+        tomorrow: preAutoFill?.tomorrow ?? '',
+        blockers: preAutoFill?.blockers ?? '',
+        isHardBlocker: preAutoFill?.isHardBlocker ?? false,
+        sentiment: preAutoFill?.sentiment ?? 'High Velocity',
+      }));
+      setPreAutoFill(null);
+      setIsAutoFilled(false);
+      return;
+    }
+
+    const myTasks = tasks.filter(t =>
+      (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
+      (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+    );
+    const isLeadOrExec = isExec || user?.role === 'TEAM_LEAD';
+    const sourceTasks = myTasks.length > 0 ? myTasks : isLeadOrExec ? tasks : [];
+
+    if (sourceTasks.length === 0) {
+      setAudioError('No assigned quests found in the task board to auto-fill.');
+      return;
+    }
+
+    const completed = sourceTasks.filter(t => t.status === 'Done').slice(0, 5);
+    const planned = sourceTasks
+      .filter(t => t.status === 'In Progress' || t.status === 'In Review' || t.status === 'Ready' || t.status === 'Backlog')
+      .slice(0, 5);
+    const blocked = sourceTasks.filter(
+      t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
     );
 
-    const completed = myTasks.filter(t => t.status === 'Done');
-    const inProgress = myTasks.filter(t => t.status === 'In Progress' || t.status === 'Open');
-    const blocked = myTasks.filter(t => t.status === 'Blocked');
+    const doneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const planStr = planned.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const blockStr = blocked
+      .map(t => `• BLOCKED: ${t.title} - ${t.blockerDetails || 'Awaiting external dependency'}`)
+      .join('\n');
 
-    const doneStr = completed.length > 0
-      ? completed.map(t => `• ${t.title} (${t.taskId})`).join('\n')
-      : '• Implemented Redis caching fallback layer and unit assertions.';
-
-    const planStr = inProgress.length > 0
-      ? inProgress.map(t => `• ${t.title} (${t.taskId})`).join('\n')
-      : '• Deploy staging build & review PR with team lead.';
-
-    const blockStr = blocked.length > 0
-      ? blocked.map(t => `• BLOCKED: ${t.title} - ${t.blockerDetails || 'Awaiting external dependency'}`).join('\n')
-      : '';
+    setPreAutoFill({
+      tasks: form.tasks,
+      tomorrow: form.tomorrow,
+      blockers: form.blockers,
+      isHardBlocker: form.isHardBlocker,
+      sentiment: form.sentiment,
+    });
 
     setForm(f => ({
       ...f,
@@ -284,6 +395,7 @@ export const StandupsPage: React.FC = () => {
       isHardBlocker: blocked.length > 0,
       sentiment: blocked.length > 0 ? 'Blocked' : 'High Velocity',
     }));
+    setIsAutoFilled(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -309,6 +421,9 @@ export const StandupsPage: React.FC = () => {
         message: `Daily EOD report logged (+20 XP). ${res.hasBlocker ? '🚨 P0 blocker escalated to CTO.' : 'Sentinel verified delivery velocity.'}`,
         type: res.hasBlocker ? 'blocker' : 'standup',
         actionUrl: '/app/standups',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: [form.email],
+        targetNames: [form.name],
       });
 
       confetti({ particleCount: 75, spread: 70, origin: { y: 0.6 } });
@@ -323,6 +438,8 @@ export const StandupsPage: React.FC = () => {
         tomorrow: '',
         isHardBlocker: false,
       }));
+      setIsAutoFilled(false);
+      setPreAutoFill(null);
     } finally {
       setIsSubmitting(false);
     }
@@ -330,6 +447,7 @@ export const StandupsPage: React.FC = () => {
 
   const handleAck = async (updateId: string) => {
     const feedback = feedbackMap[updateId] || 'Reviewed and cleared by leadership.';
+    const targetEod = eodList.find((e) => e.updateId === updateId);
     setAckLoading(updateId);
     await ApiService.acknowledgeEod(updateId, feedback);
 
@@ -338,6 +456,9 @@ export const StandupsPage: React.FC = () => {
       message: `CTO posted directive: "${feedback.slice(0, 80)}..."`,
       type: 'directive',
       actionUrl: '/app/standups',
+      targetRoles: ['CTO', 'CEO', 'TEAM_LEAD'],
+      targetEmails: targetEod ? [targetEod.internEmail] : undefined,
+      targetNames: targetEod ? [targetEod.internName] : undefined,
     });
 
     await loadData();
@@ -358,12 +479,14 @@ export const StandupsPage: React.FC = () => {
     setTimeout(() => setCopiedDigest(false), 3000);
   };
 
-  const handleNudgeMember = (member: { name: string; email: string }) => {
+  const handleNudgeMember = (member: { name: string; email: string; role?: string }) => {
     addNotification({
-      title: `🔔 Standup Reminder Sent to ${member.name}`,
-      message: `Automated Slack notification dispatched to ${member.name} (${member.email}) in #engineering-standup.`,
+      title: `🔔 Standup Reminder for ${member.name}`,
+      message: `Leadership nudged ${member.name} (${member.email}) to submit today's EOD standup.`,
       type: 'nudge',
       actionUrl: '/app/standups',
+      targetEmails: [member.email],
+      targetNames: [member.name],
     });
 
     setNudgedMembers(prev => ({ ...prev, [member.email.toLowerCase()]: true }));
@@ -382,6 +505,9 @@ export const StandupsPage: React.FC = () => {
       message: `${member.name} submitted their daily EOD standup (+20 XP). Evaluated by Sentinel.`,
       type: 'standup',
       actionUrl: '/app/standups',
+      targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+      targetEmails: [member.email],
+      targetNames: [member.name],
     });
 
     confetti({ particleCount: 75, spread: 70, origin: { y: 0.5 } });
@@ -392,7 +518,8 @@ export const StandupsPage: React.FC = () => {
   // Derived Metrics
   const activeBlockers = eodList.filter(e => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged'));
   const submittedUsers = new Set(eodList.map(e => e.internEmail.toLowerCase()));
-  const adherenceRate = team.length > 0 ? Math.min(100, Math.round((submittedUsers.size / team.length) * 100)) : 80;
+  const adherenceRate = team.length > 0 ? Math.min(100, Math.round((submittedUsers.size / team.length) * 100)) : 0;
+  const topStreak = team.length > 0 ? Math.max(...team.map(m => m.streakDays || 0)) : 0;
   const highVelocityCount = eodList.filter(
     e => !e.hasBlocker && /8\/10|9\/10|10\/10|high|exceptional|excellent/i.test(e.sentimentHealth || '')
   ).length;
@@ -492,12 +619,14 @@ export const StandupsPage: React.FC = () => {
                   Team Standup Adherence Today
                 </h3>
                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  {submittedUsers.size} / {team.length || 5} Submitted
+                  {submittedUsers.size} / {team.length} Submitted
                 </span>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center gap-1">
-                  <Flame className="w-3 h-3 fill-current" />
-                  <span>14-Day Streak</span>
-                </span>
+                {topStreak > 0 && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center gap-1">
+                    <Flame className="w-3 h-3 fill-current" />
+                    <span>{topStreak}-Day Top Streak</span>
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-zinc-400 mt-1">
                 Standup window closes at 11:30 AM IST • Direct blocker alerts routed to CTO desk
@@ -522,22 +651,15 @@ export const StandupsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setSelectedMemberFilter(null)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 ${
-              selectedMemberFilter === null
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-sm'
-                : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700/80 text-zinc-600 dark:text-zinc-400'
-            }`}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 ${selectedMemberFilter === null
+              ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-sm'
+              : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700/80 text-zinc-600 dark:text-zinc-400'
+              }`}
           >
             All Members ({eodList.length})
           </button>
 
-          {(team.length > 0 ? team : [
-            { name: 'Rohan Sharma', email: 'rohan.intern@company.com', status: 'Active', role: 'INTERN' },
-            { name: 'Ananya Verma', email: 'ananya.dev@company.com', status: 'Active', role: 'ENGINEER' },
-            { name: 'Devansh Kulkarni', email: 'dev.intern@company.com', status: 'Active', role: 'INTERN' },
-            { name: 'Priya Patel', email: 'lead@questo.app', status: 'Active', role: 'TEAM_LEAD' },
-            { name: 'Aditya Kumar', email: 'cto@questo.app', status: 'Active', role: 'CTO' },
-          ]).map((member) => {
+          {team.map((member) => {
             const hasCheckedIn = submittedUsers.has(member.email.toLowerCase());
             const isSelected = selectedMemberFilter?.toLowerCase() === member.email.toLowerCase();
             const isNudged = !!nudgedMembers[member.email.toLowerCase()];
@@ -547,13 +669,12 @@ export const StandupsPage: React.FC = () => {
             return (
               <div
                 key={member.email}
-                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs whitespace-nowrap transition-all shrink-0 ${
-                  isSelected
-                    ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-500/80 text-indigo-950 dark:text-indigo-100 shadow-sm ring-1 ring-indigo-400/30'
-                    : hasCheckedIn
+                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs whitespace-nowrap transition-all shrink-0 ${isSelected
+                  ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-500/80 text-indigo-950 dark:text-indigo-100 shadow-sm ring-1 ring-indigo-400/30'
+                  : hasCheckedIn
                     ? 'bg-white dark:bg-zinc-900 border-emerald-200/80 dark:border-emerald-500/20 text-zinc-800 dark:text-zinc-200 hover:border-emerald-300'
                     : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
-                }`}
+                  }`}
               >
                 {/* Clicking member name filters the feed */}
                 <button
@@ -562,11 +683,10 @@ export const StandupsPage: React.FC = () => {
                   className="flex items-center gap-2 font-semibold text-zinc-900 dark:text-zinc-100 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer text-left"
                   title={`Filter to ${member.name}'s standups`}
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    hasCheckedIn
-                      ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
-                  }`}>
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${hasCheckedIn
+                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
+                    }`}>
                     {initials}
                   </span>
                   <span>{member.name.split(' ')[0]}</span>
@@ -615,29 +735,27 @@ export const StandupsPage: React.FC = () => {
 
         {/* Left Column: Timeline Feed (7 Cols) */}
         <div className="lg:col-span-7 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden shadow-xs flex flex-col">
-          
+
           {/* Feed Filter Toolbar */}
           <div className="p-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50/50 dark:bg-zinc-800/20">
             <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-lg">
               <button
                 type="button"
                 onClick={() => setFilter('all')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                  filter === 'all'
-                    ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                }`}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${filter === 'all'
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
               >
                 All Reports ({eodList.length})
               </button>
               <button
                 type="button"
                 onClick={() => setFilter('blockers')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1 ${
-                  filter === 'blockers'
-                    ? 'bg-rose-600 text-white shadow-xs'
-                    : 'text-rose-600 hover:text-rose-700 dark:text-rose-400'
-                }`}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1 ${filter === 'blockers'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-rose-600 hover:text-rose-700 dark:text-rose-400'
+                  }`}
               >
                 <AlertTriangle className="w-3 h-3" />
                 <span>Blockers ({activeBlockers.length})</span>
@@ -645,11 +763,10 @@ export const StandupsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFilter('mine')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                  filter === 'mine'
-                    ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                }`}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${filter === 'mine'
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
               >
                 My Updates
               </button>
@@ -742,8 +859,8 @@ export const StandupsPage: React.FC = () => {
 
         {/* Right Column: Submission Form (5 Cols) */}
         <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 shadow-xs space-y-4">
-          
-          <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-zinc-800">
             <div>
               <h2 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-1.5">
                 <Send className="w-4 h-4 text-indigo-600" />
@@ -754,42 +871,84 @@ export const StandupsPage: React.FC = () => {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleAutoFillFromTasks}
-              className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 text-[10px] font-semibold flex items-center gap-1 hover:bg-indigo-100 transition-colors cursor-pointer"
-              title="Automatically draft yesterday and today from your assigned task portfolio"
-            >
-              <Sparkles className="w-3 h-3" />
-              <span>Auto-Fill from Tasks</span>
-            </button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*"
+                onChange={handleAudioFileUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={handleToggleVoiceRecord}
+                disabled={isTranscribingAudio}
+                className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
+                  isRecordingAudio
+                    ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                    : 'bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-indigo-400'
+                }`}
+                title="Record voice standup (Groq Whisper Large v3)"
+              >
+                {isRecordingAudio ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-rose-500" />}
+                <span>{isRecordingAudio ? 'Stop' : isTranscribingAudio ? 'Transcribing...' : 'Voice'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => audioInputRef.current?.click()}
+                disabled={isTranscribingAudio || isRecordingAudio}
+                className="px-2 py-1 rounded-lg bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 hover:border-indigo-400 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                title="Upload audio file for Whisper Large v3 transcription"
+              >
+                <Upload className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoFillFromTasks}
+                className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                  isAutoFilled
+                    ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700'
+                    : 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/20 hover:bg-indigo-100'
+                }`}
+                title={isAutoFilled ? 'Click again to clear auto-filled content' : 'Automatically draft standup from live tasks'}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>{isAutoFilled ? 'Clear Auto-Fill' : 'Auto-Fill'}</span>
+              </button>
+            </div>
           </div>
+
+          {audioError && (
+            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300">
+              {audioError}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                Completed Yesterday / Shipped <span className="text-rose-500">*</span>
+                Completed Today / Shipped <span className="text-rose-500">*</span>
               </label>
               <textarea
                 required
                 rows={3}
                 value={form.tasks}
                 onChange={e => setForm(f => ({ ...f, tasks: e.target.value }))}
-                placeholder="• Merged branch for PostgreSQL RLS policies&#10;• Completed benchmark load tests (250 rps)"
+                placeholder="List tasks, PRs, or fixes completed today..."
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                Planned For Today <span className="text-rose-500">*</span>
+                Planned For Tomorrow <span className="text-rose-500">*</span>
               </label>
               <textarea
                 required
                 rows={2}
                 value={form.tomorrow}
                 onChange={e => setForm(f => ({ ...f, tomorrow: e.target.value }))}
-                placeholder="• Author mock fallback harnesses for offline development&#10;• Review PR #14 with CTO"
+                placeholder="List key priorities planned for tomorrow..."
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
               />
             </div>
@@ -814,11 +973,10 @@ export const StandupsPage: React.FC = () => {
                 value={form.blockers}
                 onChange={e => setForm(f => ({ ...f, blockers: e.target.value }))}
                 placeholder="Describe any external blockers requiring CTO unblocking..."
-                className={`w-full px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 resize-none ${
-                  form.isHardBlocker
-                    ? 'bg-rose-50/50 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40 focus:ring-rose-500'
-                    : 'bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-indigo-500'
-                }`}
+                className={`w-full px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 resize-none ${form.isHardBlocker
+                  ? 'bg-rose-50/50 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40 focus:ring-rose-500'
+                  : 'bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-indigo-500'
+                  }`}
               />
             </div>
 
@@ -838,11 +996,10 @@ export const StandupsPage: React.FC = () => {
                     key={opt.id}
                     type="button"
                     onClick={() => setForm(f => ({ ...f, sentiment: opt.id }))}
-                    className={`py-1.5 px-2.5 rounded-lg text-left text-[11px] font-medium border transition-all cursor-pointer ${
-                      form.sentiment === opt.id
-                        ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500 text-indigo-700 dark:text-indigo-300 font-bold'
-                        : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
-                    }`}
+                    className={`py-1.5 px-2.5 rounded-lg text-left text-[11px] font-medium border transition-all cursor-pointer ${form.sentiment === opt.id
+                      ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500 text-indigo-700 dark:text-indigo-300 font-bold'
+                      : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
+                      }`}
                   >
                     {opt.label}
                   </button>
