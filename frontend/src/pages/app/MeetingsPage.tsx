@@ -8,6 +8,7 @@ import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
+import { DatePicker } from '../../components/ui/DatePicker';
 
 export const MeetingsPage: React.FC = () => {
   const { user } = useAuth();
@@ -206,12 +207,10 @@ export const MeetingsPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Date</label>
-                <input
-                  type="date"
-                  required
+                <DatePicker
                   value={meetingDate}
-                  onChange={(e) => setMeetingDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                  onChange={setMeetingDate}
+                  align="left"
                 />
               </div>
               <div>

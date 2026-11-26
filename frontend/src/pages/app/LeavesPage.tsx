@@ -7,12 +7,15 @@ import {
 import { LeaveRequest } from '../../types';
 import { ApiService, LeaveImpactResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { useNotifications } from '../../contexts/NotificationContext';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
+import { DatePicker } from '../../components/ui/DatePicker';
 import { PERMISSIONS } from '../../lib/permissions';
 
 export const LeavesPage: React.FC = () => {
   const { user } = useAuth();
+  const { addNotification } = useNotifications();
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [impactMap, setImpactMap] = useState<Record<string, LeaveImpactResult>>({});
@@ -39,13 +42,35 @@ export const LeavesPage: React.FC = () => {
   const [reason, setReason] = useState('');
 
   const handleApprove = async (leaveId: string) => {
+    const targetLeave = leaves.find(l => l.leaveId === leaveId);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || 'cto@questo.app');
+    if (targetLeave) {
+      addNotification({
+        title: `🌴 Leave Approved (${targetLeave.leaveId})`,
+        message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was approved with streak protection.`,
+        type: 'leave',
+        actionUrl: '/app/leaves',
+        targetEmails: [targetLeave.employeeEmail],
+        targetNames: [targetLeave.employeeName],
+      });
+    }
     await loadLeaves();
   };
 
   const handleReject = async (leaveId: string) => {
+    const targetLeave = leaves.find(l => l.leaveId === leaveId);
     await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || 'cto@questo.app');
+    if (targetLeave) {
+      addNotification({
+        title: `📋 Leave Update (${targetLeave.leaveId})`,
+        message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was declined.`,
+        type: 'leave',
+        actionUrl: '/app/leaves',
+        targetEmails: [targetLeave.employeeEmail],
+        targetNames: [targetLeave.employeeName],
+      });
+    }
     await loadLeaves();
   };
 
@@ -55,8 +80,8 @@ export const LeavesPage: React.FC = () => {
 
     const newLeave: LeaveRequest = {
       leaveId: 'LVE-' + Math.floor(1004 + Math.random() * 8000),
-      employeeEmail: user?.email || 'rohan.intern@company.com',
-      employeeName: user?.name || 'Rohan Sharma',
+      employeeEmail: user?.email || '',
+      employeeName: user?.name || 'Team Member',
       leaveType: leaveType,
       startDate: startDate,
       endDate: endDate,
@@ -69,6 +94,15 @@ export const LeavesPage: React.FC = () => {
     };
 
     await ApiService.submitLeave(newLeave);
+    addNotification({
+      title: `🌴 Leave Request Submitted by ${newLeave.employeeName}`,
+      message: `${newLeave.leaveType} leave (${newLeave.startDate} to ${newLeave.endDate}) awaiting leadership approval.`,
+      type: 'leave',
+      actionUrl: '/app/leaves',
+      targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+      targetEmails: newLeave.employeeEmail ? [newLeave.employeeEmail] : undefined,
+      targetNames: [newLeave.employeeName],
+    });
     await loadLeaves();
     setShowRequestModal(false);
     setReason('');
@@ -261,22 +295,18 @@ export const LeavesPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Start Date</label>
-                  <input
-                    type="date"
-                    required
+                  <DatePicker
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                    onChange={setStartDate}
+                    align="left"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">End Date</label>
-                  <input
-                    type="date"
-                    required
+                  <DatePicker
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                    onChange={setEndDate}
+                    align="right"
                   />
                 </div>
               </div>
