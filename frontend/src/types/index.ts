@@ -30,7 +30,7 @@ export interface TaskItem {
   assignee: string;
   assigneeEmail: string;
   priority: 'P0 - Blocker' | 'P1 - High' | 'P2 - Medium' | 'P3 - Low';
-  status: 'Open' | 'In Progress' | 'Blocked' | 'In Review' | 'Done';
+  status: 'Backlog' | 'In Progress' | 'Ready' | 'In Review' | 'Done';
   xpBounty: number;
   createdAt: string;
   deadline: string;

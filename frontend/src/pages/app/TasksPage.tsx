@@ -6,12 +6,14 @@ import {
   Circle, Loader2, ShieldAlert, Filter, ArrowUpDown,
   LayoutGrid, List, CheckSquare, User, ArrowRight,
   ExternalLink, Calendar, AlertTriangle, MessageSquare, Send,
-  Flame, Zap, Check, Shield
+  Flame, Zap, Check, Shield, GripVertical
 } from 'lucide-react';
 import { TaskItem } from '../../types';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { useNotifications } from '../../contexts/NotificationContext';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { DatePicker } from '../../components/ui/DatePicker';
 
 const PRIORITY_META: Record<string, { label: string; color: string; dot: string }> = {
   'P0 - Blocker': {
@@ -37,9 +39,9 @@ const PRIORITY_META: Record<string, { label: string; color: string; dot: string 
 };
 
 const STATUS_META: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
-  Open: {
-    label: 'Open',
-    color: 'bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 ring-zinc-200 dark:ring-zinc-600',
+  Backlog: {
+    label: 'Backlog',
+    color: 'bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 ring-zinc-200 dark:ring-zinc-600',
     icon: <Circle className="w-3 h-3" />,
   },
   'In Progress': {
@@ -47,15 +49,15 @@ const STATUS_META: Record<string, { label: string; color: string; icon: React.Re
     color: 'bg-blue-100 dark:bg-blue-500/15 text-blue-700 dark:text-blue-400 ring-blue-200 dark:ring-blue-500/30',
     icon: <Loader2 className="w-3 h-3 animate-spin" />,
   },
+  Ready: {
+    label: 'Ready',
+    color: 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 ring-amber-200 dark:ring-amber-500/30',
+    icon: <Zap className="w-3 h-3" />,
+  },
   'In Review': {
     label: 'In Review',
     color: 'bg-purple-100 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 ring-purple-200 dark:ring-purple-500/30',
     icon: <Sparkles className="w-3 h-3" />,
-  },
-  Blocked: {
-    label: 'Blocked',
-    color: 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 ring-rose-200 dark:ring-rose-500/30',
-    icon: <ShieldAlert className="w-3 h-3" />,
   },
   Done: {
     label: 'Done',
@@ -64,13 +66,14 @@ const STATUS_META: Record<string, { label: string; color: string; icon: React.Re
   },
 };
 
-const STATUSES: TaskItem['status'][] = ['Open', 'In Progress', 'In Review', 'Blocked', 'Done'];
+const STATUSES: TaskItem['status'][] = ['Backlog', 'Ready', 'In Progress', 'In Review', 'Done'];
 const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - Medium', 'P3 - Low'];
-const ASSIGNEES = ['Rohan Sharma', 'Ananya Verma', 'Devansh Kulkarni', 'Priya Nair', 'Rahul Sharma'];
 
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
+  const { addNotification } = useNotifications();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [statusFilter, setStatusFilter] = useState<string>('All');
@@ -80,30 +83,18 @@ export const TasksPage: React.FC = () => {
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [awardNotification, setAwardNotification] = useState<{ message: string; xp: number } | null>(null);
   const [openStatusDropdown, setOpenStatusDropdown] = useState<string | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<TaskItem['status'] | null>(null);
 
   // Subtasks & Comments state for drawer (persisted in localStorage)
-  const DEFAULT_SUBTASKS: { id: string; text: string; done: boolean }[] = [
-    { id: '1', text: 'Author unit assertions with 95% branch coverage', done: false },
-    { id: '2', text: 'Verify staging deployment & zero console warnings', done: false },
-  ];
+  const DEFAULT_SUBTASKS: { id: string; text: string; done: boolean }[] = [];
 
   const [subtasks, setSubtasks] = useState<Record<string, { id: string; text: string; done: boolean }[]>>(() => {
     try {
       const saved = localStorage.getItem('questo_task_subtasks');
       if (saved) return JSON.parse(saved);
     } catch { /* ignore */ }
-    return {
-      'QST-1001': [
-        { id: '1', text: 'Set up local Redis cache with 5m TTL', done: true },
-        { id: '2', text: 'Implement fallback handler on gateway timeout', done: true },
-        { id: '3', text: 'Verify image retrieval latency under load (<150ms)', done: false },
-      ],
-      'QST-1002': [
-        { id: '1', text: 'Sanitize leading =, +, -, @ characters in CSV parser', done: true },
-        { id: '2', text: 'Unit test suite with 14 injection payloads', done: true },
-        { id: '3', text: 'CWE-1236 compliance sign-off from CTO', done: true },
-      ],
-    };
+    return {};
   });
   const [newSubtaskText, setNewSubtaskText] = useState('');
 
@@ -112,14 +103,7 @@ export const TasksPage: React.FC = () => {
       const saved = localStorage.getItem('questo_task_comments');
       if (saved) return JSON.parse(saved);
     } catch { /* ignore */ }
-    return {
-      'QST-1001': [
-        { user: 'Rahul Sharma', text: 'Great progress. Let me know when the benchmark numbers are ready for staging.', time: '2 hours ago' },
-      ],
-      'QST-1004': [
-        { user: 'Priya Nair (CTO)', text: 'Vertex quota limit request submitted to Google Cloud support. Staging mock key active.', time: '1 hour ago' },
-      ],
-    };
+    return {};
   });
   const [newCommentText, setNewCommentText] = useState('');
 
@@ -134,12 +118,26 @@ export const TasksPage: React.FC = () => {
   // Create form state
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
-  const [newTaskAssignee, setNewTaskAssignee] = useState(user?.name || 'Rohan Sharma');
+  const [newTaskAssignee, setNewTaskAssignee] = useState(user?.name || '');
   const [newTaskPriority, setNewTaskPriority] = useState<TaskItem['priority']>('P1 - High');
-  const [newTaskStatus, setNewTaskStatus] = useState<TaskItem['status']>('Open');
-  const [newTaskDeadline, setNewTaskDeadline] = useState('2026-10-15');
+  const [newTaskStatus, setNewTaskStatus] = useState<TaskItem['status']>('Backlog');
+  const [newTaskDeadline, setNewTaskDeadline] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().substring(0, 10);
+  });
 
-  useEffect(() => { loadTasks(); }, []);
+  useEffect(() => {
+    loadTasks();
+    ApiService.getTeam().then((tm) => {
+      const members = tm.map(m => ({ name: m.name, email: m.email }));
+      if (user?.name && !members.some(m => m.name.toLowerCase() === user.name.toLowerCase())) {
+        members.unshift({ name: user.name, email: user.email });
+      }
+      setTeamAssignees(members);
+      if (!newTaskAssignee && members[0]) setNewTaskAssignee(members[0].name);
+    });
+  }, []);
 
   const loadTasks = async () => {
     setIsLoading(true);
@@ -150,6 +148,13 @@ export const TasksPage: React.FC = () => {
 
   const handleStatusChange = async (taskId: string, newStatus: TaskItem['status']) => {
     setOpenStatusDropdown(null);
+    // Optimistically move card immediately so drag-and-drop and quick buttons feel instant
+    setTasks(prev => prev.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
+    if (selectedTask && selectedTask.taskId === taskId) {
+      setSelectedTask(prev => prev ? { ...prev, status: newStatus } : null);
+    }
+
+    const targetTask = tasks.find(t => t.taskId === taskId);
     const res = await ApiService.updateTaskStatus(taskId, newStatus);
     if (res.xpAwarded) {
       confetti({ particleCount: 80, spread: 75, origin: { y: 0.6 } });
@@ -158,23 +163,31 @@ export const TasksPage: React.FC = () => {
         xp: res.xpAwarded,
       });
       setTimeout(() => setAwardNotification(null), 4500);
+      addNotification({
+        title: `⚡ Quest Completed: ${targetTask?.title || taskId}`,
+        message: `+${res.xpAwarded} XP awarded to ${res.assigneeName || targetTask?.assignee || 'engineer'}.`,
+        type: 'quest',
+        actionUrl: '/app/tasks',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: targetTask?.assigneeEmail ? [targetTask.assigneeEmail] : undefined,
+        targetNames: targetTask?.assignee ? [targetTask.assignee] : undefined,
+      });
     }
-    await loadTasks();
-
-    if (selectedTask && selectedTask.taskId === taskId) {
-      setSelectedTask(prev => prev ? { ...prev, status: newStatus } : null);
-    }
+    const loaded = await ApiService.getTasks();
+    setTasks(loaded);
   };
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskTitle) return;
+    const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
+    const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
     const newTask: TaskItem = {
       taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
       title: newTaskTitle,
       description: newTaskDesc,
-      assignee: newTaskAssignee,
-      assigneeEmail: newTaskAssignee.toLowerCase().replace(' ', '.') + '@company.com',
+      assignee: assigneeName,
+      assigneeEmail: matchedAssignee?.email || user?.email || '',
       priority: newTaskPriority,
       status: newTaskStatus,
       xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
@@ -183,6 +196,14 @@ export const TasksPage: React.FC = () => {
       tags: ['sprint', 'feature'],
     };
     await ApiService.saveTask(newTask);
+    addNotification({
+      title: `📌 New Quest Assigned: ${newTask.title}`,
+      message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
+      type: 'quest',
+      actionUrl: '/app/tasks',
+      targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
+      targetNames: [newTask.assignee],
+    });
     await loadTasks();
     setShowCreateModal(false);
     setNewTaskTitle('');
@@ -224,9 +245,9 @@ export const TasksPage: React.FC = () => {
 
   const counts = {
     total: tasks.length,
-    open: tasks.filter(t => t.status === 'Open').length,
+    backlog: tasks.filter(t => t.status === 'Backlog').length,
     inProgress: tasks.filter(t => t.status === 'In Progress').length,
-    blocked: tasks.filter(t => t.status === 'Blocked').length,
+    ready: tasks.filter(t => t.status === 'Ready').length,
     inReview: tasks.filter(t => t.status === 'In Review').length,
     done: tasks.filter(t => t.status === 'Done').length,
   };
@@ -261,7 +282,7 @@ export const TasksPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-zinc-50/50 dark:bg-zinc-950 pb-12">
-      
+
       {/* Top Header */}
       <div className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -280,9 +301,8 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${
-                  viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
-                }`}
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                  }`}
                 title="Table List View"
               >
                 <List className="w-4 h-4" />
@@ -290,9 +310,8 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${
-                  viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
-                }`}
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                  }`}
                 title="Kanban Board View"
               >
                 <LayoutGrid className="w-4 h-4" />
@@ -301,7 +320,7 @@ export const TasksPage: React.FC = () => {
 
             <button
               onClick={() => {
-                setNewTaskStatus('Open');
+                setNewTaskStatus('Backlog');
                 setShowCreateModal(true);
               }}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-xs"
@@ -337,14 +356,14 @@ export const TasksPage: React.FC = () => {
           <div className="flex items-center gap-6">
             <div className="text-right">
               <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                Level 4: Senior Full-Stack
+                {user?.name || 'Workspace Queue'} ({user?.role?.replace('_', ' ') || 'Member'})
               </div>
               <div className="text-[11px] text-zinc-400 font-mono">
-                2,450 / 3,000 XP to Level 5
+                {counts.done} / {counts.total} Quests Completed ({completionRate}%)
               </div>
             </div>
             <div className="w-28 h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full" style={{ width: '81%' }} />
+              <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all" style={{ width: `${completionRate}%` }} />
             </div>
           </div>
         </div>
@@ -353,10 +372,10 @@ export const TasksPage: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
           {[
             { label: 'Total Items', value: counts.total, accent: 'bg-zinc-400', extra: '' },
-            { label: 'Open', value: counts.open, accent: 'bg-blue-400', extra: `${counts.total > 0 ? Math.round((counts.open / counts.total) * 100) : 0}%` },
+            { label: 'Backlog', value: counts.backlog, accent: 'bg-zinc-500', extra: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%` },
+            { label: 'Ready', value: counts.ready, accent: 'bg-amber-500', extra: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%` },
             { label: 'In Progress', value: counts.inProgress, accent: 'bg-indigo-500', extra: '' },
             { label: 'In Review', value: counts.inReview, accent: 'bg-purple-500', extra: '' },
-            { label: 'Blocked', value: counts.blocked, accent: 'bg-rose-500', extra: `${counts.total > 0 ? Math.round((counts.blocked / counts.total) * 100) : 0}%` },
             { label: 'Done', value: counts.done, accent: 'bg-emerald-500', extra: `${completionRate}%` },
           ].map(kpi => (
             <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 overflow-hidden shadow-xs">
@@ -376,15 +395,14 @@ export const TasksPage: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* Quick status tabs */}
           <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-xl p-0.5 gap-0.5 overflow-x-auto">
-            {['All', 'My Tasks', 'Open', 'In Progress', 'In Review', 'Blocked', 'Done'].map(s => (
+            {['All', 'My Tasks', 'Backlog', 'Ready', 'In Progress', 'In Review', 'Done'].map(s => (
               <button
                 key={s}
                 onClick={() => setStatusFilter(s)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap ${
-                  statusFilter === s
-                    ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap ${statusFilter === s
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
+                  }`}
               >
                 {s}
               </button>
@@ -409,9 +427,38 @@ export const TasksPage: React.FC = () => {
             {STATUSES.map(statusCol => {
               const colTasks = filteredTasks.filter(t => t.status === statusCol);
               const sm = STATUS_META[statusCol];
+              const draggedTask = draggedTaskId ? tasks.find(t => t.taskId === draggedTaskId) : undefined;
+              const isDropTarget = dragOverColumn === statusCol && draggedTask?.status !== statusCol;
 
               return (
-                <div key={statusCol} className="bg-zinc-100/70 dark:bg-zinc-900/40 border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl p-3 space-y-3 min-h-[520px] flex flex-col justify-between">
+                <div
+                  key={statusCol}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverColumn !== statusCol) setDragOverColumn(statusCol);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverColumn(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const droppedId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+                    setDraggedTaskId(null);
+                    setDragOverColumn(null);
+                    if (!droppedId) return;
+                    const existing = tasks.find(t => t.taskId === droppedId);
+                    if (existing && existing.status !== statusCol) {
+                      handleStatusChange(droppedId, statusCol);
+                    }
+                  }}
+                  className={`rounded-2xl p-3 space-y-3 min-h-[520px] flex flex-col justify-between border transition-all ${isDropTarget
+                    ? 'bg-indigo-50/80 dark:bg-indigo-950/30 border-indigo-500 ring-2 ring-indigo-500/25'
+                    : 'bg-zinc-100/70 dark:bg-zinc-900/40 border-zinc-200/80 dark:border-zinc-800/80'
+                    }`}
+                >
                   <div>
                     {/* Column Header */}
                     <div className="flex items-center justify-between px-1 pb-2">
@@ -437,21 +484,40 @@ export const TasksPage: React.FC = () => {
                       </div>
                     </div>
 
+                    {isDropTarget && (
+                      <div className="mb-2.5 py-2.5 px-3 rounded-xl border-2 border-dashed border-indigo-400 dark:border-indigo-500 bg-white/70 dark:bg-zinc-900/70 text-center text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                        Drop card to move to {statusCol}
+                      </div>
+                    )}
+
                     {/* Tasks in column */}
                     <div className="space-y-2.5">
                       {colTasks.map(task => {
                         const priorityMeta = PRIORITY_META[task.priority] || PRIORITY_META['P3 - Low'];
+                        const isDragging = draggedTaskId === task.taskId;
 
                         return (
                           <div
                             key={task.taskId}
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggedTaskId(task.taskId);
+                              e.dataTransfer.setData('text/plain', task.taskId);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setDragOverColumn(null);
+                            }}
                             onClick={() => setSelectedTask(task)}
-                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 cursor-pointer transition-all space-y-2.5 group ${
-                              task.status === 'Blocked' ? 'border-l-4 border-l-rose-500' : ''
-                            }`}
+                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker') ? 'border-l-4 border-l-rose-500' : ''
+                              } ${isDragging ? 'opacity-45 scale-[0.98] ring-2 ring-indigo-500/40' : ''}`}
                           >
                             <div className="flex items-center justify-between text-[10px]">
-                              <span className="font-mono font-semibold text-zinc-400">{task.taskId}</span>
+                              <div className="flex items-center gap-1">
+                                <GripVertical className="w-3 h-3 text-zinc-300 dark:text-zinc-600 group-hover:text-zinc-500 shrink-0" />
+                                <span className="font-mono font-semibold text-zinc-400">{task.taskId}</span>
+                              </div>
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${priorityMeta.color}`}>
                                 {task.priority.split(' - ')[0]}
                               </span>
@@ -468,7 +534,16 @@ export const TasksPage: React.FC = () => {
 
                             {/* 1-Click Fast Move Action Buttons */}
                             <div className="pt-1.5 flex items-center gap-1 border-t border-zinc-50 dark:border-zinc-800/50" onClick={e => e.stopPropagation()}>
-                              {task.status === 'Open' && (
+                              {task.status === 'Backlog' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(task.taskId, 'Ready')}
+                                  className="w-full py-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 rounded-md transition-colors"
+                                >
+                                  → Move to Ready
+                                </button>
+                              )}
+                              {task.status === 'Ready' && (
                                 <button
                                   type="button"
                                   onClick={() => handleStatusChange(task.taskId, 'In Progress')}
@@ -481,28 +556,19 @@ export const TasksPage: React.FC = () => {
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => handleStatusChange(task.taskId, 'Done')}
-                                    className="flex-1 py-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 rounded-md transition-colors"
+                                    onClick={() => handleStatusChange(task.taskId, 'In Review')}
+                                    className="flex-1 py-1 text-[10px] font-semibold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-500/10 hover:bg-purple-100 rounded-md transition-colors"
                                   >
-                                    ✓ Complete
+                                    → In Review
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleStatusChange(task.taskId, 'Blocked')}
-                                    className="px-2 py-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-100 rounded-md transition-colors"
+                                    onClick={() => handleStatusChange(task.taskId, 'Done')}
+                                    className="px-2 py-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 rounded-md transition-colors"
                                   >
-                                    ⚠️ Blocker
+                                    ✓ Done
                                   </button>
                                 </>
-                              )}
-                              {task.status === 'Blocked' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleStatusChange(task.taskId, 'In Progress')}
-                                  className="w-full py-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 rounded-md transition-colors"
-                                >
-                                  ✓ Resolve & Resume
-                                </button>
                               )}
                               {task.status === 'In Review' && (
                                 <button
@@ -579,16 +645,15 @@ export const TasksPage: React.FC = () => {
                     </tr>
                   ) : filteredTasks.map(task => {
                     const priorityMeta = PRIORITY_META[task.priority] || PRIORITY_META['P3 - Low'];
-                    const statusMeta = STATUS_META[task.status] || STATUS_META['Open'];
-                    const isBlocked = task.status === 'Blocked';
+                    const statusMeta = STATUS_META[task.status] || STATUS_META['Backlog'];
+                    const isBlocked = task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker');
 
                     return (
                       <tr
                         key={task.taskId}
                         onClick={() => setSelectedTask(task)}
-                        className={`hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer group ${
-                          isBlocked ? 'border-l-4 border-l-rose-500' : ''
-                        }`}
+                        className={`hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer group ${isBlocked ? 'border-l-4 border-l-rose-500' : ''
+                          }`}
                       >
                         {/* Task ID */}
                         <td className="px-5 py-3.5">
@@ -645,9 +710,8 @@ export const TasksPage: React.FC = () => {
                                     key={s}
                                     type="button"
                                     onClick={() => handleStatusChange(task.taskId, s)}
-                                    className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors ${
-                                      s === task.status ? 'opacity-50 cursor-default' : ''
-                                    }`}
+                                    className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors ${s === task.status ? 'opacity-50 cursor-default' : ''
+                                      }`}
                                   >
                                     <span className="inline-flex items-center">{sm.icon}</span>
                                     <span className="text-zinc-700 dark:text-zinc-300">{s}</span>
@@ -701,7 +765,7 @@ export const TasksPage: React.FC = () => {
           <div className="absolute inset-0 bg-black/40 backdrop-blur-xs transition-opacity" onClick={() => setSelectedTask(null)} />
           <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
             <div className="w-screen max-w-lg bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col justify-between">
-              
+
               {/* Drawer Header */}
               <div className="p-6 border-b border-zinc-100 dark:border-zinc-800 flex items-start justify-between gap-4">
                 <div>
@@ -787,7 +851,7 @@ export const TasksPage: React.FC = () => {
                         <input
                           type="checkbox"
                           checked={sub.done}
-                          onChange={() => {}}
+                          onChange={() => { }}
                           className="rounded text-indigo-600 focus:ring-indigo-500"
                         />
                         <span className={`text-xs ${sub.done ? 'line-through text-zinc-400' : 'text-zinc-800 dark:text-zinc-200 font-medium'}`}>
@@ -817,8 +881,8 @@ export const TasksPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Blocker alert if blocked */}
-                {selectedTask.status === 'Blocked' && (
+                {/* Blocker alert if blocker details present */}
+                {selectedTask.status !== 'Done' && (Boolean(selectedTask.blockerDetails) || selectedTask.priority === 'P0 - Blocker') && (
                   <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-800 dark:text-rose-300 space-y-1">
                     <div className="flex items-center gap-1.5 font-bold">
                       <ShieldAlert className="w-4 h-4 text-rose-600" />
@@ -943,30 +1007,36 @@ export const TasksPage: React.FC = () => {
                   <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
                     Assignee
                   </label>
-                  <select
-                    value={newTaskAssignee}
-                    onChange={e => setNewTaskAssignee(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    {ASSIGNEES.map(a => (
-                      <option key={a} value={a}>{a}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={newTaskAssignee}
+                      onChange={e => setNewTaskAssignee(e.target.value)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {(teamAssignees.length > 0 ? teamAssignees.map(m => m.name) : [user?.name || 'Assignee']).map(a => (
+                        <option key={a} value={a}>{a}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
                     Priority
                   </label>
-                  <select
-                    value={newTaskPriority}
-                    onChange={e => setNewTaskPriority(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    {PRIORITIES.map(p => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={newTaskPriority}
+                      onChange={e => setNewTaskPriority(e.target.value as any)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {PRIORITIES.map(p => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
               </div>
 
@@ -975,26 +1045,28 @@ export const TasksPage: React.FC = () => {
                   <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
                     Initial Column Status
                   </label>
-                  <select
-                    value={newTaskStatus}
-                    onChange={e => setNewTaskStatus(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    {STATUSES.map(s => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={newTaskStatus}
+                      onChange={e => setNewTaskStatus(e.target.value as any)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {STATUSES.map(s => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
                     Target Deadline
                   </label>
-                  <input
-                    type="date"
+                  <DatePicker
                     value={newTaskDeadline}
-                    onChange={e => setNewTaskDeadline(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    onChange={setNewTaskDeadline}
+                    align="right"
                   />
                 </div>
               </div>

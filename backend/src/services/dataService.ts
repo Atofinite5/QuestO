@@ -61,6 +61,14 @@ const mapStandupToDb = (s: StandupRecord) => ({
   cto_feedback: s.ctoFeedback,
 });
 
+const normalizeTaskStatus = (status: unknown): TaskRecord['status'] => {
+  if (status === 'In Progress' || status === 'Ready' || status === 'In Review' || status === 'Done' || status === 'Backlog') {
+    return status;
+  }
+  if (status === 'Blocked') return 'Ready';
+  return 'Backlog';
+};
+
 const mapTaskFromDb = (r: any): TaskRecord => ({
   taskId: r.task_id,
   title: r.title,
@@ -68,7 +76,7 @@ const mapTaskFromDb = (r: any): TaskRecord => ({
   assignee: r.assignee,
   assigneeEmail: r.assignee_email,
   priority: r.priority,
-  status: r.status,
+  status: normalizeTaskStatus(r.status),
   xpBounty: r.xp_bounty,
   createdAt: r.created_at,
   deadline: r.deadline,

@@ -43,7 +43,7 @@ create table if not exists public.tasks (
   assignee text not null,
   assignee_email text not null,
   priority text not null default 'P2 - Medium',
-  status text not null default 'Open',
+  status text not null default 'Backlog',
   xp_bounty integer not null default 30,
   created_at text not null,
   deadline text not null default '',
