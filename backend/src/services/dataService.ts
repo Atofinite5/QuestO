@@ -1,0 +1,571 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { env } from '../config/env.js';
+import {
+  store,
+  StandupRecord,
+  TaskRecord,
+  LeaveRecord,
+  MeetingRecord,
+  ApplicantRecord,
+  OrganizationRecord,
+} from '../store/memoryStore.js';
+
+let cachedClient: SupabaseClient | null = null;
+
+function isValidConfig(val: string): boolean {
+  return Boolean(val && val.trim().length > 10 && !val.includes('your-') && !val.includes('INSERT_'));
+}
+
+export function getSupabaseClient(): SupabaseClient | null {
+  if (!isValidConfig(env.supabaseUrl) || !isValidConfig(env.supabaseServiceRoleKey)) {
+    return null;
+  }
+  if (!cachedClient) {
+    cachedClient = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+  }
+  return cachedClient;
+}
+
+/* ─── Snake_case <-> CamelCase Row Mappers ─────────────────── */
+const mapStandupFromDb = (r: any): StandupRecord => ({
+  updateId: r.update_id,
+  timestamp: r.timestamp,
+  internEmail: r.intern_email,
+  internName: r.intern_name,
+  doneYesterday: r.done_yesterday,
+  plannedToday: r.planned_today,
+  blockers: r.blockers,
+  hasBlocker: Boolean(r.has_blocker),
+  sentimentHealth: r.sentiment_health,
+  extractedRisks: r.extracted_risks,
+  xpAwarded: r.xp_awarded,
+  reviewStatus: r.review_status,
+  ctoFeedback: r.cto_feedback,
+});
+
+const mapStandupToDb = (s: StandupRecord) => ({
+  update_id: s.updateId,
+  timestamp: s.timestamp,
+  intern_email: s.internEmail,
+  intern_name: s.internName,
+  done_yesterday: s.doneYesterday,
+  planned_today: s.plannedToday,
+  blockers: s.blockers,
+  has_blocker: s.hasBlocker,
+  sentiment_health: s.sentimentHealth,
+  extracted_risks: s.extractedRisks,
+  xp_awarded: s.xpAwarded,
+  review_status: s.reviewStatus,
+  cto_feedback: s.ctoFeedback,
+});
+
+const mapTaskFromDb = (r: any): TaskRecord => ({
+  taskId: r.task_id,
+  title: r.title,
+  description: r.description,
+  assignee: r.assignee,
+  assigneeEmail: r.assignee_email,
+  priority: r.priority,
+  status: r.status,
+  xpBounty: r.xp_bounty,
+  createdAt: r.created_at,
+  deadline: r.deadline,
+  completedAt: r.completed_at ?? undefined,
+  blockerDetails: r.blocker_details ?? undefined,
+  tags: Array.isArray(r.tags) ? r.tags : [],
+});
+
+const mapTaskToDb = (t: TaskRecord) => ({
+  task_id: t.taskId,
+  title: t.title,
+  description: t.description,
+  assignee: t.assignee,
+  assignee_email: t.assigneeEmail,
+  priority: t.priority,
+  status: t.status,
+  xp_bounty: t.xpBounty,
+  created_at: t.createdAt,
+  deadline: t.deadline,
+  completed_at: t.completedAt ?? null,
+  blocker_details: t.blockerDetails ?? null,
+  tags: t.tags || [],
+});
+
+const mapTeamFromDb = (r: any) => ({
+  email: r.email,
+  name: r.name,
+  role: r.role,
+  title: r.title,
+  department: r.department,
+  reportsTo: r.reports_to,
+  totalXp: r.total_xp,
+  level: r.level,
+  streakDays: r.streak_days,
+  tasksCompleted: r.tasks_completed,
+  deliveryReliability: r.delivery_reliability,
+  avatarColor: r.avatar_color,
+  initials: r.initials,
+  joinedAt: r.joined_at,
+  status: r.status,
+});
+
+const mapTeamToDb = (m: (typeof store.team)[number]) => ({
+  email: m.email,
+  name: m.name,
+  role: m.role,
+  title: m.title,
+  department: m.department,
+  reports_to: m.reportsTo,
+  total_xp: m.totalXp,
+  level: m.level,
+  streak_days: m.streakDays,
+  tasks_completed: m.tasksCompleted,
+  delivery_reliability: m.deliveryReliability,
+  avatar_color: m.avatarColor,
+  initials: m.initials,
+  joined_at: m.joinedAt,
+  status: m.status,
+});
+
+const mapLeaveFromDb = (r: any): LeaveRecord => ({
+  leaveId: r.leave_id,
+  employeeEmail: r.employee_email,
+  employeeName: r.employee_name,
+  leaveType: r.leave_type,
+  startDate: r.start_date,
+  endDate: r.end_date,
+  daysCount: r.days_count,
+  reason: r.reason,
+  status: r.status,
+  approverEmail: r.approver_email ?? undefined,
+  streakProtected: Boolean(r.streak_protected),
+  tasksRescheduled: r.tasks_rescheduled,
+  submittedAt: r.submitted_at,
+});
+
+const mapLeaveToDb = (l: LeaveRecord) => ({
+  leave_id: l.leaveId,
+  employee_email: l.employeeEmail,
+  employee_name: l.employeeName,
+  leave_type: l.leaveType,
+  start_date: l.startDate,
+  end_date: l.endDate,
+  days_count: l.daysCount,
+  reason: l.reason,
+  status: l.status,
+  approver_email: l.approverEmail ?? null,
+  streak_protected: l.streakProtected,
+  tasks_rescheduled: l.tasksRescheduled,
+  submitted_at: l.submittedAt,
+});
+
+const mapMeetingFromDb = (r: any): MeetingRecord => ({
+  meetingId: r.meeting_id,
+  title: r.title,
+  attendees: Array.isArray(r.attendees) ? r.attendees : [],
+  meetLink: r.meet_link,
+  scheduledAt: r.scheduled_at,
+  duration: r.duration,
+  type: r.type,
+  agenda: Array.isArray(r.agenda) ? r.agenda : [],
+  createdBy: r.created_by,
+  status: r.status,
+});
+
+const mapMeetingToDb = (m: MeetingRecord) => ({
+  meeting_id: m.meetingId,
+  title: m.title,
+  attendees: m.attendees || [],
+  meet_link: m.meetLink,
+  scheduled_at: m.scheduledAt,
+  duration: m.duration,
+  type: m.type,
+  agenda: m.agenda || [],
+  created_by: m.createdBy,
+  status: m.status,
+});
+
+const mapApplicantFromDb = (r: any): ApplicantRecord => ({
+  appId: r.app_id,
+  name: r.name,
+  email: r.email,
+  role: r.role,
+  skills: r.skills,
+  resumeUrl: r.resume_url,
+  decision: r.decision,
+  feedback: r.feedback,
+  timestamp: r.timestamp,
+});
+
+const mapApplicantToDb = (a: ApplicantRecord) => ({
+  app_id: a.appId,
+  name: a.name,
+  email: a.email,
+  role: a.role,
+  skills: a.skills,
+  resume_url: a.resumeUrl,
+  decision: a.decision,
+  feedback: a.feedback || '',
+  timestamp: a.timestamp,
+});
+
+const mapOrgFromDb = (r: any): OrganizationRecord => ({
+  id: r.id,
+  name: r.name,
+  slug: r.slug,
+  status: r.status,
+  plan: r.plan,
+  currency: r.currency,
+  memberCount: r.member_count,
+  aiTokensUsed: r.ai_tokens_used,
+  createdAt: r.created_at,
+  region: r.region,
+});
+
+const mapOrgToDb = (o: OrganizationRecord) => ({
+  id: o.id,
+  name: o.name,
+  slug: o.slug,
+  status: o.status,
+  plan: o.plan,
+  currency: o.currency,
+  member_count: o.memberCount,
+  ai_tokens_used: o.aiTokensUsed,
+  created_at: o.createdAt,
+  region: o.region,
+});
+
+const seededTables = new Set<string>();
+
+async function execDbWrite(label: string, op: PromiseLike<{ error: { message: string } | null }>): Promise<boolean> {
+  const { error } = await op;
+  if (error) {
+    console.warn(`[supabase:${label}] write warning:`, error.message);
+    return false;
+  }
+  return true;
+}
+
+/* ─── Unified DataService (Supabase Postgres -> Memory Fallback) ─ */
+export class DataService {
+  public static async checkHealth(): Promise<{
+    configured: boolean;
+    connected: boolean;
+    message?: string;
+  }> {
+    const sb = getSupabaseClient();
+    if (!sb) {
+      return {
+        configured: false,
+        connected: false,
+        message: env.supabaseUrl
+          ? 'SUPABASE_SERVICE_ROLE_KEY not set in backend/.env'
+          : 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY not set in backend/.env',
+      };
+    }
+    const [coreCheck, opsCheck] = await Promise.all([
+      sb.from('companies').select('id').limit(1),
+      sb.from('tasks').select('task_id').limit(1),
+    ]);
+    if (coreCheck.error) {
+      return { configured: true, connected: false, message: coreCheck.error.message };
+    }
+    if (opsCheck.error) {
+      return {
+        configured: true,
+        connected: false,
+        message: `Operational tables missing (${opsCheck.error.message}) — run supabase/migrations/202611260001_operations_tables.sql`,
+      };
+    }
+    return { configured: true, connected: true };
+  }
+
+  // ── Standups ──
+  public static async getEods(): Promise<StandupRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('standups').select('*').order('timestamp', { ascending: false }).limit(50);
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapStandupFromDb);
+        if (!seededTables.has('standups') && store.eods.length > 0) {
+          seededTables.add('standups');
+          await execDbWrite('seed-standups', sb.from('standups').upsert(store.eods.map(mapStandupToDb)));
+        }
+      }
+    }
+    return store.eods;
+  }
+
+  public static async createEod(item: StandupRecord, replaceExisting = false): Promise<void> {
+    if (replaceExisting) {
+      store.eods = [item, ...store.eods.filter((e) => e.internEmail.toLowerCase() !== item.internEmail.toLowerCase())];
+    } else {
+      store.eods.unshift(item);
+    }
+    const sb = getSupabaseClient();
+    if (sb) {
+      if (replaceExisting) {
+        await execDbWrite('delete-eod', sb.from('standups').delete().eq('intern_email', item.internEmail));
+      }
+      await execDbWrite('upsert-eod', sb.from('standups').upsert(mapStandupToDb(item)));
+    }
+  }
+
+  public static async acknowledgeEod(updateId: string, feedback: string): Promise<StandupRecord | null> {
+    const reviewStatus = '✅ Acknowledged & Unblocked by CTO';
+    const ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('standups')
+        .update({ review_status: reviewStatus, cto_feedback: ctoFeedback })
+        .eq('update_id', updateId)
+        .select()
+        .maybeSingle();
+      if (!error && data) return mapStandupFromDb(data);
+    }
+
+    const item = store.eods.find((e) => e.updateId === updateId);
+    if (!item) return null;
+    item.reviewStatus = reviewStatus;
+    item.ctoFeedback = ctoFeedback;
+    return item;
+  }
+
+  // ── Tasks ──
+  public static async getTasks(): Promise<TaskRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('tasks').select('*').order('created_at', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapTaskFromDb);
+        if (!seededTables.has('tasks') && store.tasks.length > 0) {
+          seededTables.add('tasks');
+          await execDbWrite('seed-tasks', sb.from('tasks').upsert(store.tasks.map(mapTaskToDb)));
+        }
+      }
+    }
+    return store.tasks;
+  }
+
+  public static async upsertTask(task: TaskRecord): Promise<void> {
+    const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
+    if (idx >= 0) store.tasks[idx] = task;
+    else store.tasks.unshift(task);
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task)));
+  }
+
+  public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<void> {
+    for (const task of tasks) {
+      const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
+      if (idx >= 0) store.tasks[idx] = task;
+      else store.tasks.unshift(task);
+    }
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map(mapTaskToDb)));
+  }
+
+  public static async updateTaskStatus(
+    taskId: string,
+    status: TaskRecord['status']
+  ): Promise<{ task?: TaskRecord; xpAwarded?: number; assigneeName?: string }> {
+    const tasks = await this.getTasks();
+    const task = tasks.find((t) => t.taskId === taskId);
+    if (!task) return {};
+
+    const prevStatus = task.status;
+    task.status = status;
+    task.completedAt = status === 'Done' && prevStatus !== 'Done'
+      ? new Date().toISOString().replace('T', ' ').substring(0, 19)
+      : status === 'Done'
+      ? task.completedAt
+      : undefined;
+
+    await this.upsertTask(task);
+
+    let xpDiff = 0;
+    if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
+    else if (status !== 'Done' && prevStatus === 'Done') xpDiff = -task.xpBounty;
+
+    if (xpDiff !== 0) {
+      const team = await this.getTeam();
+      const member = team.find(
+        (m) =>
+          m.email.toLowerCase() === task.assigneeEmail.toLowerCase() ||
+          m.name.toLowerCase() === task.assignee.toLowerCase()
+      );
+      if (member) {
+        member.totalXp = Math.max(0, (member.totalXp || 0) + xpDiff);
+        member.tasksCompleted = xpDiff > 0 ? (member.tasksCompleted || 0) + 1 : Math.max(0, (member.tasksCompleted || 0) - 1);
+        member.level = Math.floor(Math.sqrt(member.totalXp / 50)) + 1;
+        const sb = getSupabaseClient();
+        if (sb) {
+          await execDbWrite(
+            'update-team-xp',
+            sb
+              .from('team_members')
+              .update({
+                total_xp: member.totalXp,
+                tasks_completed: member.tasksCompleted,
+                level: member.level,
+              })
+              .eq('email', member.email)
+          );
+        }
+      }
+    }
+
+    return {
+      task,
+      xpAwarded: xpDiff > 0 ? task.xpBounty : undefined,
+      assigneeName: task.assignee,
+    };
+  }
+
+  // ── Team ──
+  public static async getTeam() {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('team_members').select('*').order('total_xp', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapTeamFromDb);
+        if (!seededTables.has('team_members') && store.team.length > 0) {
+          seededTables.add('team_members');
+          await execDbWrite('seed-team', sb.from('team_members').upsert(store.team.map(mapTeamToDb)));
+        }
+      }
+    }
+    return store.team;
+  }
+
+  // ── Leaves ──
+  public static async getLeaves(): Promise<LeaveRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('leaves').select('*').order('submitted_at', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapLeaveFromDb);
+        if (!seededTables.has('leaves') && store.leaves.length > 0) {
+          seededTables.add('leaves');
+          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map(mapLeaveToDb)));
+        }
+      }
+    }
+    return store.leaves;
+  }
+
+  public static async createLeave(leave: LeaveRecord): Promise<void> {
+    store.leaves.unshift(leave);
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-leave', sb.from('leaves').upsert(mapLeaveToDb(leave)));
+  }
+
+  public static async updateLeaveStatus(
+    leaveId: string,
+    status: LeaveRecord['status'],
+    approverEmail?: string
+  ): Promise<LeaveRecord | null> {
+    const leaves = await this.getLeaves();
+    const item = leaves.find((l) => l.leaveId === leaveId);
+    if (!item) return null;
+
+    item.status = status;
+    if (status === 'Approved') {
+      item.streakProtected = true;
+      item.tasksRescheduled = 2;
+      item.approverEmail = approverEmail;
+    }
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('update-leave-status', sb.from('leaves').upsert(mapLeaveToDb(item)));
+    return item;
+  }
+
+  // ── Meetings ──
+  public static async getMeetings(): Promise<MeetingRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('meetings').select('*').order('scheduled_at', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapMeetingFromDb);
+        if (!seededTables.has('meetings') && store.meetings.length > 0) {
+          seededTables.add('meetings');
+          await execDbWrite('seed-meetings', sb.from('meetings').upsert(store.meetings.map(mapMeetingToDb)));
+        }
+      }
+    }
+    return store.meetings;
+  }
+
+  public static async createMeeting(meeting: MeetingRecord): Promise<void> {
+    store.meetings.unshift(meeting);
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-meeting', sb.from('meetings').upsert(mapMeetingToDb(meeting)));
+  }
+
+  // ── Applicants ──
+  public static async getApplicants(): Promise<ApplicantRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('applicants').select('*').order('timestamp', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapApplicantFromDb);
+        if (!seededTables.has('applicants') && store.applicants.length > 0) {
+          seededTables.add('applicants');
+          await execDbWrite('seed-applicants', sb.from('applicants').upsert(store.applicants.map(mapApplicantToDb)));
+        }
+      }
+    }
+    return store.applicants;
+  }
+
+  public static async createApplicant(appItem: ApplicantRecord): Promise<void> {
+    store.applicants.unshift(appItem);
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-applicant', sb.from('applicants').upsert(mapApplicantToDb(appItem)));
+  }
+
+  public static async decideApplicant(
+    appId: string,
+    decision: ApplicantRecord['decision'],
+    feedback: string
+  ): Promise<ApplicantRecord | null> {
+    const applicants = await this.getApplicants();
+    const target = applicants.find((a) => a.appId === appId);
+    if (!target) return null;
+
+    target.decision = decision;
+    target.feedback = feedback || '';
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('decide-applicant', sb.from('applicants').upsert(mapApplicantToDb(target)));
+    return target;
+  }
+
+  // ── Organizations ──
+  public static async getOrgs(): Promise<OrganizationRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('organizations').select('*').order('created_at', { ascending: false });
+      if (!error && data) {
+        if (data.length > 0) return data.map(mapOrgFromDb);
+        if (!seededTables.has('organizations') && store.orgs.length > 0) {
+          seededTables.add('organizations');
+          await execDbWrite('seed-orgs', sb.from('organizations').upsert(store.orgs.map(mapOrgToDb)));
+        }
+      }
+    }
+    return store.orgs;
+  }
+
+  public static async createOrg(org: OrganizationRecord): Promise<void> {
+    store.orgs.unshift(org);
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-org', sb.from('organizations').upsert(mapOrgToDb(org)));
+  }
+}

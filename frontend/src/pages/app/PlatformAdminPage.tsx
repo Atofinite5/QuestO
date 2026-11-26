@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { ApiService, TenantOrgItem } from '../../services/api';
 import { 
   Building2, Plus, Search, ShieldCheck, Cpu, 
   Layers, HardDrive, DollarSign, Activity, Check, 
@@ -60,34 +61,26 @@ const INITIAL_ORGS: TenantOrg[] = [
 export const PlatformAdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'organizations' | 'limits' | 'audit'>('organizations');
   const [searchQuery, setSearchQuery] = useState('');
-  const [orgs, setOrgs] = useState<TenantOrg[]>(INITIAL_ORGS);
+  const [orgs, setOrgs] = useState<TenantOrgItem[]>(INITIAL_ORGS);
   const [showProvisionModal, setShowProvisionModal] = useState(false);
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgPlan, setNewOrgPlan] = useState<'Enterprise 2.0' | 'Growth Scale' | 'Starter'>('Enterprise 2.0');
+
+  useEffect(() => {
+    ApiService.getOrganizations().then(setOrgs);
+  }, []);
 
   const filteredOrgs = orgs.filter(o => 
     o.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     o.slug.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const handleProvision = (e: React.FormEvent) => {
+  const handleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newOrgName) return;
 
-    const newOrg: TenantOrg = {
-      id: `org-${Date.now()}`,
-      name: newOrgName,
-      slug: newOrgName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
-      status: 'ACTIVE',
-      plan: newOrgPlan,
-      currency: 'USD',
-      memberCount: 1,
-      aiTokensUsed: '0',
-      createdAt: new Date().toISOString().split('T')[0],
-      region: 'us-east-1',
-    };
-
-    setOrgs(prev => [newOrg, ...prev]);
+    const created = await ApiService.createOrganization(newOrgName, newOrgPlan);
+    setOrgs(prev => [created, ...prev]);
     setNewOrgName('');
     setShowProvisionModal(false);
   };

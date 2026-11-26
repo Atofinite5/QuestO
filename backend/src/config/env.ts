@@ -1,0 +1,17 @@
+export const env = {
+  port: Number(process.env.PORT || 4000),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  supabaseUrl: process.env.SUPABASE_URL || '',
+  supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  databaseUrl: process.env.DATABASE_URL || '',
+  gasWebAppUrl: process.env.GAS_WEBAPP_URL || '',
+  gasSharedToken: process.env.GAS_SHARED_TOKEN || '',
+  aiProviderApiKey: process.env.AI_PROVIDER_API_KEY || process.env.AICREDITS_API_KEY || '',
+  aiProviderBaseUrl: (process.env.AI_PROVIDER_BASE_URL || 'https://aicredits.in/v1').replace(/\/$/, ''),
+  openRouterApiKey: process.env.OPENROUTER_API_KEY || '',
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  openAiApiKey: process.env.OPENAI_API_KEY || '',
+  aiModel: process.env.AI_MODEL || 'openai/gpt-oss-120b',
+  n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
+};

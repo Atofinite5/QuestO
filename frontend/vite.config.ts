@@ -10,26 +10,23 @@ export default defineConfig({
     allowedHosts: true,
     open: false,
     proxy: {
-      '/api/gas': {
-        target: 'https://script.google.com',
+      '/api': {
+        target: process.env.VITE_API_BASE_URL || 'http://localhost:4000',
         changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/api\/gas/, ''),
-        configure: (proxy) => {
-          proxy.on('proxyReq', (proxyReq) => {
-            proxyReq.setHeader('origin', 'https://script.google.com');
-          });
-        }
-      }
-    }
+      },
+      '/health': {
+        target: process.env.VITE_API_BASE_URL || 'http://localhost:4000',
+        changeOrigin: true,
+      },
+    },
   },
   preview: {
     port: 4173,
     host: true,
-    allowedHosts: true
+    allowedHosts: true,
   },
   build: {
     outDir: 'dist',
-    sourcemap: true
-  }
+    sourcemap: true,
+  },
 });

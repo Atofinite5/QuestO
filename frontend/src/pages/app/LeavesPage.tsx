@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { 
   CalendarOff, Plus, Check, X, ShieldCheck, 
-  Clock, Calendar, User, ArrowRight, AlertCircle 
+  Clock, Calendar, User, ArrowRight, AlertCircle, Sparkles 
 } from 'lucide-react';
 import { LeaveRequest } from '../../types';
-import { ApiService } from '../../services/api';
+import { ApiService, LeaveImpactResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
@@ -15,6 +15,19 @@ export const LeavesPage: React.FC = () => {
   const { user } = useAuth();
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
+  const [impactMap, setImpactMap] = useState<Record<string, LeaveImpactResult>>({});
+  const [impactLoading, setImpactLoading] = useState<string | null>(null);
+
+  const handleCheckImpact = async (item: LeaveRequest) => {
+    setImpactLoading(item.leaveId);
+    const res = await ApiService.analyzeLeaveImpact({
+      employeeEmail: item.employeeEmail,
+      employeeName: item.employeeName,
+      daysCount: item.daysCount,
+    });
+    setImpactMap(prev => ({ ...prev, [item.leaveId]: res }));
+    setImpactLoading(null);
+  };
 
   useEffect(() => { loadLeaves(); }, []);
   const loadLeaves = async () => setLeaves(await ApiService.getLeaves());
@@ -159,31 +172,61 @@ export const LeavesPage: React.FC = () => {
               </div>
 
               {item.status === 'Pending' && (
-                !PERMISSIONS.canApproveLeaves(user?.role) ? (
-                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-500/20">
-                    Pending review by Manager & Leadership
-                  </span>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleApprove(item.leaveId)}
-                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Approve (Freeze Streak)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleReject(item.leaveId)}
-                      className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCheckImpact(item)}
+                    disabled={impactLoading === item.leaveId}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>{impactLoading === item.leaveId ? 'Checking...' : 'Check Task Impact'}</span>
+                  </button>
+                  {!PERMISSIONS.canApproveLeaves(user?.role) ? (
+                    <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-500/20">
+                      Pending review by Manager & Leadership
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleApprove(item.leaveId)}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Approve (Freeze Streak)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReject(item.leaveId)}
+                        className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
+
+            {impactMap[item.leaveId] && (
+              <div className="mt-2 p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-500/20 text-xs space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                    Capacity & Task Impact Analysis
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    impactMap[item.leaveId].riskLevel === 'High' ? 'bg-rose-500/15 text-rose-600' :
+                    impactMap[item.leaveId].riskLevel === 'Medium' ? 'bg-amber-500/15 text-amber-600' :
+                    'bg-emerald-500/15 text-emerald-600'
+                  }`}>
+                    {impactMap[item.leaveId].riskLevel} Risk
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-700 dark:text-zinc-300">{impactMap[item.leaveId].recommendation}</p>
+              </div>
+            )}
           </div>
         ))}
       </div>

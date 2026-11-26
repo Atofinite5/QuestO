@@ -185,6 +185,7 @@ export const AnalyticsPage: React.FC = () => {
   const [timeframe, setTimeframe] = useState<'7d' | '14d' | '30d'>('14d');
   const [selectedMember, setSelectedMember] = useState<MemberDeepDive>(MEMBERS_DATA[0]);
   const [praiseSent, setPraiseSent] = useState<string | null>(null);
+  const [exported, setExported] = useState(false);
 
   const data = TIMEFRAME_DATA[timeframe];
   const maxCompleted = Math.max(...data.map(d => d.completed));
@@ -198,6 +199,30 @@ export const AnalyticsPage: React.FC = () => {
   const handleSendPraise = (name: string) => {
     setPraiseSent(name);
     setTimeout(() => setPraiseSent(null), 3000);
+  };
+
+  const handleExportCsv = () => {
+    const sanitize = (v: unknown) => {
+      const s = String(v ?? '').replace(/"/g, '""');
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe}"`;
+    };
+    const header = ['Member', 'Role', 'Level', 'Total XP', 'Streak Days', 'Reliability %', 'Standup Consistency %', 'Burnout Risk'].map(sanitize).join(',');
+    const rows = MEMBERS_DATA.map(m =>
+      [m.name, m.role, m.level, m.xpTotal, m.streakDays, m.reliabilityScore, m.standupConsistency, m.burnoutRisk]
+        .map(sanitize)
+        .join(',')
+    );
+    const csv = [header, ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `questo-analytics-${timeframe}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setExported(true);
+    setTimeout(() => setExported(false), 2500);
   };
 
   return (
@@ -230,9 +255,13 @@ export const AnalyticsPage: React.FC = () => {
                 </button>
               ))}
             </div>
-            <button className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white text-xs font-semibold transition-colors">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
               <Download className="w-3.5 h-3.5" />
-              Export
+              {exported ? 'Exported ✓' : 'Export'}
             </button>
             <button
               onClick={() => window.location.reload()}

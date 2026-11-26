@@ -4,9 +4,11 @@
   "description": "Questo Enterprise 2.0 — Autonomous Leadership & Operations Intelligence Platform",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter frontend dev",
-    "build": "pnpm --filter frontend build",
-    "preview": "pnpm --filter frontend preview"
+    "dev:frontend": "cd frontend && bun run dev",
+    "dev:backend": "cd backend && bun run dev",
+    "build:frontend": "cd frontend && bun run build",
+    "build:backend": "cd backend && bun run build",
+    "preview": "cd frontend && bun run preview"
   },
   "keywords": [
     "autonomous-leadership",

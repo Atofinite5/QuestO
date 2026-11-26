@@ -81,30 +81,55 @@ export const TasksPage: React.FC = () => {
   const [awardNotification, setAwardNotification] = useState<{ message: string; xp: number } | null>(null);
   const [openStatusDropdown, setOpenStatusDropdown] = useState<string | null>(null);
 
-  // Subtasks & Comments state for drawer
-  const [subtasks, setSubtasks] = useState<Record<string, { id: string; text: string; done: boolean }[]>>({
-    'QST-1001': [
-      { id: '1', text: 'Set up local Redis cache with 5m TTL', done: true },
-      { id: '2', text: 'Implement fallback handler on gateway timeout', done: true },
-      { id: '3', text: 'Verify image retrieval latency under load (<150ms)', done: false },
-    ],
-    'QST-1002': [
-      { id: '1', text: 'Sanitize leading =, +, -, @ characters in CSV parser', done: true },
-      { id: '2', text: 'Unit test suite with 14 injection payloads', done: true },
-      { id: '3', text: 'CWE-1236 compliance sign-off from CTO', done: true },
-    ],
+  // Subtasks & Comments state for drawer (persisted in localStorage)
+  const DEFAULT_SUBTASKS: { id: string; text: string; done: boolean }[] = [
+    { id: '1', text: 'Author unit assertions with 95% branch coverage', done: false },
+    { id: '2', text: 'Verify staging deployment & zero console warnings', done: false },
+  ];
+
+  const [subtasks, setSubtasks] = useState<Record<string, { id: string; text: string; done: boolean }[]>>(() => {
+    try {
+      const saved = localStorage.getItem('questo_task_subtasks');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {
+      'QST-1001': [
+        { id: '1', text: 'Set up local Redis cache with 5m TTL', done: true },
+        { id: '2', text: 'Implement fallback handler on gateway timeout', done: true },
+        { id: '3', text: 'Verify image retrieval latency under load (<150ms)', done: false },
+      ],
+      'QST-1002': [
+        { id: '1', text: 'Sanitize leading =, +, -, @ characters in CSV parser', done: true },
+        { id: '2', text: 'Unit test suite with 14 injection payloads', done: true },
+        { id: '3', text: 'CWE-1236 compliance sign-off from CTO', done: true },
+      ],
+    };
   });
   const [newSubtaskText, setNewSubtaskText] = useState('');
 
-  const [comments, setComments] = useState<Record<string, { user: string; text: string; time: string }[]>>({
-    'QST-1001': [
-      { user: 'Rahul Sharma', text: 'Great progress. Let me know when the benchmark numbers are ready for staging.', time: '2 hours ago' },
-    ],
-    'QST-1004': [
-      { user: 'Priya Nair (CTO)', text: 'Vertex quota limit request submitted to Google Cloud support. Staging mock key active.', time: '1 hour ago' },
-    ],
+  const [comments, setComments] = useState<Record<string, { user: string; text: string; time: string }[]>>(() => {
+    try {
+      const saved = localStorage.getItem('questo_task_comments');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {
+      'QST-1001': [
+        { user: 'Rahul Sharma', text: 'Great progress. Let me know when the benchmark numbers are ready for staging.', time: '2 hours ago' },
+      ],
+      'QST-1004': [
+        { user: 'Priya Nair (CTO)', text: 'Vertex quota limit request submitted to Google Cloud support. Staging mock key active.', time: '1 hour ago' },
+      ],
+    };
   });
   const [newCommentText, setNewCommentText] = useState('');
+
+  useEffect(() => {
+    try { localStorage.setItem('questo_task_subtasks', JSON.stringify(subtasks)); } catch { /* ignore */ }
+  }, [subtasks]);
+
+  useEffect(() => {
+    try { localStorage.setItem('questo_task_comments', JSON.stringify(comments)); } catch { /* ignore */ }
+  }, [comments]);
 
   // Create form state
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -167,7 +192,7 @@ export const TasksPage: React.FC = () => {
 
   const handleToggleSubtask = (taskId: string, subId: string) => {
     setSubtasks(prev => {
-      const list = prev[taskId] || [];
+      const list = prev[taskId] || DEFAULT_SUBTASKS;
       const updated = list.map(item => item.id === subId ? { ...item, done: !item.done } : item);
       return { ...prev, [taskId]: updated };
     });
@@ -176,7 +201,7 @@ export const TasksPage: React.FC = () => {
   const handleAddSubtask = (taskId: string) => {
     if (!newSubtaskText.trim()) return;
     setSubtasks(prev => {
-      const list = prev[taskId] || [];
+      const list = prev[taskId] || DEFAULT_SUBTASKS;
       return {
         ...prev,
         [taskId]: [...list, { id: Date.now().toString(), text: newSubtaskText.trim(), done: false }],
@@ -748,20 +773,15 @@ export const TasksPage: React.FC = () => {
                       Acceptance Criteria Checklist
                     </span>
                     <span className="text-[10px] text-zinc-400 font-mono">
-                      {(subtasks[selectedTask.taskId] || []).filter(s => s.done).length} / {(subtasks[selectedTask.taskId] || []).length} Verified
+                      {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).filter(s => s.done).length} / {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).length} Verified
                     </span>
                   </div>
 
                   <div className="space-y-1.5">
-                    {(subtasks[selectedTask.taskId] || [
-                      { id: '1', text: 'Author unit assertions with 95% branch coverage', done: false },
-                      { id: '2', text: 'Verify staging deployment & zero console warnings', done: false },
-                    ]).map((sub) => (
+                    {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).map((sub) => (
                       <div
                         key={sub.id}
-                        onClick={(
-                          
-                        ) => handleToggleSubtask(selectedTask.taskId, sub.id)}
+                        onClick={() => handleToggleSubtask(selectedTask.taskId, sub.id)}
                         className="flex items-center gap-2 p-2.5 rounded-xl border border-zinc-100 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer"
                       >
                         <input

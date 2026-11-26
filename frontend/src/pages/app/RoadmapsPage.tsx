@@ -176,21 +176,31 @@ export const RoadmapsPage: React.FC = () => {
   const [selectedInitiative, setSelectedInitiative] = useState<ActiveInitiative>(DEFAULT_INITIATIVES[0]);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Checked deliverables interactive state: Map of "initId-milestoneIdx-delivIdx" -> boolean
-  const [checkedDeliverables, setCheckedDeliverables] = useState<Record<string, boolean>>({
-    'init-eval-framework-0-0': true,
-    'init-eval-framework-0-1': true,
-    'init-eval-framework-0-2': true,
-    'init-eval-framework-1-0': true,
-    'init-eval-framework-1-1': true,
-    'init-eval-framework-1-2': false,
-    'init-eval-framework-2-0': false,
-    'init-eval-framework-2-1': false,
-    'init-eval-framework-2-2': false,
-    'init-eval-framework-3-0': false,
-    'init-eval-framework-3-1': false,
-    'init-eval-framework-3-2': false,
+  // Checked deliverables interactive state (persisted in localStorage)
+  const [checkedDeliverables, setCheckedDeliverables] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('questo_roadmap_deliverables');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {
+      'init-eval-framework-0-0': true,
+      'init-eval-framework-0-1': true,
+      'init-eval-framework-0-2': true,
+      'init-eval-framework-1-0': true,
+      'init-eval-framework-1-1': true,
+      'init-eval-framework-1-2': false,
+      'init-eval-framework-2-0': false,
+      'init-eval-framework-2-1': false,
+      'init-eval-framework-2-2': false,
+      'init-eval-framework-3-0': false,
+      'init-eval-framework-3-1': false,
+      'init-eval-framework-3-2': false,
+    };
   });
+
+  useEffect(() => {
+    try { localStorage.setItem('questo_roadmap_deliverables', JSON.stringify(checkedDeliverables)); } catch { /* ignore */ }
+  }, [checkedDeliverables]);
 
   // Deconstructor Form State
   const [visionText, setVisionText] = useState(
@@ -248,7 +258,7 @@ export const RoadmapsPage: React.FC = () => {
     setProvisionedCount(0);
 
     try {
-      const result = await ApiService.generateRoadmap(visionText, internName);
+      const result = await ApiService.generateRoadmap(visionText, internName, weeksCount);
       setGeneratedRoadmap(result);
     } catch (err) {
       console.error(err);
@@ -262,6 +272,7 @@ export const RoadmapsPage: React.FC = () => {
     setIsProvisioning(true);
 
     const baseDate = new Date();
+    const batchStamp = String(Date.now()).slice(-4);
     const provisionedTasks: TaskItem[] = [];
 
     generatedRoadmap.forEach((milestone) => {
@@ -269,8 +280,8 @@ export const RoadmapsPage: React.FC = () => {
       deadlineDate.setDate(deadlineDate.getDate() + milestone.week * 7);
       const deadlineStr = `${deadlineDate.toISOString().substring(0, 10)} 18:00:00`;
 
-      milestone.tasks.forEach((task, tIdx) => {
-        const taskId = `QST-${milestone.week}00${tIdx + 1}`;
+      (Array.isArray(milestone.tasks) ? milestone.tasks : []).forEach((task, tIdx) => {
+        const taskId = `QST-${batchStamp}-W${milestone.week}-${tIdx + 1}`;
         const priority: TaskItem['priority'] =
           milestone.week === 1 ? 'P1 - High' : milestone.week === 2 ? 'P2 - Medium' : 'P3 - Low';
 
@@ -282,7 +293,7 @@ export const RoadmapsPage: React.FC = () => {
           assigneeEmail: internEmail,
           priority,
           status: 'Open',
-          xpBounty: task.xp,
+          xpBounty: Math.max(10, Number(task.xp) || 50),
           createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
           deadline: deadlineStr,
           tags: ['roadmap', `week-${milestone.week}`]

@@ -142,9 +142,27 @@ const StandupRow: React.FC<{
           {/* CTO Resolution Trigger */}
           {isExec && eod.hasBlocker && !isAcked && (
             <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 space-y-2">
-              <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                Provide Leadership Directive & Unblock Engineer
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
+                  Provide Leadership Directive & Unblock Engineer
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const triage = await ApiService.draftStandupDirective({
+                      internName: eod.internName,
+                      blockers: eod.blockers,
+                      doneYesterday: eod.doneYesterday,
+                      plannedToday: eod.plannedToday,
+                    });
+                    onFeedbackChange(triage.draftedDirective);
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 text-[10px] font-semibold flex items-center gap-1 hover:bg-indigo-100 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Draft Directive</span>
+                </button>
+              </div>
               <textarea
                 value={feedbackValue}
                 onChange={e => onFeedbackChange(e.target.value)}
@@ -281,6 +299,8 @@ export const StandupsPage: React.FC = () => {
         challengesOvercome: form.challenges,
         blockers: form.blockers,
         tomorrowPlan: form.tomorrow,
+        sentiment: form.sentiment,
+        isHardBlocker: form.isHardBlocker,
       });
 
       setLastResult(res);
@@ -372,7 +392,10 @@ export const StandupsPage: React.FC = () => {
   // Derived Metrics
   const activeBlockers = eodList.filter(e => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged'));
   const submittedUsers = new Set(eodList.map(e => e.internEmail.toLowerCase()));
-  const adherenceRate = team.length > 0 ? Math.round((submittedUsers.size / team.length) * 100) : 80;
+  const adherenceRate = team.length > 0 ? Math.min(100, Math.round((submittedUsers.size / team.length) * 100)) : 80;
+  const highVelocityCount = eodList.filter(
+    e => !e.hasBlocker && /8\/10|9\/10|10\/10|high|exceptional|excellent/i.test(e.sentimentHealth || '')
+  ).length;
 
   const filtered = eodList.filter(e => {
     if (filter === 'blockers' && (!e.hasBlocker || e.reviewStatus?.includes('Acknowledged'))) return false;
@@ -486,10 +509,10 @@ export const StandupsPage: React.FC = () => {
           <div className="flex items-center gap-3 text-xs bg-zinc-50 dark:bg-zinc-800/40 px-3.5 py-2 rounded-xl border border-zinc-100 dark:border-zinc-800">
             <span className="text-zinc-400 font-medium">Team Pulse:</span>
             <span className="flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> 3 High Velocity
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> {highVelocityCount} High Velocity
             </span>
             <span className="flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400">
-              <span className="w-2 h-2 rounded-full bg-rose-500" /> 1 Blocked
+              <span className="w-2 h-2 rounded-full bg-rose-500" /> {activeBlockers.length} Blocked
             </span>
           </div>
         </div>

@@ -9,9 +9,9 @@ import {
   UserPlus, Search, Mail, Phone, Briefcase, Award,
   TrendingUp, Clock, CheckCircle2, XCircle, ChevronRight,
   Users, Target, ArrowUpRight, LayoutGrid, List, ExternalLink,
-  Filter, MoreHorizontal, Star, AlertCircle
+  Filter, MoreHorizontal, Star, AlertCircle, Sparkles
 } from 'lucide-react';
-import { ApiService, ApplicantItem } from '../../services/api';
+import { ApiService, ApplicantItem, CandidateScreeningResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 
@@ -123,6 +123,20 @@ export const TalentPage: React.FC = () => {
   const [feedbackNote, setFeedbackNote] = useState('');
   const [decisionLoading, setDecisionLoading] = useState(false);
   const [roleFilter, setRoleFilter] = useState('All');
+  const [screeningResult, setScreeningResult] = useState<CandidateScreeningResult | null>(null);
+  const [screeningLoading, setScreeningLoading] = useState(false);
+
+  const handleScreenCandidate = async () => {
+    if (!selectedApplicant) return;
+    setScreeningLoading(true);
+    const res = await ApiService.screenCandidate({
+      name: selectedApplicant.name,
+      role: selectedApplicant.role,
+      skills: selectedApplicant.skills,
+    });
+    setScreeningResult(res);
+    setScreeningLoading(false);
+  };
 
   const [form, setForm] = useState({
     name: '', email: '',
@@ -351,7 +365,7 @@ export const TalentPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-5 py-3">
-                        <button className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1">
+                        <button type="button" className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1">
                           Review <ArrowUpRight className="w-3 h-3" />
                         </button>
                       </td>
@@ -396,6 +410,39 @@ export const TalentPage: React.FC = () => {
                   "{selectedApplicant.feedback}"
                 </div>
               )}
+
+              {/* Candidate Rubric & Interview Generator */}
+              <div className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleScreenCandidate}
+                  disabled={screeningLoading}
+                  className="w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/20 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{screeningLoading ? 'Evaluating Rubric...' : 'Evaluate Fit & Generate Interview Questions'}</span>
+                </button>
+
+                {screeningResult && (
+                  <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-zinc-900 dark:text-white">{screeningResult.recommendation}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-bold text-[11px]">
+                        {screeningResult.fitScore}/100 Fit
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{screeningResult.summary}</p>
+                    <div>
+                      <span className="text-[10px] font-semibold uppercase text-zinc-400">Tailored Technical Questions:</span>
+                      <ol className="list-decimal list-inside space-y-1 text-[11px] text-zinc-700 dark:text-zinc-300 mt-1">
+                        {screeningResult.interviewQuestions.map((q, i) => (
+                          <li key={i}>{q}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {selectedApplicant.decision === 'Pending' && (
@@ -460,7 +507,7 @@ export const TalentPage: React.FC = () => {
             )}
 
             <div className="px-6 pb-5">
-              <button onClick={() => { setSelectedApplicant(null); setFeedbackNote(''); }} className="w-full text-sm text-zinc-400 hover:text-zinc-600 transition-colors">
+              <button type="button" onClick={() => { setSelectedApplicant(null); setFeedbackNote(''); setScreeningResult(null); }} className="w-full text-sm text-zinc-400 hover:text-zinc-600 transition-colors">
                 Close
               </button>
             </div>

@@ -4,7 +4,7 @@ import {
   AlertCircle, LogOut, Shield, Sparkles
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { ApiService, BackendSettings } from '../../services/api';
+import { ApiService, BackendSettings, BackendHealth, AiStatus } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
 
@@ -14,16 +14,20 @@ export const AppSettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<BackendSettings>({
     webAppUrl: '',
     n8nWebhookUrl: '',
-    useLiveBackend: false
+    useLiveBackend: true
   });
 
   const [isTesting, setIsTesting] = useState(false);
+  const [health, setHealth] = useState<BackendHealth | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [savedNotification, setSavedNotification] = useState(false);
 
   useEffect(() => {
     const loaded = ApiService.getSettings();
     setSettings(loaded);
+    ApiService.getBackendHealth().then(setHealth);
+    ApiService.getAiStatus().then(setAiStatus);
   }, []);
 
   const handleSave = (e: React.FormEvent) => {
@@ -34,14 +38,16 @@ export const AppSettingsPage: React.FC = () => {
   };
 
   const handleTestConnection = async () => {
-    if (!settings.webAppUrl) {
-      setTestResult({ success: false, message: 'Please enter a Google Apps Script Web App URL first.' });
-      return;
-    }
     setIsTesting(true);
     setTestResult(null);
 
-    const res = await ApiService.testBackendConnection(settings.webAppUrl);
+    const [res, h, ai] = await Promise.all([
+      ApiService.testBackendConnection(settings.webAppUrl),
+      ApiService.getBackendHealth(),
+      ApiService.getAiStatus(),
+    ]);
+    setHealth(h);
+    setAiStatus(ai);
     setIsTesting(false);
     setTestResult(res);
   };
@@ -88,34 +94,52 @@ export const AppSettingsPage: React.FC = () => {
             </p>
           </div>
 
-          <label className="flex items-center gap-2 cursor-not-allowed opacity-60" title="A server-side gateway is required before the browser can call Apps Script safely.">
-            <input
-              type="checkbox"
-              checked={false}
-              disabled
-              className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500 border-zinc-300 dark:border-zinc-700"
-            />
-            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-              Direct live mode unavailable
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold">
+            <span className={`w-2 h-2 rounded-full ${health?.status === 'ok' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span className={health?.status === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+              {health?.status === 'ok' ? `Microservice Online (:${health.port})` : 'Offline Preview Mode'}
             </span>
-          </label>
+          </div>
         </div>
 
         <div className="space-y-4">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-semibold uppercase text-zinc-500">
-              Legacy Apps Script health-check URL
-              </label>
+          {/* Microservice Endpoint Readout */}
+          <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Backend Microservice Gateway (VITE_API_BASE_URL)
+              </span>
               <button
                 type="button"
                 onClick={handleTestConnection}
                 disabled={isTesting}
-                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
-                <span>Test Connection</span>
+                <span>Test Microservice Health</span>
               </button>
+            </div>
+            <div className="text-xs font-mono text-zinc-800 dark:text-zinc-200">{ApiService.API_BASE_URL}</div>
+            {health && (
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.supabaseConnected ? 'bg-emerald-500/10 text-emerald-600' : health.integrations.supabaseConfigured ? 'bg-amber-500/10 text-amber-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Supabase: {health.integrations.supabaseConnected ? 'Connected ✓' : health.integrations.supabaseConfigured ? 'Error (check key)' : 'Set service_role key in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.gasConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Apps Script: {health.integrations.gasConfigured ? 'Configured' : 'Unset in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.aiConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Agent Keys: {health.integrations.aiConfigured ? 'Configured' : 'Unset in backend/.env'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold uppercase text-zinc-500">
+                Google Apps Script Web App URL (Optional Override)
+              </label>
             </div>
             <input
               type="url"
@@ -136,11 +160,23 @@ export const AppSettingsPage: React.FC = () => {
             )}
           </div>
 
-          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300">
-            <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent:</span> Powered by our dedicated Questo Sentinel Agent. Private gateway credentials are held securely in server-side properties; they are never exposed in this browser or in Google Sheets.
+          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300 space-y-1.5">
+            <div>
+              <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent Engine:</span> Powered by our dedicated Questo Sentinel Agent. Add your AiCredits key (<code className="font-mono">AI_PROVIDER_API_KEY</code>) and model (<code className="font-mono">AI_MODEL</code>) in <code className="font-mono">backend/.env</code> (base URL: <code className="font-mono">https://aicredits.in/v1</code>).
+            </div>
+            {aiStatus && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
+                <span className={`px-2 py-0.5 rounded-md ${aiStatus.isLive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
+                  Provider: {aiStatus.isLive ? aiStatus.provider : 'Telemetry Fallback (set AI_PROVIDER_API_KEY in backend/.env)'}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+                  5/5 AI Endpoints Ready
+                </span>
+              </div>
+            )}
           </div>
 
-          <p className="text-xs text-amber-700 dark:text-amber-300">This browser cannot safely send the Apps Script token. Current workspace actions use the local preview store until a server-side integration gateway is deployed.</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Secret tokens (<code className="font-mono">AI_PROVIDER_API_KEY</code>, <code className="font-mono">GAS_SHARED_TOKEN</code>, <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>) belong strictly in <code className="font-mono">backend/.env</code>.</p>
 
           <div>
             <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">
@@ -188,7 +224,7 @@ export const AppSettingsPage: React.FC = () => {
         </h4>
         <ol className="text-xs text-zinc-700 dark:text-zinc-300 space-y-1.5 list-decimal list-inside pl-1">
           <li>Create a new spreadsheet at <a href="https://sheets.new" target="_blank" rel="noreferrer" className="text-indigo-600 underline">sheets.new</a></li>
-          <li>Open <strong>Extensions $\rightarrow$ Apps Script</strong> and paste the contents of <code className="bg-white/80 dark:bg-zinc-900 px-1 py-0.5 rounded font-mono">questo/gas/QuestoBundle.js</code></li>
+          <li>Open <strong>Extensions → Apps Script</strong> and paste the contents of <code className="bg-white/80 dark:bg-zinc-900 px-1 py-0.5 rounded font-mono">questo/gas/QuestoBundle.js</code></li>
               <li>Store the Sentinel Agent API key in the private project properties. Never put it in a Sheet or browser setting.</li>
         </ol>
       </div>

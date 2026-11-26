@@ -15,6 +15,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { ApiService, InternEodItem } from '../../services/api';
 import { TaskItem, TeamMember } from '../../types';
 import { LoadingCard, DashboardSkeleton } from '../../components/ui/Loading';
+import { PERMISSIONS } from '../../lib/permissions';
 
 /* ─── Micro Components ─────────────────────────────────────── */
 const Delta: React.FC<{ value: number; suffix?: string; inverse?: boolean }> = ({ value, suffix = '%', inverse = false }) => {
@@ -521,7 +522,9 @@ export const DashboardHome: React.FC = () => {
                 { label: 'Submit Daily Standup', icon: <FileText className="w-4 h-4" />, path: '/app/standups', color: 'text-indigo-600 dark:text-indigo-400' },
                 { label: 'View Sprint Roadmap', icon: <Layers className="w-4 h-4" />, path: '/app/roadmaps', color: 'text-violet-600 dark:text-violet-400' },
                 { label: 'Team Intelligence', icon: <BarChart3 className="w-4 h-4" />, path: '/app/analytics', color: 'text-emerald-600 dark:text-emerald-400' },
-                { label: 'Open Talent Pipeline', icon: <Users className="w-4 h-4" />, path: '/app/talent', color: 'text-amber-600 dark:text-amber-400' },
+                PERMISSIONS.canAccessTalent(user?.role)
+                  ? { label: 'Open Talent Pipeline', icon: <Users className="w-4 h-4" />, path: '/app/talent', color: 'text-amber-600 dark:text-amber-400' }
+                  : { label: 'Leaves & PTO', icon: <CalendarCheck className="w-4 h-4" />, path: '/app/leaves', color: 'text-amber-600 dark:text-amber-400' },
               ].map(a => (
                 <button
                   key={a.path}

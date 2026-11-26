@@ -12,11 +12,12 @@ import {
   Users, UserPlus, CalendarOff, Video, BarChart3, Settings,
   LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
   PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
-  Server, CheckCircle2, BellRing
+  Server, CheckCircle2, BellRing, ChevronsUpDown
 } from 'lucide-react';
 import { useAuth, DevAccount } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
+import { ApiService, AgentResponse } from '../services/api';
 import { Logo } from '../components/ui/Logo';
 import { PERMISSIONS } from '../lib/permissions';
 
@@ -44,6 +45,19 @@ export const DashboardLayout: React.FC = () => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentPrompt, setAgentPrompt] = useState('');
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [agentResult, setAgentResult] = useState<AgentResponse | null>(null);
+
+  const handleRunAgent = async (promptText: string) => {
+    if (!promptText.trim()) return;
+    setAgentPrompt(promptText);
+    setAgentLoading(true);
+    const res = await ApiService.runAgentPrompt(promptText, user?.role);
+    setAgentResult(res);
+    setAgentLoading(false);
+  };
 
   const handleLogout = () => {
     logout();
@@ -57,68 +71,56 @@ export const DashboardLayout: React.FC = () => {
 
   const role = user?.role;
 
-  // Build role-tailored sidebar navigation
+  // Build role-tailored sidebar navigation ordered by workflow & frequency
   const sections: SidebarSection[] = [];
 
   // Super Admin Platform section
   if (PERMISSIONS.canAccessPlatformControlPlane(role)) {
     sections.push({
-      title: 'PLATFORM CONTROL',
+      title: 'PLATFORM',
       links: [
         { label: 'Organizations & Limits', path: '/app/platform', icon: <Server className="w-4 h-4 text-rose-500" /> },
       ],
     });
   }
 
-  // General Overview
+  // Command & Insights (Telemetry together)
   sections.push({
-    title: 'OVERVIEW',
+    title: 'COMMAND',
     links: [
       { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
+      { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
     ],
   });
 
-  // Work section
+  // Execution & Cadence (Daily -> Sprint -> Strategic -> Syncs)
   sections.push({
-    title: 'WORK',
+    title: 'EXECUTION',
     links: [
       { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
       { label: 'Tasks & Quests', path: '/app/tasks', icon: <ListChecks className="w-4 h-4" /> },
       { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> },
+      { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
     ],
   });
 
-  // People section with Role-based filtering
+  // People & Growth (Directory -> Availability -> Hiring)
   const peopleLinks: SidebarLink[] = [
     { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
+    { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
   ];
 
   if (PERMISSIONS.canAccessTalent(role)) {
-    peopleLinks.push({ 
-      label: 'Talent Pipeline', 
-      path: '/app/talent', 
-      icon: <UserPlus className="w-4 h-4" /> 
+    peopleLinks.push({
+      label: 'Talent Pipeline',
+      path: '/app/talent',
+      icon: <UserPlus className="w-4 h-4" />
     });
   }
-
-  peopleLinks.push({ 
-    label: 'Leaves & PTO', 
-    path: '/app/leaves', 
-    icon: <CalendarOff className="w-4 h-4" /> 
-  });
 
   sections.push({
     title: 'PEOPLE',
     links: peopleLinks,
-  });
-
-  // Operations
-  sections.push({
-    title: 'OPERATIONS',
-    links: [
-      { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
-      { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
-    ],
   });
 
   const isActivePath = (path: string) => {
@@ -127,120 +129,162 @@ export const DashboardLayout: React.FC = () => {
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full">
-      {/* Brand */}
-      <div className={`flex items-center gap-2.5 px-4 h-14 border-b border-zinc-200 dark:border-zinc-800 shrink-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-        <Logo size={28} className="w-7 h-7 shrink-0" />
-        {!sidebarCollapsed && (
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-sm text-zinc-950 dark:text-white truncate">Questo</span>
-            <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-medium">Enterprise 2.0</span>
+    <div className="flex flex-col h-full select-none">
+      {/* Brand Header (macOS / Airbnb Vibrancy Style) */}
+      <div className={`flex items-center justify-between pt-4 pb-3 px-3.5 shrink-0 ${sidebarCollapsed ? 'flex-col gap-2 px-2' : ''}`}>
+        <div className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+          <div className="relative flex items-center justify-center rounded-xl p-0.5 bg-white dark:bg-zinc-900 shadow-xs ring-1 ring-zinc-200/80 dark:ring-zinc-800 shrink-0">
+            <Logo size={26} className="w-6.5 h-6.5" />
           </div>
-        )}
+          {!sidebarCollapsed && (
+            <div className="flex flex-col min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[14px] tracking-[-0.015em] text-zinc-950 dark:text-white truncate">
+                  Questo
+                </span>
+                <span className="px-1.5 py-0.2 rounded-md bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-[9px] font-semibold tracking-wide">
+                  2.0
+                </span>
+              </div>
+              <span className="text-[11px] text-zinc-400 dark:text-zinc-500 font-normal truncate">
+                Enterprise OS
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Collapse / Expand toggle docked cleanly in header */}
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          className="hidden lg:flex w-7 h-7 items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 transition-all cursor-pointer shrink-0"
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {sidebarCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
       </div>
 
       {/* Nav Sections */}
-      <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-5">
+      <nav className="flex-1 overflow-y-auto py-2 px-3 space-y-5 scrollbar-none">
         {sections.map((section) => (
           <div key={section.title}>
             {!sidebarCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-zinc-400 dark:text-zinc-500">
+              <div className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-zinc-400/90 dark:text-zinc-500">
                 {section.title}
               </div>
             )}
-            <div className="space-y-0.5">
-              {section.links.map((link) => (
-                <NavLink
-                  key={link.path}
-                  to={link.path}
-                  end={link.path === '/app'}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={() =>
-                    `group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
-                      isActivePath(link.path)
-                        ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    } ${sidebarCollapsed ? 'justify-center' : ''}`
-                  }
-                  title={sidebarCollapsed ? link.label : undefined}
-                >
-                  <span className={`shrink-0 ${isActivePath(link.path) ? 'text-indigo-600 dark:text-indigo-400' : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-600 dark:group-hover:text-zinc-300'}`}>
-                    {link.icon}
-                  </span>
-                  {!sidebarCollapsed && <span className="truncate">{link.label}</span>}
-                </NavLink>
-              ))}
+            <div className="space-y-1">
+              {section.links.map((link) => {
+                const active = isActivePath(link.path);
+                return (
+                  <NavLink
+                    key={link.path}
+                    to={link.path}
+                    end={link.path === '/app'}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-all duration-200 active:scale-[0.98] ${
+                      active
+                        ? 'bg-white dark:bg-zinc-800/90 text-zinc-950 dark:text-white font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-zinc-200/80 dark:ring-white/10'
+                        : 'text-zinc-600 dark:text-zinc-400 font-medium hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 hover:text-zinc-950 dark:hover:text-zinc-100'
+                    } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
+                    title={sidebarCollapsed ? link.label : undefined}
+                  >
+                    <span
+                      className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
+                        active
+                          ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                          : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300'
+                      }`}
+                    >
+                      {link.icon}
+                    </span>
+
+                    {!sidebarCollapsed && (
+                      <span className="truncate tracking-[-0.01em]">{link.label}</span>
+                    )}
+                  </NavLink>
+                );
+              })}
             </div>
           </div>
         ))}
       </nav>
 
-      {/* Bottom Actions */}
-      <div className="border-t border-zinc-200 dark:border-zinc-800 px-2.5 py-2 space-y-1 shrink-0">
+      {/* Bottom Dock: Settings, Dev Switcher & Profile Card */}
+      <div className="px-3 pb-3 pt-2 space-y-2 shrink-0">
         {/* Settings link — only shown if user has settings clearance */}
         {PERMISSIONS.canAccessSettings(role) && (
           <NavLink
             to="/app/settings"
             onClick={() => setMobileMenuOpen(false)}
-            className={() =>
-              `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
-                isActivePath('/app/settings')
-                  ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-200'
-              } ${sidebarCollapsed ? 'justify-center' : ''}`
-            }
+            className={() => {
+              const active = isActivePath('/app/settings');
+              return `group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-all duration-200 active:scale-[0.98] ${
+                active
+                  ? 'bg-white dark:bg-zinc-800/90 text-zinc-950 dark:text-white font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-zinc-200/80 dark:ring-white/10'
+                  : 'text-zinc-600 dark:text-zinc-400 font-medium hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 hover:text-zinc-950 dark:hover:text-zinc-100'
+              } ${sidebarCollapsed ? 'justify-center px-2' : ''}`;
+            }}
             title={sidebarCollapsed ? 'Settings' : undefined}
           >
-            <Settings className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Settings</span>}
+            <span
+              className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
+                isActivePath('/app/settings')
+                  ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                  : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </span>
+            {!sidebarCollapsed && <span className="tracking-[-0.01em]">Settings</span>}
           </NavLink>
         )}
 
-        <button
-          type="button"
-          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          className={`hidden lg:flex items-center gap-2.5 w-full px-2.5 py-2 rounded-lg text-[13px] font-medium text-zinc-400 dark:text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors ${sidebarCollapsed ? 'justify-center' : ''}`}
-        >
-          {sidebarCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          {!sidebarCollapsed && <span>Collapse</span>}
-        </button>
-      </div>
-
-      {/* Dev Switcher Button */}
-      <div className="px-2.5 pb-2 shrink-0">
+        {/* Subtle Dev Switcher Pill */}
         <button
           type="button"
           onClick={() => setDevSwitcherOpen(true)}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-[11px] font-semibold transition-colors ${
-            sidebarCollapsed ? 'justify-center' : ''
+          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/[0.08] hover:bg-amber-500/[0.14] text-amber-700 dark:text-amber-400 ring-1 ring-amber-500/20 text-[11px] font-medium transition-all active:scale-[0.98] cursor-pointer ${
+            sidebarCollapsed ? 'justify-center px-2' : ''
           }`}
           title="Switch role in development"
         >
           <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           {!sidebarCollapsed && (
             <span className="truncate">
-              Dev Switcher: <span className="font-bold">{user?.role?.replace('_', ' ') || 'User'}</span>
+              Role: <span className="font-semibold">{user?.role?.replace('_', ' ') || 'User'}</span>
             </span>
           )}
         </button>
-      </div>
 
-      {/* User Card */}
-      <div className="border-t border-zinc-200 dark:border-zinc-800 px-2.5 py-2.5 shrink-0">
-        <div className="relative">
+        {/* Floating Apple/Airbnb Profile Card */}
+        <div className="relative pt-1">
           <button
             type="button"
             onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className={`flex items-center gap-2.5 w-full px-2.5 py-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors ${sidebarCollapsed ? 'justify-center' : ''}`}
+            className={`flex items-center gap-2.5 w-full p-2 rounded-2xl bg-white/90 dark:bg-zinc-900/90 ring-1 ring-zinc-200/80 dark:ring-zinc-800 shadow-xs hover:shadow-sm hover:ring-zinc-300 dark:hover:ring-zinc-700 transition-all cursor-pointer ${
+              sidebarCollapsed ? 'justify-center p-1.5' : ''
+            }`}
           >
-            <div className={`w-7 h-7 rounded-full bg-gradient-to-br ${user?.avatarColor || 'from-zinc-400 to-zinc-600'} flex items-center justify-center text-white text-[10px] font-bold shrink-0`}>
-              {user?.initials || '?'}
-            </div>
-            {!sidebarCollapsed && (
-              <div className="flex flex-col text-left min-w-0 flex-1">
-                <span className="text-[13px] font-medium text-zinc-900 dark:text-white truncate">{user?.name}</span>
-                <span className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate">{user?.role?.replace('_', ' ')}</span>
+            <div className="relative shrink-0">
+              <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${user?.avatarColor || 'from-indigo-500 to-purple-600'} flex items-center justify-center text-white text-[11px] font-bold shadow-xs`}>
+                {user?.initials || '?'}
               </div>
+              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900" />
+            </div>
+
+            {!sidebarCollapsed && (
+              <>
+                <div className="flex flex-col text-left min-w-0 flex-1">
+                  <span className="text-[13px] font-semibold tracking-[-0.01em] text-zinc-900 dark:text-white truncate">
+                    {user?.name}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-medium truncate">
+                    {user?.role?.replace('_', ' ')}
+                  </span>
+                </div>
+                <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              </>
             )}
           </button>
 
@@ -248,36 +292,38 @@ export const DashboardLayout: React.FC = () => {
           {userMenuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
-              <div className={`absolute z-50 bottom-full mb-1 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[200px] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl py-1`}>
-                <div className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
+              <div className={`absolute z-50 bottom-full mb-2 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[216px] bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800 rounded-2xl shadow-2xl py-1.5 overflow-hidden`}>
+                <div className="px-3.5 py-2.5 border-b border-zinc-100 dark:border-zinc-800">
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">{user?.name}</p>
-                  <p className="text-[10px] text-zinc-500 truncate">{user?.email}</p>
+                  <p className="text-[11px] text-zinc-500 truncate">{user?.email}</p>
                   <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono mt-0.5 truncate">{user?.companyName}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setDevSwitcherOpen(true); setUserMenuOpen(false); }}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors font-medium"
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  Dev Role Switcher
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { navigate('/'); setUserMenuOpen(false); }}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Back to Website
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { handleLogout(); setUserMenuOpen(false); }}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </button>
+                <div className="p-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => { setDevSwitcherOpen(true); setUserMenuOpen(false); }}
+                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors font-medium cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    Dev Role Switcher
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { navigate('/'); setUserMenuOpen(false); }}
+                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Back to Website
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { handleLogout(); setUserMenuOpen(false); }}
+                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -292,15 +338,15 @@ export const DashboardLayout: React.FC = () => {
       {/* Mobile Overlay */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-black/40 z-30 lg:hidden"
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar (Apple macOS Vibrancy × Airbnb Warm Surface) */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 bg-white dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 flex flex-col transition-all duration-200 ${
-          sidebarCollapsed ? 'w-[60px]' : 'w-[240px]'
+        className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#f7f8fa]/95 dark:bg-[#0d0e13]/95 backdrop-blur-2xl border-r border-zinc-200/70 dark:border-zinc-800/70 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[252px]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {sidebarContent}
@@ -479,7 +525,11 @@ export const DashboardLayout: React.FC = () => {
             {/* Quick Agent Action */}
             <button
               type="button"
-              className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
+              onClick={() => {
+                setAgentOpen(true);
+                if (!agentResult) handleRunAgent('Summarize blockers and sprint velocity');
+              }}
+              className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Agent Action
@@ -578,6 +628,108 @@ export const DashboardLayout: React.FC = () => {
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* Sentinel Agent Copilot Modal */}
+      {agentOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" onClick={() => setAgentOpen(false)}>
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">Questo Sentinel Agent</h3>
+                  <p className="text-[11px] text-zinc-400">Live workspace telemetry & executive brief</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAgentOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'Who is blocked right now?',
+                'Show XP & team velocity',
+                'Check pending leaves & PTO',
+                'Executive workspace brief',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => handleRunAgent(preset)}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:text-indigo-600 transition-colors cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRunAgent(agentPrompt);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={agentPrompt}
+                onChange={(e) => setAgentPrompt(e.target.value)}
+                placeholder="Ask Sentinel about blockers, XP, leaves, or tasks..."
+                className="flex-1 px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="submit"
+                disabled={agentLoading}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {agentLoading ? 'Thinking...' : 'Run'}
+              </button>
+            </form>
+
+            {agentResult && (
+              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-zinc-950 dark:text-white">{agentResult.title}</div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
+                    agentResult.provider && agentResult.provider !== 'local-fallback'
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
+                  }`}>
+                    {agentResult.provider && agentResult.provider !== 'local-fallback' ? `Live: ${agentResult.provider}` : 'Telemetry Engine'}
+                  </span>
+                </div>
+                <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">{agentResult.summary}</p>
+                {agentResult.highlights.length > 0 && (
+                  <ul className="space-y-1 text-[11px] text-zinc-500 dark:text-zinc-400 list-disc list-inside">
+                    {agentResult.highlights.map((h, i) => (
+                      <li key={i}>{h}</li>
+                    ))}
+                  </ul>
+                )}
+                <div className="pt-2 border-t border-zinc-200/60 dark:border-zinc-800 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate(agentResult.recommendedRoute);
+                      setAgentOpen(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
+                  >
+                    {agentResult.recommendedLabel} →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
