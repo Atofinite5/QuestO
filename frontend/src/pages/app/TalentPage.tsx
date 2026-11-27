@@ -18,7 +18,7 @@ import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, Pa
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
-import { DatePicker } from '../../components/ui/DatePicker';
+import { DateRangePicker } from '../../components/ui/DatePicker';
 
 /* ─── 5-Stage ATS Pipeline Model ──────────────────────────── */
 type ViewMode = 'pipeline' | 'table';
@@ -911,47 +911,17 @@ export const TalentPage: React.FC = () => {
               <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
             </div>
 
-            {/* Calendar Date Range Filter */}
-            <div className="inline-flex items-center gap-1.5 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full pl-3 pr-2 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-              <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="text-[11px] font-medium text-zinc-400 hidden sm:inline">Applied</span>
-              <div className="w-[122px]">
-                <DatePicker
-                  value={dateFrom}
-                  onChange={(d) => {
-                    setDateFrom(d);
-                    if (dateTo && d > dateTo) setDateTo(d);
-                  }}
-                  placeholder="From date"
-                  align="left"
-                />
-              </div>
-              <span className="text-zinc-300 dark:text-zinc-700 text-xs">–</span>
-              <div className="w-[122px]">
-                <DatePicker
-                  value={dateTo}
-                  onChange={(d) => {
-                    setDateTo(dateFrom && d < dateFrom ? dateFrom : d);
-                  }}
-                  placeholder="To date"
-                  align="right"
-                />
-              </div>
-              {(dateFrom || dateTo) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDateFrom('');
-                    setDateTo('');
-                  }}
-                  className="p-1 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  title="Clear date filter"
-                  aria-label="Clear date filter"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
+            {/* Single Apple/Airbnb Calendar Date / Range Filter */}
+            <DateRangePicker
+              from={dateFrom}
+              to={dateTo}
+              onChange={(nextFrom, nextTo) => {
+                setDateFrom(nextFrom);
+                setDateTo(nextTo);
+              }}
+              placeholder="Applied Date"
+              align="right"
+            />
 
             <span className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/60 dark:border-zinc-800 text-[11px] font-medium text-zinc-500 tabular-nums">
               {filtered.length} {filtered.length === 1 ? 'candidate' : 'candidates'}
