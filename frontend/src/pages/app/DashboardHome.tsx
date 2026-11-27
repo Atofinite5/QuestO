@@ -808,8 +808,8 @@ export const DashboardHome: React.FC = () => {
                 View all
               </button>
             </div>
-            <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
-              {team.slice(0, 5).map((m) => {
+            <div className="max-h-[250px] overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/80">
+              {team.map((m) => {
                 const avatarTone = getAvatarTone(m.email || m.name);
                 return (
                   <div key={m.email} className="px-5 py-3 flex items-center gap-3">
@@ -850,11 +850,11 @@ export const DashboardHome: React.FC = () => {
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Live
+                Live · {eods.length + doneTasks.length}
               </span>
             </div>
-            <div className="px-5 py-2 divide-y divide-zinc-100 dark:divide-zinc-800/70">
-              {eods.slice(0, 3).map((e) => (
+            <div className="max-h-[280px] overflow-y-auto px-5 py-2 divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              {eods.map((e) => (
                 <div key={e.updateId} className="py-2.5 flex items-start justify-between gap-2.5">
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
@@ -878,7 +878,7 @@ export const DashboardHome: React.FC = () => {
                   </div>
                 </div>
               ))}
-              {doneTasks.slice(0, 2).map((t) => (
+              {doneTasks.map((t) => (
                 <div key={t.taskId} className="py-2.5 flex items-start justify-between gap-2.5">
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
