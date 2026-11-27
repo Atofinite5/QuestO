@@ -865,26 +865,100 @@ export const TasksPage: React.FC = () => {
                     </button>
                   </div>
 
-                  {/* 5-Stage Horizontal Workflow Selector */}
-                  <div className="grid grid-cols-5 gap-1 p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60">
-                    {STATUSES.map((st) => {
-                      const active = selectedTask.status === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => void handleStatusChange(selectedTask.taskId, st)}
-                          className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold truncate transition-all cursor-pointer ${
-                            active
-                              ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
-                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Read-Only 5-Stage Pipeline Progress Bar */}
+                  {(() => {
+                    const stageIndex = Math.max(0, STATUSES.indexOf(selectedTask.status));
+                    const isDone = selectedTask.status === 'Done';
+                    const progressPct = Math.round(((stageIndex + 1) / STATUSES.length) * 100);
+                    const trackRatio = (stageIndex / Math.max(1, STATUSES.length - 1)) * 100;
+                    const barColor = isDone
+                      ? 'bg-emerald-500'
+                      : hasBlocker
+                        ? 'bg-rose-500'
+                        : 'bg-indigo-600';
+
+                    return (
+                      <div
+                        className="pt-1 pb-0.5 select-none pointer-events-none"
+                        aria-label={`Quest progress: ${selectedTask.status} (${progressPct}%)`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                            Workflow Progress
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono font-semibold ${
+                              isDone
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : hasBlocker
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-indigo-600 dark:text-indigo-400'
+                            }`}
+                          >
+                            Stage {stageIndex + 1}/{STATUSES.length} · {selectedTask.status} · {progressPct}%
+                          </span>
+                        </div>
+
+                        <div className="relative">
+                          {/* Continuous connector track spanning from first node center (10%) to last node center (90%) */}
+                          <div className="absolute top-[11px] left-[10%] right-[10%] h-1 rounded-full bg-zinc-200/80 dark:bg-zinc-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ease-out ${barColor}`}
+                              style={{ width: `${trackRatio}%` }}
+                            />
+                          </div>
+
+                          <div className="relative grid grid-cols-5">
+                            {STATUSES.map((st, idx) => {
+                              const completed = idx < stageIndex || (isDone && idx === stageIndex);
+                              const active = idx === stageIndex && !isDone;
+
+                              return (
+                                <div key={st} className="flex flex-col items-center text-center">
+                                  <div
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-300 ${
+                                      completed
+                                        ? isDone
+                                          ? 'bg-emerald-500 text-white shadow-xs'
+                                          : 'bg-indigo-600 text-white shadow-xs'
+                                        : active
+                                          ? hasBlocker
+                                            ? 'bg-white dark:bg-zinc-900 border-2 border-rose-500 ring-4 ring-rose-500/15'
+                                            : 'bg-white dark:bg-zinc-900 border-2 border-indigo-600 ring-4 ring-indigo-500/15'
+                                          : 'bg-zinc-100 dark:bg-zinc-800 border-2 border-zinc-200 dark:border-zinc-700'
+                                    }`}
+                                  >
+                                    {completed ? (
+                                      <Check className="w-3 h-3 stroke-[2.75]" />
+                                    ) : active ? (
+                                      <span
+                                        className={`w-2 h-2 rounded-full ${
+                                          hasBlocker ? 'bg-rose-500' : 'bg-indigo-600'
+                                        }`}
+                                      />
+                                    ) : (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`mt-1.5 text-[10px] leading-tight truncate max-w-full px-0.5 ${
+                                      active || (isDone && idx === stageIndex)
+                                        ? 'font-semibold text-zinc-950 dark:text-white'
+                                        : completed
+                                          ? 'font-medium text-zinc-700 dark:text-zinc-300'
+                                          : 'font-medium text-zinc-400 dark:text-zinc-500'
+                                    }`}
+                                  >
+                                    {st}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Drawer Body Scroll */}
