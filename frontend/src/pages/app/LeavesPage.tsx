@@ -23,15 +23,74 @@ type LeaveCategoryKey =
   | 'Emergency'
   | 'Other';
 
-const LEAVE_CATEGORY_CONFIG: Record<
-  LeaveCategoryKey,
+type RoleTier = 'executive' | 'staff' | 'intern';
+
+const getRoleTier = (role?: string): RoleTier => {
+  if (role === 'INTERN') return 'intern';
+  if (role === 'CEO' || role === 'CTO' || role === 'SUPER_ADMIN') return 'executive';
+  return 'staff';
+};
+
+const ROLE_LEAVE_META: Record<
+  RoleTier,
   {
-    label: string;
-    placeholder: string;
-    docHint: string;
-    presets: string[];
+    pageSubtitle: string;
+    ctaLabel: string;
+    modalTitle: string;
+    modalSubtitle: string;
+    allowedCategories: LeaveCategoryKey[];
+    defaultCategory: LeaveCategoryKey;
+    shieldNote: string;
+    submitLabel: string;
   }
 > = {
+  executive: {
+    pageSubtitle: 'Approve team PTO requests, track sprint capacity impact, and log leadership Out-of-Office schedules.',
+    ctaLabel: 'Log Out-of-Office',
+    modalTitle: 'Register Out-of-Office / Executive PTO',
+    modalSubtitle: 'Log executive availability and delegation details for leadership & team visibility.',
+    allowedCategories: ['Vacation', 'Conference', 'Sick', 'Personal', 'Emergency', 'Other'],
+    defaultCategory: 'Vacation',
+    shieldNote: 'Leadership Out-of-Office entries broadcast availability windows to the org and highlight sprint escalation delegates.',
+    submitLabel: 'Publish Out-of-Office',
+  },
+  staff: {
+    pageSubtitle: 'Submit planned PTO, medical leave, or conference travel with streak protection and automatic sprint handover.',
+    ctaLabel: 'Submit Leave Request',
+    modalTitle: 'Submit Leave / PTO Request',
+    modalSubtitle: 'Share dates, handover owner, and optional supporting documentation for manager approval.',
+    allowedCategories: ['Vacation', 'Sick', 'Personal', 'Conference', 'Emergency', 'Other'],
+    defaultCategory: 'Vacation',
+    shieldNote: 'Upon approval, your standup streak is frozen and active quest deadlines are adjusted automatically.',
+    submitLabel: 'Submit Request',
+  },
+  intern: {
+    pageSubtitle: 'Submit student exam leave or PTO with streak-freezing protection and automated task rescheduling.',
+    ctaLabel: 'Submit Leave / Exam PTO',
+    modalTitle: 'Submit Leave / Exam PTO',
+    modalSubtitle: 'Attach optional exam timetable or supporting proof and handover details for fast approval.',
+    allowedCategories: ['Exam / Study', 'Sick', 'Vacation', 'Personal', 'Conference', 'Emergency', 'Other'],
+    defaultCategory: 'Exam / Study',
+    shieldNote: 'Upon approval, your standup streak is automatically frozen and active task deadlines will be pushed forward.',
+    submitLabel: 'Submit Request',
+  },
+};
+
+const EXECUTIVE_CONFERENCE_OVERRIDE: LeaveCategoryConfigItem = {
+  label: 'Board Summit, Client Offsite & Travel',
+  placeholder: 'Note executive summit, investor meeting, client location, and interim point-of-contact...',
+  docHint: 'Event invite, travel brief, or delegation memo',
+  presets: ['Board & Investor Offsite', 'Enterprise Customer Summit', 'Keynote / Industry Conference'],
+};
+
+interface LeaveCategoryConfigItem {
+  label: string;
+  placeholder: string;
+  docHint: string;
+  presets: string[];
+}
+
+const LEAVE_CATEGORY_CONFIG: Record<LeaveCategoryKey, LeaveCategoryConfigItem> = {
   'Exam / Study': {
     label: 'Exam / Study Leave (Streak Protected)',
     placeholder: 'Specify course/subject exams, dates, and study prep schedule (e.g. End-semester Computer Networks & OS)...',
@@ -47,7 +106,7 @@ const LEAVE_CATEGORY_CONFIG: Record<
   Vacation: {
     label: 'Planned Vacation / PTO',
     placeholder: 'Share travel dates, backup owner for open tasks, and return date...',
-    docHint: 'Flight/travel itinerary or handover doc',
+    docHint: 'Travel itinerary or coverage handover brief',
     presets: ['Planned Family Travel', 'Scheduled Annual Recharge Break', 'Pre-Booked Out-of-Town Trip'],
   },
   Personal: {
@@ -59,8 +118,8 @@ const LEAVE_CATEGORY_CONFIG: Record<
   Conference: {
     label: 'Conference, Hackathon & Travel',
     placeholder: 'Mention event name, city, and any demo/talk schedule...',
-    docHint: 'Event pass, invitation, or finalist confirmation',
-    presets: ['Hackathon Finalist Participation', 'Developer Conference & Workshops', 'University / Industry Symposium'],
+    docHint: 'Event pass, invitation, or confirmation',
+    presets: ['Developer Conference & Workshops', 'Technical Talk / Industry Summit', 'Hackathon & Sprint Travel'],
   },
   Emergency: {
     label: 'Urgent / Emergency Leave',
@@ -72,7 +131,7 @@ const LEAVE_CATEGORY_CONFIG: Record<
     label: 'Other (Specify Custom Reason)',
     placeholder: 'Describe your leave reason, coverage plan, and expected return date...',
     docHint: 'Any relevant letter, notice, or PDF',
-    presets: ['Government / Passport Verification', 'Academic / Visa Documentation', 'Community / Volunteer Commitment'],
+    presets: ['Government / Passport Verification', 'Visa / Legal Documentation', 'Community / Volunteer Commitment'],
   },
 };
 
@@ -103,11 +162,20 @@ export const LeavesPage: React.FC = () => {
     setImpactLoading(null);
   };
 
+  const roleTier = getRoleTier(user?.role);
+  const roleMeta = ROLE_LEAVE_META[roleTier];
+
   useEffect(() => { loadLeaves(); }, []);
   const loadLeaves = async () => setLeaves(await ApiService.getLeaves());
 
   // Form state
-  const [leaveType, setLeaveType] = useState<LeaveCategoryKey>('Exam / Study');
+  const [leaveType, setLeaveType] = useState<LeaveCategoryKey>(roleMeta.defaultCategory);
+
+  useEffect(() => {
+    setLeaveType((prev) =>
+      roleMeta.allowedCategories.includes(prev) ? prev : roleMeta.defaultCategory
+    );
+  }, [roleTier]);
   const [customCategoryLabel, setCustomCategoryLabel] = useState('');
   const [startDate, setStartDate] = useState('2026-09-28');
   const [endDate, setEndDate] = useState('2026-09-30');
@@ -134,7 +202,7 @@ export const LeavesPage: React.FC = () => {
   };
 
   const resetLeaveForm = () => {
-    setLeaveType('Exam / Study');
+    setLeaveType(roleMeta.defaultCategory);
     setCustomCategoryLabel('');
     setReason('');
     setDocMode('upload');
@@ -227,14 +295,14 @@ export const LeavesPage: React.FC = () => {
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <PageHeader
         title="Leave & PTO Management"
-        subtitle="Submit student exam or employee leave with streak-freezing protection and automated task rescheduling."
+        subtitle={roleMeta.pageSubtitle}
         action={
           <button
             onClick={() => setShowRequestModal(true)}
-            className="px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-sm"
+            className="px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Submit Leave Request</span>
+            <span>{roleMeta.ctaLabel}</span>
           </button>
         }
       />
@@ -394,7 +462,11 @@ export const LeavesPage: React.FC = () => {
 
       {/* Submit Leave Modal */}
       {showRequestModal && (() => {
-        const categoryMeta = LEAVE_CATEGORY_CONFIG[leaveType];
+        const getCategoryMeta = (key: LeaveCategoryKey): LeaveCategoryConfigItem =>
+          roleTier === 'executive' && key === 'Conference'
+            ? EXECUTIVE_CONFERENCE_OVERRIDE
+            : LEAVE_CATEGORY_CONFIG[key];
+        const categoryMeta = getCategoryMeta(leaveType);
         const totalDays = computeInclusiveDays(startDate, endDate);
         return (
           <div
@@ -407,8 +479,8 @@ export const LeavesPage: React.FC = () => {
             >
               <div className="px-6 py-4 flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 shrink-0">
                 <div>
-                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">Submit Leave / Exam PTO</h3>
-                  <p className="text-[11px] text-zinc-400">Attach optional proof and clear handover details for fast approval.</p>
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">{roleMeta.modalTitle}</h3>
+                  <p className="text-[11px] text-zinc-400">{roleMeta.modalSubtitle}</p>
                 </div>
                 <button
                   type="button"
@@ -430,9 +502,9 @@ export const LeavesPage: React.FC = () => {
                       onChange={(e) => setLeaveType(e.target.value as LeaveCategoryKey)}
                       className="w-full appearance-none pl-3.5 pr-9 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 cursor-pointer"
                     >
-                      {(Object.keys(LEAVE_CATEGORY_CONFIG) as LeaveCategoryKey[]).map((key) => (
+                      {roleMeta.allowedCategories.map((key) => (
                         <option key={key} value={key}>
-                          {LEAVE_CATEGORY_CONFIG[key].label}
+                          {getCategoryMeta(key).label}
                         </option>
                       ))}
                     </select>
@@ -606,7 +678,7 @@ export const LeavesPage: React.FC = () => {
                           setDocumentUrl(e.target.value);
                           setDocumentName('External Supporting Link');
                         }}
-                        placeholder="https://drive.google.com/... (admit card, medical note, pass)"
+                        placeholder={`https://drive.google.com/... (${categoryMeta.docHint})`}
                         className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
                       />
                     </div>
@@ -619,7 +691,7 @@ export const LeavesPage: React.FC = () => {
 
                 <div className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
                   <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>Upon approval, your standup streak is automatically frozen and active task deadlines will be pushed forward.</span>
+                  <span>{roleMeta.shieldNote}</span>
                 </div>
 
                 <div className="pt-2 flex items-center justify-end gap-2 border-t border-zinc-100 dark:border-zinc-800">
@@ -634,7 +706,7 @@ export const LeavesPage: React.FC = () => {
                     type="submit"
                     className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
                   >
-                    Submit Request
+                    {roleMeta.submitLabel}
                   </button>
                 </div>
               </form>
