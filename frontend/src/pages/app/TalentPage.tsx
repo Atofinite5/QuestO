@@ -12,7 +12,7 @@ import {
   Filter, Star, AlertCircle, AlertTriangle, Sparkles,
   Upload, FileText, X, ChevronDown, Loader2, MapPin,
   Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight,
-  Pencil
+  Pencil, GripVertical
 } from 'lucide-react';
 import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -163,10 +163,13 @@ const StageHeader: React.FC<{
 const CandidateCard: React.FC<{
   applicant: ApplicantItem;
   canDecide: boolean;
+  isDragging?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
   onClick: () => void;
   onAdvanceStage?: (nextStage: ApplicantStage) => void;
   onSaveNote: (note: string) => Promise<void> | void;
-}> = ({ applicant, canDecide, onClick, onAdvanceStage, onSaveNote }) => {
+}> = ({ applicant, canDecide, isDragging = false, onDragStart, onDragEnd, onClick, onAdvanceStage, onSaveNote }) => {
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(applicant.feedback || '');
   const [savingNote, setSavingNote] = useState(false);
@@ -202,8 +205,22 @@ const CandidateCard: React.FC<{
 
   return (
     <div
+      draggable={canDecide && !editingNote}
+      onDragStart={(e) => {
+        if (!canDecide || editingNote) return;
+        e.dataTransfer.setData('text/plain', applicant.appId);
+        e.dataTransfer.effectAllowed = 'move';
+        onDragStart?.(e);
+      }}
+      onDragEnd={() => onDragEnd?.()}
       onClick={onClick}
-      className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:shadow-[0_12px_28px_-14px_rgba(0,0,0,0.14)] hover:-translate-y-[1px] transition-all duration-200 cursor-pointer group p-4 space-y-3"
+      className={`bg-white dark:bg-zinc-900 rounded-2xl border transition-all duration-200 group p-4 space-y-3 ${
+        canDecide && !editingNote ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+      } ${
+        isDragging
+          ? 'opacity-45 scale-[0.98] border-indigo-400 ring-2 ring-indigo-500/25 shadow-lg'
+          : 'border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:shadow-[0_12px_28px_-14px_rgba(0,0,0,0.14)] hover:-translate-y-[1px]'
+      }`}
     >
       {/* Identity Header */}
       <div className="flex items-start gap-3">
@@ -215,9 +232,14 @@ const CandidateCard: React.FC<{
             <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-zinc-950 dark:text-white leading-snug truncate">
               {applicant.name}
             </p>
-            <span className="text-[10px] font-mono text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-              {applicant.appId}
-            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[10px] font-mono text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                {applicant.appId}
+              </span>
+              {canDecide && (
+                <GripVertical className="w-3.5 h-3.5 text-zinc-300 dark:text-zinc-600 group-hover:text-zinc-500 transition-colors" />
+              )}
+            </div>
           </div>
           <p className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
             {applicant.email}
@@ -410,6 +432,8 @@ export const TalentPage: React.FC = () => {
   const [screeningCache, setScreeningCache] = useState<Record<string, CandidateScreeningResult>>({});
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [draggedAppId, setDraggedAppId] = useState<string | null>(null);
+  const [dragOverStage, setDragOverStage] = useState<ApplicantStage | null>(null);
 
   const handleCopyText = async (key: string, text: string) => {
     try {
@@ -578,6 +602,11 @@ export const TalentPage: React.FC = () => {
     if (!target) return;
     setDecisionLoading(true);
     const nextNote = noteOverride !== undefined ? noteOverride : (feedbackNote || target.feedback || '');
+    setApplicants((prev) =>
+      prev.map((a) =>
+        a.appId === target.appId ? { ...a, decision, feedback: nextNote } : a
+      )
+    );
     await ApiService.decideApplicant(target.appId, decision, nextNote);
     if (decision === 'Offer Extended') confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
     if (!targetApp) {
@@ -960,10 +989,39 @@ export const TalentPage: React.FC = () => {
                     ? `≈ ${avgDaysInPipeline}d`
                     : undefined;
 
+              const isDropTarget = dragOverStage === stage.id;
+
               return (
                 <div
                   key={stage.id}
-                  className="w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/65 dark:border-zinc-800/80 p-4 overflow-hidden"
+                  onDragOver={(e) => {
+                    if (!canDecide) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverStage !== stage.id) setDragOverStage(stage.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverStage((prev) => (prev === stage.id ? null : prev));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOverStage(null);
+                    if (!canDecide) return;
+                    const droppedId = draggedAppId || e.dataTransfer.getData('text/plain');
+                    setDraggedAppId(null);
+                    if (!droppedId) return;
+                    const candidate = applicants.find((c) => c.appId === droppedId);
+                    if (!candidate) return;
+                    if (normalizeApplicantStage(candidate.decision) === stage.id) return;
+                    void handleDecision(stage.id, candidate, candidate.feedback || '');
+                  }}
+                  className={`w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-3xl border p-4 overflow-hidden transition-all duration-150 ${
+                    isDropTarget
+                      ? 'bg-indigo-50/60 dark:bg-indigo-950/25 border-indigo-400/80 dark:border-indigo-500/60 ring-2 ring-indigo-500/20'
+                      : 'bg-zinc-100/75 dark:bg-zinc-900/50 border-zinc-200/65 dark:border-zinc-800/80'
+                  }`}
                 >
                   <StageHeader
                     label={stage.label}
@@ -977,17 +1035,31 @@ export const TalentPage: React.FC = () => {
                         key={a.appId}
                         applicant={a}
                         canDecide={canDecide}
+                        isDragging={draggedAppId === a.appId}
+                        onDragStart={() => setDraggedAppId(a.appId)}
+                        onDragEnd={() => {
+                          setDraggedAppId(null);
+                          setDragOverStage(null);
+                        }}
                         onClick={() => setSelectedApplicant(a)}
                         onAdvanceStage={(nextStage) => void handleDecision(nextStage, a)}
                         onSaveNote={(note) => handleSaveCardNote(a, note)}
                       />
                     ))}
                     {items.length === 0 && (
-                      <div className="h-44 rounded-2xl border border-dashed border-zinc-200/90 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-center px-4">
+                      <div
+                        className={`h-44 rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 text-center px-4 transition-colors ${
+                          isDropTarget
+                            ? 'border-indigo-400 bg-indigo-50/40 dark:bg-indigo-950/20'
+                            : 'border-zinc-200/90 dark:border-zinc-800'
+                        }`}
+                      >
                         <div className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-center text-zinc-300 dark:text-zinc-600">
                           <Users className="w-4 h-4" />
                         </div>
-                        <p className="text-[11px] font-medium text-zinc-400">{stage.emptyLabel}</p>
+                        <p className="text-[11px] font-medium text-zinc-400">
+                          {isDropTarget ? `Drop here to move to ${stage.label}` : stage.emptyLabel}
+                        </p>
                       </div>
                     )}
                   </div>
