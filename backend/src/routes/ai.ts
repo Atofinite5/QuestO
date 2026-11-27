@@ -339,6 +339,9 @@ aiRouter.post('/talent/screen', async (req, res) => {
     hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
     recommendation: string;
     summary: string;
+    keyPoints?: string[];
+    critique?: string[];
+    conclusion?: string;
     competencies?: CompetencyScore[];
     strengths: string[];
     risks?: string[];
@@ -347,12 +350,16 @@ aiRouter.post('/talent/screen', async (req, res) => {
   }>(
     `Candidate: ${name || 'Applicant'}\nTarget Role: ${role || 'Engineering'}\nStated Skills: ${skills || 'Not listed'}\nRecruiter / Resume Highlights: ${candidateSummary || 'None provided'}`,
     [
-      'You are a Fortune 500 Principal Engineer and Bar-Raiser interviewer on a Hiring Committee.',
+      'You are a candid Fortune 500 Principal Engineer and Bar-Raiser interviewer on a Hiring Committee conducting a pre-interview profile/resume screen.',
+      'Be thorough, specific, and constructively critical based on what IS and IS NOT proven in the profile — do NOT claim an interview already took place, and do NOT inflate praise.',
       'Return valid JSON with exact keys:',
       '- fitScore: integer 0-100',
       '- hireBar: one of "Strong Hire", "Hire", "Lean Hire", "Hold / Probe Deeper"',
       '- recommendation: concise executive decision headline (max 7 words)',
-      '- summary: concise 2-sentence committee calibration brief referencing real signals and gaps',
+      '- summary: detailed 3-sentence technical calibration overview evaluating real alignment, scale maturity, and role expectations',
+      '- keyPoints: array of 3-4 sharp bullet takeaways covering stack fit, delivery signal, onboarding speed, and estimated level',
+      '- critique: array of 3 honest, critical bullets exposing missing production proof, shallow buzzword risk, architectural blind spots, or seniority gaps',
+      '- conclusion: decisive 2-sentence final Hiring Committee conclusion stating advance/hold/leveling guidance and the exact bar that must be cleared next',
       '- competencies: array of exactly 4 objects { dimension, score (0-100), rationale (short 1-line) } covering "Technical Depth", "Systems & Scale", "Role Alignment", "Ownership Signal"',
       '- strengths: array of 3 concise evidence-backed strings',
       '- risks: array of 2 concise probe/gap strings interviewers should verify',
@@ -393,6 +400,22 @@ aiRouter.post('/talent/screen', async (req, res) => {
         ? 'Lean Hire'
         : 'Hold / Probe Deeper');
 
+    const keyPoints =
+      Array.isArray(live.data.keyPoints) && live.data.keyPoints.length > 0
+        ? live.data.keyPoints
+        : Array.isArray(live.data.strengths)
+        ? live.data.strengths
+        : [];
+    const critique =
+      Array.isArray(live.data.critique) && live.data.critique.length > 0
+        ? live.data.critique
+        : Array.isArray(live.data.risks)
+        ? live.data.risks
+        : [];
+    const conclusion =
+      live.data.conclusion ||
+      `${hireBar}: ${live.data.recommendation}. Require concrete production architecture walkthroughs and failure-mode debugging evidence before advancing.`;
+
     return res.json({
       status: 'success',
       provider: live.provider,
@@ -400,6 +423,9 @@ aiRouter.post('/talent/screen', async (req, res) => {
       hireBar,
       recommendation: live.data.recommendation,
       summary: live.data.summary,
+      keyPoints,
+      critique,
+      conclusion,
       competencies: Array.isArray(live.data.competencies) ? live.data.competencies : [],
       strengths: Array.isArray(live.data.strengths) ? live.data.strengths : [],
       risks: Array.isArray(live.data.risks) ? live.data.risks : [],
@@ -445,7 +471,18 @@ aiRouter.post('/talent/screen', async (req, res) => {
     fitScore,
     hireBar,
     recommendation: fitScore >= 85 ? 'Fast-Track to Onsite Loop' : 'Proceed to Technical Screen',
-    summary: `Candidate demonstrates ${skillsList.length} relevant competencies for ${role || 'core engineering'}, anchored by ${topSkills.join(', ') || 'full-stack fundamentals'}. Interviewers should validate production scale depth and architectural ownership.`,
+    summary: `Candidate demonstrates ${skillsList.length} relevant competencies for ${role || 'core engineering'}, anchored by ${topSkills.join(', ') || 'full-stack fundamentals'}. However, listed tools alone do not confirm large-scale production ownership or operational debugging maturity. Interviewers must test depth beyond tutorial-level usage before extending an offer.`,
+    keyPoints: [
+      `Core stack overlap across ${topSkills.join(', ') || 'application engineering'} supports fast initial onboarding.`,
+      `Profile signals ${skillsList.length || 1} stated tooling areas suited to cross-functional execution.`,
+      candidateSummary ? 'Sourcing notes highlight positive delivery momentum worth validating in live code.' : 'Minimal sourcing context attached; live technical screen carries full calibration weight.',
+    ],
+    critique: [
+      `No quantified scale metrics (QPS, p95 latency, error budgets) are visible yet for ${topSkills[0] || 'primary stack'}.`,
+      `Observability, incident post-mortems, and rollback discipline remain unverified on paper.`,
+      'Broad skill tags risk surface-level familiarity unless tested via concrete failure scenarios.',
+    ],
+    conclusion: `${hireBar}: Advance to a focused 45-minute technical deep dive rather than fast-tracking. Candidate should only clear committee if they demonstrate hands-on bottleneck diagnosis and clear architectural trade-offs.`,
     competencies: [
       {
         dimension: 'Technical Depth',

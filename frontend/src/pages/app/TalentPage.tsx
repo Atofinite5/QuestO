@@ -752,6 +752,15 @@ export const TalentPage: React.FC = () => {
               `Fit Score: ${screeningResult.fitScore}/100 (${screeningResult.hireBar || 'Evaluated'})`,
               `Verdict: ${screeningResult.recommendation}`,
               `Summary: ${screeningResult.summary}`,
+              ...(screeningResult.keyPoints?.length
+                ? ['', 'KEY TAKEAWAYS:', ...screeningResult.keyPoints.map((p) => `• ${p}`)]
+                : []),
+              ...(screeningResult.critique?.length
+                ? ['', 'CRITICAL ASSESSMENT:', ...screeningResult.critique.map((c) => `! ${c}`)]
+                : []),
+              ...(screeningResult.conclusion
+                ? ['', `CONCLUSION: ${screeningResult.conclusion}`]
+                : []),
               ...(screeningResult.competencies?.length
                 ? ['', 'COMPETENCY RUBRIC:', ...screeningResult.competencies.map((c) => `- ${c.dimension}: ${c.score}/100 — ${c.rationale}`)]
                 : []),
@@ -1244,7 +1253,15 @@ export const TalentPage: React.FC = () => {
                                 {screeningResult.provider}
                               </span>
                             )}
-                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono font-bold text-xs tabular-nums">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full font-mono font-bold text-xs tabular-nums ${
+                                screeningResult.fitScore >= 85
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                  : screeningResult.fitScore >= 72
+                                  ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
                               {screeningResult.fitScore}/100 Fit
                             </span>
                           </div>
@@ -1264,9 +1281,58 @@ export const TalentPage: React.FC = () => {
                           />
                         </div>
 
-                        <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                        <p className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
                           {screeningResult.summary}
                         </p>
+
+                        {/* Structured Takeaways & Critical Assessment */}
+                        {((screeningResult.keyPoints && screeningResult.keyPoints.length > 0) ||
+                          (screeningResult.critique && screeningResult.critique.length > 0)) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            {screeningResult.keyPoints && screeningResult.keyPoints.length > 0 && (
+                              <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                                  Key Takeaways
+                                </span>
+                                <ul className="space-y-1.5">
+                                  {screeningResult.keyPoints.map((point, idx) => (
+                                    <li key={idx} className="text-[11px] text-zinc-700 dark:text-zinc-300 leading-snug flex gap-1.5">
+                                      <span className="text-indigo-500 font-bold shrink-0">•</span>
+                                      <span>{point}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {screeningResult.critique && screeningResult.critique.length > 0 && (
+                              <div className="p-3 rounded-xl bg-rose-50/50 dark:bg-rose-500/5 border border-rose-200/70 dark:border-rose-500/20 space-y-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 flex items-center gap-1">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Committee Critique
+                                </span>
+                                <ul className="space-y-1.5">
+                                  {screeningResult.critique.map((item, idx) => (
+                                    <li key={idx} className="text-[11px] text-zinc-700 dark:text-zinc-300 leading-snug flex gap-1.5">
+                                      <span className="text-rose-500 font-bold shrink-0">–</span>
+                                      <span>{item}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Final Committee Conclusion */}
+                        {screeningResult.conclusion && (
+                          <div className="p-3 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-900 text-[11px] leading-relaxed flex items-start gap-2">
+                            <span className="px-1.5 py-0.5 rounded bg-white/15 dark:bg-zinc-900/10 text-[9px] font-bold uppercase tracking-wider shrink-0 mt-0.5">
+                              Conclusion
+                            </span>
+                            <span>{screeningResult.conclusion}</span>
+                          </div>
+                        )}
                       </div>
 
                       {/* 4-Axis Competency Rubric */}

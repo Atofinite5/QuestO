@@ -145,6 +145,9 @@ export interface CandidateScreeningResult {
   hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
   recommendation: string;
   summary: string;
+  keyPoints?: string[];
+  critique?: string[];
+  conclusion?: string;
   competencies?: CompetencyScore[];
   strengths: string[];
   risks?: string[];
@@ -754,7 +757,18 @@ export class ApiService {
       fitScore: 84,
       hireBar: 'Hire',
       recommendation: 'Proceed to Technical Screen',
-      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. Validate architecture depth under production load.`,
+      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. While stated stack breadth is encouraging, production reliability ownership and scale trade-offs remain unproven on paper.`,
+      keyPoints: [
+        `Primary alignment anchored in ${primarySkill} and adjacent tooling.`,
+        `Stack maps well to day-one velocity for ${applicant.role}.`,
+        'Requires live verification of debugging rigor and operational ownership.',
+      ],
+      critique: [
+        `No quantified scale metrics or production SLA evidence tied to ${primarySkill}.`,
+        'Depth of independent architecture ownership vs guided team delivery is unclear.',
+        'End-to-end observability, testing, and failure recovery discipline must be probed.',
+      ],
+      conclusion: `Lean Hire / Advance to Screen: Proceed with a targeted 45-minute systems & debugging loop. Clear for committee only if candidate shows concrete root-cause analysis and production trade-off clarity.`,
       competencies: [
         { dimension: 'Technical Depth', score: 86, rationale: `Strong foundation in ${primarySkill}.` },
         { dimension: 'Systems & Scale', score: 80, rationale: 'Verify latency & fault-tolerance patterns.' },
