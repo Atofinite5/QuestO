@@ -520,56 +520,122 @@ aiRouter.post('/talent/screen', async (req, res) => {
 });
 
 /* ─── 6. Capacity-Aware Leave Impact Advisor ───────────────── */
-aiRouter.post('/leaves/impact', async (req, res) => {
-  const { employeeEmail, employeeName, daysCount } = req.body || {};
-  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(), DataService.getTeam()]);
-  const openTasks = allTasks.filter(
-    (t) =>
-      t.status !== 'Done' &&
-      ((employeeEmail && t.assigneeEmail.toLowerCase() === String(employeeEmail).toLowerCase()) ||
-        (employeeName && t.assignee.toLowerCase().includes(String(employeeName).toLowerCase())))
-  );
+const PRIORITY_RANK: Record<string, number> = {
+  'P0 - Blocker': 0,
+  'P1 - High': 1,
+  'P2 - Medium': 2,
+  'P3 - Low': 3,
+};
 
-  const backupEngineer = allTeam.find(
-    (m) =>
-      m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
-      (m.role === 'ENGINEER' || m.role === 'INTERN')
-  );
-
-  const live = await AiService.generateJson<{
+const leaveImpactCache = new Map<
+  string,
+  {
+    provider: string;
     riskLevel: 'High' | 'Medium' | 'Low';
     recommendation: string;
     impactedTasks: Array<{ taskId: string; title: string; priority: string; status: string }>;
+  }
+>();
+
+aiRouter.post('/leaves/impact', async (req, res) => {
+  const { employeeEmail, employeeName, daysCount } = req.body || {};
+  const leaveDays = Math.max(1, Number(daysCount || 1));
+  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(), DataService.getTeam()]);
+
+  const openTasks = allTasks
+    .filter(
+      (t) =>
+        t.status !== 'Done' &&
+        ((employeeEmail && t.assigneeEmail.toLowerCase() === String(employeeEmail).toLowerCase()) ||
+          (employeeName && t.assignee.toLowerCase().includes(String(employeeName).toLowerCase())))
+    )
+    .sort((a, b) => {
+      const rankDiff = (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+      return rankDiff !== 0 ? rankDiff : a.taskId.localeCompare(b.taskId);
+    });
+
+  const backupCandidates = allTeam
+    .filter(
+      (m) =>
+        m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
+        (m.role === 'ENGINEER' || m.role === 'INTERN')
+    )
+    .sort((a, b) => a.email.localeCompare(b.email));
+  const backupEngineer = backupCandidates[0];
+
+  const authoritativeTasks = openTasks.map((t) => ({
+    taskId: t.taskId,
+    title: t.title,
+    priority: t.priority,
+    status: t.status,
+  }));
+
+  const hasP0 = openTasks.some((t) => t.priority.includes('P0'));
+  const p1Count = openTasks.filter((t) => t.priority.includes('P1')).length;
+  const riskLevel: 'High' | 'Medium' | 'Low' =
+    hasP0 || p1Count >= 2 ? 'High' : openTasks.length > 0 ? 'Medium' : 'Low';
+
+  const fingerprint = [
+    String(employeeEmail || employeeName || '').toLowerCase(),
+    String(leaveDays),
+    backupEngineer?.email.toLowerCase() || 'team-lead',
+    riskLevel,
+    ...openTasks.map((t) => `${t.taskId}:${t.status}:${t.priority}:${t.deadline}`),
+  ].join('|');
+
+  const cached = leaveImpactCache.get(fingerprint);
+  if (cached) {
+    return res.json({ status: 'success', ...cached });
+  }
+
+  if (openTasks.length === 0) {
+    const emptyPayload = {
+      provider: 'deterministic-rules',
+      riskLevel: 'Low' as const,
+      recommendation: `Zero open tasks assigned to ${employeeName || 'this team member'} — safe to approve and freeze streak immediately.`,
+      impactedTasks: [],
+    };
+    leaveImpactCache.set(fingerprint, emptyPayload);
+    return res.json({ status: 'success', ...emptyPayload });
+  }
+
+  const live = await AiService.generateJson<{
+    recommendation: string;
   }>(
-    `Employee: ${employeeName} (${employeeEmail}), Days: ${daysCount}\nOpen Tasks: ${JSON.stringify(openTasks)}\nBackup Candidate: ${backupEngineer?.name || 'Team Lead'}`,
-    'You are an engineering operations advisor. Return JSON with keys: riskLevel ("High" | "Medium" | "Low"), recommendation (1-2 sentences naming specific tasks and reassignment or deadline shift), impactedTasks (array of {taskId, title, priority, status}).',
+    `Employee: ${employeeName} (${employeeEmail}), Approved Leave Window: ${leaveDays} day(s)\nOpen Tasks (sorted by priority): ${JSON.stringify(openTasks)}\nPrimary Backup Owner: ${backupEngineer?.name || 'Team Lead'}`,
+    `You are a deterministic engineering operations advisor. Return JSON with key: recommendation (1-2 concise sentences referencing exact P0/P1 task IDs to reassign to ${backupEngineer?.name || 'Team Lead'} and extending remaining tasks cleanly by +${leaveDays} day(s) to match the leave duration). Do NOT invent arbitrary durations like 1 week or 3-5 days.`,
     (d) => Boolean(d?.recommendation)
   );
 
   if (live) {
-    return res.json({ status: 'success', provider: live.provider, ...live.data });
+    const payload = {
+      provider: live.provider,
+      riskLevel,
+      recommendation: live.data.recommendation,
+      impactedTasks: authoritativeTasks,
+    };
+    leaveImpactCache.set(fingerprint, payload);
+    return res.json({ status: 'success', ...payload });
   }
 
-  const hasUrgent = openTasks.some((t) => t.priority.includes('P0') || t.priority.includes('P1'));
-  const riskLevel = hasUrgent ? 'High' : openTasks.length > 0 ? 'Medium' : 'Low';
-  const recommendation =
-    openTasks.length > 0
-      ? `${employeeName} owns ${openTasks.length} open task(s) (${openTasks.map((t) => t.taskId).join(', ')}). Recommend reassigning ${openTasks[0].taskId} to ${
-          backupEngineer?.name || 'Priya Patel'
-        } or shifting non-critical deadlines by +${Number(daysCount || 1)} day(s).`
-      : `Zero open tasks impacted — safe to approve and freeze ${employeeName}'s streak immediately.`;
+  const recommendation = `${employeeName} owns ${openTasks.length} open task(s) (${openTasks
+    .slice(0, 3)
+    .map((t) => t.taskId)
+    .join(', ')}${openTasks.length > 3 ? `, +${openTasks.length - 3} more` : ''}). Recommend reassigning ${openTasks[0].taskId} to ${
+    backupEngineer?.name || 'Priya Patel'
+  } and shifting non-critical deadlines by +${leaveDays} day(s).`;
 
-  res.json({
-    status: 'success',
+  const fallbackPayload = {
     provider: 'local-fallback',
     riskLevel,
     recommendation,
-    impactedTasks: openTasks.map((t) => ({
-      taskId: t.taskId,
-      title: t.title,
-      priority: t.priority,
-      status: t.status,
-    })),
+    impactedTasks: authoritativeTasks,
+  };
+  leaveImpactCache.set(fingerprint, fallbackPayload);
+
+  res.json({
+    status: 'success',
+    ...fallbackPayload,
   });
 });
 
