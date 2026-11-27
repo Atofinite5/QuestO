@@ -11,7 +11,8 @@ import {
   Users, Target, ArrowUpRight, LayoutGrid, List, ExternalLink,
   Filter, Star, AlertCircle, AlertTriangle, Sparkles,
   Upload, FileText, X, ChevronDown, Loader2, MapPin,
-  Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight
+  Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight,
+  Pencil
 } from 'lucide-react';
 import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -164,7 +165,28 @@ const CandidateCard: React.FC<{
   canDecide: boolean;
   onClick: () => void;
   onAdvanceStage?: (nextStage: ApplicantStage) => void;
-}> = ({ applicant, canDecide, onClick, onAdvanceStage }) => {
+  onSaveNote: (note: string) => Promise<void> | void;
+}> = ({ applicant, canDecide, onClick, onAdvanceStage, onSaveNote }) => {
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState(applicant.feedback || '');
+  const [savingNote, setSavingNote] = useState(false);
+
+  useEffect(() => {
+    if (!editingNote) setNoteDraft(applicant.feedback || '');
+  }, [applicant.feedback, editingNote]);
+
+  const submitInlineNote = async (e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    const cleaned = noteDraft.trim();
+    setSavingNote(true);
+    try {
+      await onSaveNote(cleaned);
+      setEditingNote(false);
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
   const initials = applicant.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
   const parsedTime = new Date(applicant.timestamp).getTime();
   const daysAgo = Number.isNaN(parsedTime) ? 0 : Math.max(0, Math.floor((Date.now() - parsedTime) / 86400000));
@@ -233,12 +255,88 @@ const CandidateCard: React.FC<{
         </div>
       )}
 
-      {/* Editorial Recruiter Highlight */}
-      {applicant.feedback && (
-        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-relaxed border-l-2 border-zinc-200 dark:border-zinc-700 pl-2.5">
-          {applicant.feedback}
-        </p>
-      )}
+      {/* Inline Notes Field (View / Add / Edit right inside the card) */}
+      <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+        {editingNote ? (
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-700 p-2 space-y-2">
+            <textarea
+              autoFocus
+              rows={2}
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setNoteDraft(applicant.feedback || '');
+                  setEditingNote(false);
+                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  void submitInlineNote(e);
+                }
+              }}
+              placeholder="Add recruiter or screening notes..."
+              className="w-full bg-transparent text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 outline-none resize-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-zinc-400">⌘+Enter to save</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setNoteDraft(applicant.feedback || '');
+                    setEditingNote(false);
+                  }}
+                  className="px-2 py-0.5 rounded-full text-[10.5px] font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNote}
+                  onClick={(e) => void submitInlineNote(e)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-2.5 h-2.5" />
+                  <span>{savingNote ? 'Saving...' : 'Save'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : applicant.feedback ? (
+          <div className="group/note flex items-start justify-between gap-2 border-l-2 border-zinc-200 dark:border-zinc-700 pl-2.5">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-relaxed flex-1">
+              {applicant.feedback}
+            </p>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setNoteDraft(applicant.feedback || '');
+                setEditingNote(true);
+              }}
+              title="Edit candidate note"
+              className="p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 opacity-0 group-hover:opacity-100 group-hover/note:opacity-100 transition-opacity cursor-pointer shrink-0"
+              aria-label="Edit note"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setNoteDraft('');
+              setEditingNote(true);
+            }}
+            className="w-full py-1.5 px-2.5 rounded-xl border border-dashed border-zinc-200/90 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-950/40 text-left text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3 h-3 shrink-0 opacity-75" />
+            <span>Add note...</span>
+          </button>
+        )}
+      </div>
 
       {/* Interactive Footer */}
       <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-100/90 dark:border-zinc-800/80">
@@ -488,6 +586,15 @@ export const TalentPage: React.FC = () => {
     }
     await load();
     setDecisionLoading(false);
+  };
+
+  const handleSaveCardNote = async (target: ApplicantItem, note: string) => {
+    const currentStage = normalizeApplicantStage(target.decision);
+    setApplicants((prev) =>
+      prev.map((a) => (a.appId === target.appId ? { ...a, feedback: note } : a))
+    );
+    await ApiService.decideApplicant(target.appId, currentStage, note);
+    await load();
   };
 
   const handleAdd = async (e: React.FormEvent) => {
@@ -872,6 +979,7 @@ export const TalentPage: React.FC = () => {
                         canDecide={canDecide}
                         onClick={() => setSelectedApplicant(a)}
                         onAdvanceStage={(nextStage) => void handleDecision(nextStage, a)}
+                        onSaveNote={(note) => handleSaveCardNote(a, note)}
                       />
                     ))}
                     {items.length === 0 && (
