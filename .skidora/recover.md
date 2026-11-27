@@ -1,0 +1,10 @@
+- [2026-11-18] Added Supabase identity/RLS foundation and DeepSeek V4.1 Flash routing; frontend build passes, database migration UNVERIFIED without a Supabase endpoint.
+- [2026-11-20] Wired ApiService data layer to TasksPage, LeavesPage, MeetingsPage, TeamPage — all CRUD now persists to localStorage; added getTasks/saveTask/updateTaskStatus/getLeaves/submitLeave/updateLeaveStatus/getMeetings/saveMeeting/getTeam to api.ts.
+- [2026-11-20] Made DashboardHome KPI metrics dynamic via ApiService (active tasks, team XP pool, standup rate, blockers).
+- [2026-11-20] Connected RoadmapsPage "Accept & Provision" to ApiService.saveTasksBatch for atomic quest generation.
+- [2026-11-20] Implemented Gamification Loop: Task completion grants XP, increments completed count, recalculates level, and updates Team Leaderboard.
+- [2026-11-20] Fixed duplicate submitApplication in api.ts; TypeScript build passes cleanly with 0 errors.
+- [2026-11-20] Implemented Role-Based Views: tailored Dashboard and Leaves workflows for Intern vs CTO/Execs.
+- [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
+- [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
+- [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)

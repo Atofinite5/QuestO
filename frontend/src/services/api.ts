@@ -1,0 +1,848 @@
+/**
+ * Questo Enterprise 2.0 — Microservice API Client
+ * File: src/services/api.ts
+ *
+ * Connects to the standalone Backend Microservice (`VITE_API_BASE_URL`)
+ * with automatic localStorage cache synchronization when offline.
+ */
+
+export interface InternEodPayload {
+  internName: string;
+  internEmail: string;
+  tasksCompleted: string;
+  challengesOvercome: string;
+  blockers: string;
+  tomorrowPlan: string;
+  sentiment?: string;
+  isHardBlocker?: boolean;
+}
+
+export interface InternEodItem {
+  updateId: string;
+  timestamp: string;
+  internEmail: string;
+  internName: string;
+  doneYesterday: string;
+  plannedToday: string;
+  blockers: string;
+  hasBlocker: boolean;
+  sentimentHealth: string;
+  extractedRisks: string;
+  xpAwarded: number | string;
+  reviewStatus: string;
+  ctoFeedback: string;
+}
+
+export interface ApplicantItem {
+  appId: string;
+  name: string;
+  email: string;
+  role: string;
+  skills: string;
+  resumeUrl: string;
+  decision: 'Pending' | 'Selected' | 'Rejected';
+  feedback?: string;
+  timestamp: string;
+}
+
+export interface RoadmapMilestone {
+  week: number;
+  title: string;
+  deliverables: string[];
+  xpBounty: number;
+  tasks: Array<{
+    id: string;
+    title: string;
+    description: string;
+    xp: number;
+  }>;
+}
+
+export interface TenantOrgItem {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'ACTIVE' | 'PROVISIONING' | 'SUSPENDED';
+  plan: 'Enterprise 2.0' | 'Growth Scale' | 'Starter';
+  currency: 'USD' | 'INR' | 'EUR';
+  memberCount: number;
+  aiTokensUsed: string;
+  createdAt: string;
+  region: string;
+}
+
+export interface AgentResponse {
+  provider?: string;
+  title: string;
+  summary: string;
+  highlights: string[];
+  recommendedRoute: string;
+  recommendedLabel: string;
+}
+
+export interface AiStatus {
+  provider: string;
+  fallbackProvider?: string;
+  model: string;
+  isLive: boolean;
+  audioProvider?: string;
+  audioModel?: string;
+  isAudioLive?: boolean;
+  capabilities: {
+    agentCopilot: boolean;
+    standupTriage: boolean;
+    roadmapDeconstructor: boolean;
+    candidateScreening: boolean;
+    leaveImpact: boolean;
+    audioTranscription?: boolean;
+  };
+}
+
+export interface AudioTranscriptionResult {
+  text: string;
+  provider: string;
+  model: string;
+  language?: string;
+  durationSeconds?: number;
+}
+
+export interface ParsedResumeResult {
+  provider: string;
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  resumeUrl: string;
+  role: string;
+  experienceYears: string;
+  skills: string[];
+  summary: string;
+  extractedLength: number;
+}
+
+export interface StandupTriageResult {
+  provider?: string;
+  draftedDirective: string;
+  severity: 'P0' | 'P1' | 'Low';
+  suggestedAction: string;
+}
+
+export interface CompetencyScore {
+  dimension: string;
+  score: number;
+  rationale: string;
+}
+
+export interface StructuredInterviewQuestion {
+  focusArea: string;
+  question: string;
+  signalToVerify: string;
+}
+
+export interface CandidateScreeningResult {
+  provider?: string;
+  fitScore: number;
+  hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
+  recommendation: string;
+  summary: string;
+  competencies?: CompetencyScore[];
+  strengths: string[];
+  risks?: string[];
+  interviewQuestions: string[];
+  structuredQuestions?: StructuredInterviewQuestion[];
+}
+
+export interface LeaveImpactResult {
+  provider?: string;
+  riskLevel: 'High' | 'Medium' | 'Low';
+  recommendation: string;
+  impactedTasks: Array<{ taskId: string; title: string; priority: string; status: string }>;
+}
+
+export interface BackendHealth {
+  status: string;
+  service: string;
+  environment: string;
+  port: number;
+  uptimeSeconds: number;
+  integrations: {
+    supabaseConfigured: boolean;
+    supabaseConnected?: boolean;
+    supabaseNote?: string;
+    gasConfigured: boolean;
+    aiConfigured: boolean;
+    aiProvider?: string;
+    aiFallbackProvider?: string;
+    audioConfigured?: boolean;
+    audioProvider?: string;
+    audioModel?: string;
+    n8nConfigured: boolean;
+  };
+}
+
+export interface BackendSettings {
+  webAppUrl: string;
+  n8nWebhookUrl: string;
+  aiModel?: string;
+  useLiveBackend: boolean;
+}
+
+const SETTINGS_KEY = 'questo_backend_settings';
+const STORAGE_EOD_KEY = 'questo_eods';
+const STORAGE_APPS_KEY = 'questo_applicants';
+const STORAGE_TASKS_KEY = 'questo_tasks';
+const STORAGE_LEAVES_KEY = 'questo_leaves';
+const STORAGE_MEETINGS_KEY = 'questo_meetings';
+const STORAGE_TEAM_KEY = 'questo_team';
+const STORAGE_ORGS_KEY = 'questo_orgs';
+
+const DEFAULT_EODS: InternEodItem[] = [];
+const DEFAULT_APPLICANTS: ApplicantItem[] = [];
+const DEFAULT_ORGS: TenantOrgItem[] = [];
+
+export class ApiService {
+  public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
+  public static readonly DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzfKfERN-CkVpQkVjJ6lTi8tsZPFULo9MnCz4b2N4gebAgbxsoostzHZ1ahlpkzGcPaQg/exec';
+
+  private static async requestBackend<T = any>(path: string, init?: RequestInit): Promise<T | null> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}${path}`, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(init?.headers || {}),
+        },
+        signal: init?.signal || AbortSignal.timeout(2500),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private static readLocal<T>(key: string, fallback: T[]): T[] {
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
+    localStorage.setItem(key, JSON.stringify(fallback));
+    return fallback;
+  }
+
+  public static getSettings(): BackendSettings {
+    const saved = localStorage.getItem(SETTINGS_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.geminiKey) {
+          delete parsed.geminiKey;
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+        }
+        if (!parsed.webAppUrl) parsed.webAppUrl = this.DEFAULT_GAS_URL;
+        parsed.useLiveBackend = true;
+        return parsed;
+      } catch { /* ignore */ }
+    }
+    return {
+      webAppUrl: this.DEFAULT_GAS_URL,
+      n8nWebhookUrl: '',
+      aiModel: 'openai/gpt-oss-120b',
+      useLiveBackend: true,
+    };
+  }
+
+  public static isLiveEnabled(): boolean {
+    const s = this.getSettings();
+    return Boolean(s.webAppUrl && s.webAppUrl.trim().length > 0);
+  }
+
+  public static saveSettings(settings: BackendSettings) {
+    const { geminiKey: _legacySecret, ...safeSettings } = settings as BackendSettings & { geminiKey?: string };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(safeSettings));
+  }
+
+  public static async getBackendHealth(): Promise<BackendHealth | null> {
+    return this.requestBackend<BackendHealth>('/health');
+  }
+
+  public static async testBackendConnection(_url?: string): Promise<{ success: boolean; message: string; version?: string }> {
+    const health = await this.getBackendHealth();
+    if (health && health.status === 'ok') {
+      return {
+        success: true,
+        message: `Connected to ${health.service} on port ${health.port} ✓`,
+        version: '2.0.0',
+      };
+    }
+    return {
+      success: false,
+      message: `Cannot reach backend microservice at ${this.API_BASE_URL}. Start it with: cd backend && bun run dev`,
+    };
+  }
+
+  // --- Intern Daily EOD Operations ---
+  public static async getRecentEods(): Promise<InternEodItem[]> {
+    const remote = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods');
+    if (remote?.status === 'success' && Array.isArray(remote.eods)) {
+      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(remote.eods));
+      return remote.eods;
+    }
+    return this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
+  }
+
+  public static submitEod = ApiService.submitInternEod;
+  public static async submitInternEod(payload: InternEodPayload): Promise<{
+    updateId: string;
+    sentimentHealth: string;
+    extractedRisks: string;
+    hasBlocker: boolean;
+    suggestedAdvice: string;
+    riskLevel: string;
+  }> {
+    const remote = await this.requestBackend<{ status: string; result?: any }>('/api/eods', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    if (remote?.status === 'success' && remote.result) {
+      const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
+      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([remote.result, ...current.filter(x => x.updateId !== remote.result.updateId)]));
+      return remote.result;
+    }
+
+    const updateId = 'EOD-' + Math.floor(3000 + Math.random() * 7000);
+    const nowFormatted = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    const blockerText = (payload.blockers || '').trim();
+    const hasBlocker =
+      Boolean(payload.isHardBlocker) ||
+      (blockerText.length > 0 && !['none', 'no', 'nil'].includes(blockerText.toLowerCase()));
+    const resolvedBlockers = blockerText || (hasBlocker ? 'P0 Blocker flagged via check-in' : 'None');
+
+    const riskLevel = hasBlocker ? '🔴 High Risk' : '🟢 Low';
+    const sentimentMap: Record<string, string> = {
+      'High Velocity': '9/10 - High velocity momentum and strong sprint delivery',
+      'Steady Pace': '7/10 - Steady sprint progress on active deliverables',
+      Struggling: '5/10 - Experiencing friction, needs async technical guidance',
+      Blocked: '4/10 - Blocked on external dependency, requires CTO triage',
+    };
+    const sentimentHealth =
+      (payload.sentiment && sentimentMap[payload.sentiment]) ||
+      (hasBlocker
+        ? '6/10 - Intern made solid progress on tasks but hit critical blocker'
+        : '9/10 - Excellent momentum and high velocity completion');
+    const extractedRisks = hasBlocker ? `Blocker Detected: ${resolvedBlockers}` : 'None detected';
+    const suggestedAdvice = hasBlocker
+      ? 'CTO intervention recommended: Unblock dependency or allocate infra quota.'
+      : 'Maintain current velocity and milestone pacing.';
+
+    let formattedDone = `📋 TASKS COMPLETED:\n${payload.tasksCompleted}`;
+    if (payload.challengesOvercome && payload.challengesOvercome.toLowerCase() !== 'none') {
+      formattedDone += `\n\n⚡ CHALLENGES OVERCOME:\n${payload.challengesOvercome}`;
+    }
+
+    const newItem: InternEodItem = {
+      updateId,
+      timestamp: nowFormatted,
+      internEmail: payload.internEmail,
+      internName: payload.internName || payload.internEmail.split('@')[0],
+      doneYesterday: formattedDone,
+      plannedToday: payload.tomorrowPlan,
+      blockers: payload.blockers || 'None',
+      hasBlocker,
+      sentimentHealth,
+      extractedRisks,
+      xpAwarded: 20,
+      reviewStatus: hasBlocker ? '🚨 Blocker Escalated' : 'Pending CTO Review',
+      ctoFeedback: '',
+    };
+
+    const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
+    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([newItem, ...current]));
+
+    return { updateId, sentimentHealth, extractedRisks, hasBlocker, suggestedAdvice, riskLevel };
+  }
+
+  public static async acknowledgeEod(updateId: string, feedback: string): Promise<boolean> {
+    await this.requestBackend(`/api/eods/${encodeURIComponent(updateId)}/acknowledge`, {
+      method: 'PATCH',
+      body: JSON.stringify({ feedback }),
+    });
+
+    const list = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
+    const item = list.find(x => x.updateId === updateId);
+    if (item) {
+      item.reviewStatus = '✅ Acknowledged & Unblocked by CTO';
+      item.ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
+      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(list));
+      return true;
+    }
+    return false;
+  }
+
+  public static async simulateStandup(email: string, name: string): Promise<InternEodItem> {
+    const remote = await this.requestBackend<{ status: string; result?: InternEodItem }>('/api/eods', {
+      method: 'POST',
+      body: JSON.stringify({
+        internEmail: email,
+        internName: name,
+        tasksCompleted: '• Shipped containerized microservice harness.\n• Benchmarked ScaNN vector search latency (<45ms).',
+        challengesOvercome: '',
+        blockers: 'None',
+        tomorrowPlan: '• Integrate bidirectional event pipeline with n8n webhook nodes.\n• Sync milestone verification with leadership.',
+        replaceExisting: true,
+      }),
+    });
+
+    const newItem: InternEodItem = remote?.result || {
+      updateId: 'EOD-' + Math.floor(3100 + Math.random() * 899),
+      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      internEmail: email,
+      internName: name,
+      doneYesterday: '📋 TASKS COMPLETED:\n• Shipped containerized microservice harness.\n• Benchmarked ScaNN vector search latency (<45ms).',
+      plannedToday: '• Integrate bidirectional event pipeline with n8n webhook nodes.\n• Sync milestone verification with leadership.',
+      blockers: 'None',
+      hasBlocker: false,
+      sentimentHealth: '9/10 - High velocity and strong sprint cadence',
+      extractedRisks: 'None',
+      xpAwarded: 20,
+      reviewStatus: '✅ Checked In Today',
+      ctoFeedback: '',
+    };
+
+    const list = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
+    const updated = [newItem, ...list.filter(x => x.internEmail.toLowerCase() !== email.toLowerCase())];
+    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(updated));
+    return newItem;
+  }
+
+  // --- Applicant Pipeline Operations ---
+  public static async getApplicants(): Promise<ApplicantItem[]> {
+    const remote = await this.requestBackend<{ status: string; applicants?: ApplicantItem[] }>('/api/applicants');
+    if (remote?.status === 'success' && Array.isArray(remote.applicants)) {
+      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(remote.applicants));
+      return remote.applicants;
+    }
+    return this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
+  }
+
+  public static async decideApplicant(appId: string, decision: 'Selected' | 'Rejected' | 'Pending', feedback: string): Promise<boolean> {
+    await this.requestBackend(`/api/applicants/${encodeURIComponent(appId)}/decision`, {
+      method: 'PATCH',
+      body: JSON.stringify({ decision, feedback }),
+    });
+    const list = this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
+    const target = list.find(a => a.appId === appId);
+    if (target) {
+      target.decision = decision;
+      target.feedback = feedback;
+      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(list));
+      return true;
+    }
+    return false;
+  }
+
+  public static async submitApplication(app: Partial<ApplicantItem>): Promise<ApplicantItem> {
+    const remote = await this.requestBackend<{ status: string; applicant?: ApplicantItem }>('/api/applicants', {
+      method: 'POST',
+      body: JSON.stringify(app),
+    });
+    const list = this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
+    const newApp: ApplicantItem = remote?.applicant || {
+      appId: 'APP-' + Math.floor(1004 + Math.random() * 8000),
+      name: app.name || 'Candidate',
+      email: app.email || '',
+      role: app.role || 'Software Engineering Intern',
+      skills: app.skills || '',
+      resumeUrl: app.resumeUrl || '',
+      decision: 'Pending',
+      feedback: app.feedback || '',
+      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    };
+    localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify([newApp, ...list]));
+    return newApp;
+  }
+
+  // --- Roadmap Generator ---
+  public static async generateRoadmap(workDetails: string, internName: string, weeksCount = 4): Promise<RoadmapMilestone[]> {
+    const remote = await this.requestBackend<{ status: string; milestones?: RoadmapMilestone[] }>('/api/ai/roadmap/deconstruct', {
+      method: 'POST',
+      body: JSON.stringify({ visionText: workDetails, internName, weeksCount }),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (remote?.status === 'success' && Array.isArray(remote.milestones)) {
+      return remote.milestones;
+    }
+    return [];
+  }
+
+  // ── Tasks ─────────────────────────────────────────────────────────────────
+
+  private static normalizeTask(task: import('../types').TaskItem): import('../types').TaskItem {
+    const s = task.status as string;
+    const mapped: import('../types').TaskItem['status'] =
+      s === 'In Progress' || s === 'Ready' || s === 'In Review' || s === 'Done' || s === 'Backlog'
+        ? (s as import('../types').TaskItem['status'])
+        : s === 'Blocked'
+        ? 'Ready'
+        : 'Backlog';
+    return mapped === task.status ? task : { ...task, status: mapped };
+  }
+
+  private static readonly DEFAULT_TASKS: import('../types').TaskItem[] = [];
+
+  public static async getTasks(): Promise<import('../types').TaskItem[]> {
+    const remote = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks');
+    if (remote?.status === 'success' && Array.isArray(remote.tasks)) {
+      const normalized = remote.tasks.map(t => this.normalizeTask(t));
+      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(normalized));
+      return normalized;
+    }
+    return this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS).map(t => this.normalizeTask(t));
+  }
+
+  public static async saveTask(task: import('../types').TaskItem): Promise<void> {
+    await this.requestBackend('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(task),
+    });
+    const list = this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS);
+    const idx = list.findIndex(t => t.taskId === task.taskId);
+    if (idx >= 0) list[idx] = task;
+    else list.unshift(task);
+    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+  }
+
+  public static async saveTasksBatch(newTasks: import('../types').TaskItem[]): Promise<void> {
+    await this.requestBackend('/api/tasks/batch', {
+      method: 'POST',
+      body: JSON.stringify({ tasks: newTasks }),
+    });
+    const list = this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS);
+    for (const task of newTasks) {
+      const idx = list.findIndex(t => t.taskId === task.taskId);
+      if (idx >= 0) list[idx] = task;
+      else list.unshift(task);
+    }
+    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+  }
+
+  public static async updateTaskStatus(taskId: string, status: import('../types').TaskItem['status']): Promise<{
+    task?: import('../types').TaskItem;
+    xpAwarded?: number;
+    assigneeName?: string;
+  }> {
+    const remote = await this.requestBackend<{
+      status: string;
+      task?: import('../types').TaskItem;
+      xpAwarded?: number;
+      assigneeName?: string;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+
+    const list = this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS);
+    const task = list.find(t => t.taskId === taskId);
+    if (!task) return remote || {};
+
+    const prevStatus = task.status;
+    task.status = status;
+    if (status === 'Done' && prevStatus !== 'Done') {
+      task.completedAt = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    } else if (status !== 'Done') {
+      task.completedAt = undefined;
+    }
+    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+
+    let xpDiff = 0;
+    if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
+    else if (prevStatus === 'Done' && status !== 'Done') xpDiff = -task.xpBounty;
+
+    if (xpDiff !== 0) {
+      const team = this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+      const member = team.find(
+        m => m.email.toLowerCase() === task.assigneeEmail.toLowerCase() || m.name.toLowerCase() === task.assignee.toLowerCase()
+      );
+      if (member) {
+        member.totalXp = Math.max(0, (member.totalXp || 0) + xpDiff);
+        if (xpDiff > 0) member.tasksCompleted = (member.tasksCompleted || 0) + 1;
+        else member.tasksCompleted = Math.max(0, (member.tasksCompleted || 0) - 1);
+        member.level = Math.floor(Math.sqrt(member.totalXp / 50)) + 1;
+        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(team));
+      }
+    }
+
+    return remote?.task
+      ? { task: remote.task, xpAwarded: remote.xpAwarded, assigneeName: remote.assigneeName }
+      : { task, xpAwarded: xpDiff > 0 ? task.xpBounty : undefined, assigneeName: task.assignee };
+  }
+
+  // ── Leaves ────────────────────────────────────────────────────────────────
+
+  private static readonly DEFAULT_LEAVES: import('../types').LeaveRequest[] = [];
+
+  public static async getLeaves(): Promise<import('../types').LeaveRequest[]> {
+    const remote = await this.requestBackend<{ status: string; leaves?: import('../types').LeaveRequest[] }>('/api/leaves');
+    if (remote?.status === 'success' && Array.isArray(remote.leaves)) {
+      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(remote.leaves));
+      return remote.leaves;
+    }
+    return this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
+  }
+
+  public static async submitLeave(leave: import('../types').LeaveRequest): Promise<void> {
+    await this.requestBackend('/api/leaves', {
+      method: 'POST',
+      body: JSON.stringify(leave),
+    });
+    const list = this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
+    list.unshift(leave);
+    localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+  }
+
+  public static async updateLeaveStatus(leaveId: string, status: 'Approved' | 'Rejected', approverEmail: string): Promise<void> {
+    await this.requestBackend(`/api/leaves/${encodeURIComponent(leaveId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, approverEmail }),
+    });
+    const list = this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
+    const item = list.find(l => l.leaveId === leaveId);
+    if (item) {
+      item.status = status;
+      if (status === 'Approved') {
+        item.streakProtected = true;
+        item.tasksRescheduled = 2;
+        item.approverEmail = approverEmail;
+      }
+      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+    }
+  }
+
+  // ── Meetings ──────────────────────────────────────────────────────────────
+
+  private static readonly DEFAULT_MEETINGS: import('../types').MeetingItem[] = [];
+
+  public static async getMeetings(): Promise<import('../types').MeetingItem[]> {
+    const remote = await this.requestBackend<{ status: string; meetings?: import('../types').MeetingItem[] }>('/api/meetings');
+    if (remote?.status === 'success' && Array.isArray(remote.meetings)) {
+      localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(remote.meetings));
+      return remote.meetings;
+    }
+    return this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
+  }
+
+  public static async saveMeeting(meeting: import('../types').MeetingItem): Promise<void> {
+    await this.requestBackend('/api/meetings', {
+      method: 'POST',
+      body: JSON.stringify(meeting),
+    });
+    const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
+    list.unshift(meeting);
+    localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
+  }
+
+  // ── Team ──────────────────────────────────────────────────────────────────
+
+  private static readonly DEFAULT_TEAM: import('../types').TeamMember[] = [];
+
+  public static async getTeam(): Promise<import('../types').TeamMember[]> {
+    const remote = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team');
+    if (remote?.status === 'success' && Array.isArray(remote.team)) {
+      localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(remote.team));
+      return remote.team;
+    }
+    return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+  }
+
+  // ── Platform Organizations ────────────────────────────────────────────────
+
+  public static async getOrganizations(): Promise<TenantOrgItem[]> {
+    const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
+    if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
+      localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(remote.orgs));
+      return remote.orgs;
+    }
+    return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
+  }
+
+  public static async createOrganization(name: string, plan: TenantOrgItem['plan']): Promise<TenantOrgItem> {
+    const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>('/api/orgs', {
+      method: 'POST',
+      body: JSON.stringify({ name, plan }),
+    });
+    const newOrg: TenantOrgItem = remote?.org || {
+      id: `org-${Date.now()}`,
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]/g, '-'),
+      status: 'ACTIVE',
+      plan,
+      currency: 'USD',
+      memberCount: 1,
+      aiTokensUsed: '0',
+      createdAt: new Date().toISOString().split('T')[0],
+      region: 'us-east-1',
+    };
+    const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
+    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify([newOrg, ...list]));
+    return newOrg;
+  }
+
+  // ── Sentinel Agent & AI Provisions ────────────────────────────────────────
+
+  public static async getAiStatus(): Promise<AiStatus | null> {
+    return this.requestBackend<AiStatus>('/api/ai/status');
+  }
+
+  public static async runAgentPrompt(prompt: string, role?: string): Promise<AgentResponse> {
+    const remote = await this.requestBackend<AgentResponse & { status: string }>('/api/ai/agent', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, role }),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (remote && remote.summary) {
+      return remote;
+    }
+    return {
+      provider: 'local-fallback',
+      title: 'Questo Sentinel Local Brief',
+      summary: 'Backend microservice is offline; showing local summary. Start `backend` on port 4000 for live workspace aggregation.',
+      highlights: ['Run `cd backend && bun run dev` to connect live telemetry.'],
+      recommendedRoute: '/app/standups',
+      recommendedLabel: 'Open Daily Standups',
+    };
+  }
+
+  public static async draftStandupDirective(eod: {
+    internName: string;
+    blockers: string;
+    doneYesterday: string;
+    plannedToday: string;
+  }): Promise<StandupTriageResult> {
+    const remote = await this.requestBackend<StandupTriageResult & { status: string }>('/api/ai/standup/triage', {
+      method: 'POST',
+      body: JSON.stringify(eod),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (remote?.draftedDirective) return remote;
+    return {
+      provider: 'local-fallback',
+      draftedDirective: `Escalation reviewed for ${eod.internName}. Unblocking dependency and allocating staging credentials.`,
+      severity: eod.blockers && eod.blockers.toLowerCase() !== 'none' ? 'P0' : 'Low',
+      suggestedAction: 'Post directive and notify engineer',
+    };
+  }
+
+  public static async screenCandidate(applicant: {
+    name: string;
+    role: string;
+    skills: string;
+    feedback?: string;
+  }): Promise<CandidateScreeningResult> {
+    const remote = await this.requestBackend<CandidateScreeningResult & { status: string }>('/api/ai/talent/screen', {
+      method: 'POST',
+      body: JSON.stringify(applicant),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (remote?.summary) return remote;
+    const primarySkill = applicant.skills.split(',')[0]?.trim() || 'your core stack';
+    return {
+      provider: 'local-fallback',
+      fitScore: 84,
+      hireBar: 'Hire',
+      recommendation: 'Proceed to Technical Screen',
+      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. Validate architecture depth under production load.`,
+      competencies: [
+        { dimension: 'Technical Depth', score: 86, rationale: `Strong foundation in ${primarySkill}.` },
+        { dimension: 'Systems & Scale', score: 80, rationale: 'Verify latency & fault-tolerance patterns.' },
+        { dimension: 'Role Alignment', score: 85, rationale: `Aligned with ${applicant.role}.` },
+        { dimension: 'Ownership Signal', score: 82, rationale: 'Explore end-to-end project ownership.' },
+      ],
+      strengths: [applicant.skills, 'Strong technical foundation', 'Rapid onboarding readiness'],
+      risks: [`Probe production scale experience beyond prototypes in ${primarySkill}`, 'Verify system observability habits'],
+      structuredQuestions: [
+        {
+          focusArea: primarySkill,
+          question: `Walk through a complex system you built using ${primarySkill} and how you handled failure modes.`,
+          signalToVerify: 'Demonstrates measurable debugging, bottleneck isolation, and architectural ownership.',
+        },
+        {
+          focusArea: 'Reliability & Scale',
+          question: 'How do you debug latency bottlenecks and quota limits in production?',
+          signalToVerify: 'Covers p95 tracing, backpressure, caching layers, and graceful degradation.',
+        },
+        {
+          focusArea: 'Engineering Quality',
+          question: 'Describe a time you improved code safety or test coverage on a tight deadline.',
+          signalToVerify: 'Balances shipping velocity with targeted high-leverage test assertions.',
+        },
+      ],
+      interviewQuestions: [
+        `Walk through a complex system you built using ${primarySkill}.`,
+        'How do you debug latency bottlenecks and quota limits in production?',
+        'Describe a time you improved code safety or test coverage on a tight deadline.',
+      ],
+    };
+  }
+
+  public static async analyzeLeaveImpact(leave: {
+    employeeEmail: string;
+    employeeName: string;
+    daysCount: number;
+  }): Promise<LeaveImpactResult> {
+    const remote = await this.requestBackend<LeaveImpactResult & { status: string }>('/api/ai/leaves/impact', {
+      method: 'POST',
+      body: JSON.stringify(leave),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (remote?.recommendation) return remote;
+    return {
+      provider: 'local-fallback',
+      riskLevel: 'Low',
+      recommendation: `Safe to approve and protect ${leave.employeeName}'s streak; check sprint queue for handoffs.`,
+      impactedTasks: [],
+    };
+  }
+
+  public static async transcribeAudio(payload: {
+    audioBase64: string;
+    mimeType?: string;
+    fileName?: string;
+    language?: string;
+    prompt?: string;
+  }): Promise<AudioTranscriptionResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Audio transcription failed (HTTP ${res.status})`);
+    }
+    return data as AudioTranscriptionResult;
+  }
+
+  public static async parseResume(payload: {
+    fileBase64?: string;
+    fileName?: string;
+    mimeType?: string;
+    rawText?: string;
+  }): Promise<ParsedResumeResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/talent/parse-resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Resume parsing failed (HTTP ${res.status})`);
+    }
+    return data as ParsedResumeResult;
+  }
+}

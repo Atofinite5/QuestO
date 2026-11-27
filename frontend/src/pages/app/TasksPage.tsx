@@ -1,0 +1,1106 @@
+import React, { useState, useEffect } from 'react';
+import confetti from 'canvas-confetti';
+import {
+  Plus, Search, AlertOctagon, Clock, Award, Tag,
+  X, Sparkles, ChevronDown, TrendingUp, CheckCircle2,
+  Circle, Loader2, ShieldAlert, Filter, ArrowUpDown,
+  LayoutGrid, List, CheckSquare, User, ArrowRight,
+  ExternalLink, Calendar, AlertTriangle, MessageSquare, Send,
+  Flame, Zap, Check, Shield, GripVertical
+} from 'lucide-react';
+import { TaskItem } from '../../types';
+import { ApiService } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
+import { useNotifications } from '../../contexts/NotificationContext';
+import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { DatePicker } from '../../components/ui/DatePicker';
+
+const PRIORITY_META: Record<string, { label: string; color: string; dot: string }> = {
+  'P0 - Blocker': {
+    label: 'P0 — Blocker',
+    color: 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 ring-rose-200 dark:ring-rose-500/30',
+    dot: 'bg-rose-500',
+  },
+  'P1 - High': {
+    label: 'P1 — High',
+    color: 'bg-orange-100 dark:bg-orange-500/15 text-orange-700 dark:text-orange-400 ring-orange-200 dark:ring-orange-500/30',
+    dot: 'bg-orange-500',
+  },
+  'P2 - Medium': {
+    label: 'P2 — Medium',
+    color: 'bg-yellow-100 dark:bg-yellow-500/15 text-yellow-700 dark:text-yellow-400 ring-yellow-200 dark:ring-yellow-500/30',
+    dot: 'bg-yellow-500',
+  },
+  'P3 - Low': {
+    label: 'P3 — Low',
+    color: 'bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 ring-zinc-200 dark:ring-zinc-600',
+    dot: 'bg-zinc-400',
+  },
+};
+
+const STATUS_META: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
+  Backlog: {
+    label: 'Backlog',
+    color: 'bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 ring-zinc-200 dark:ring-zinc-600',
+    icon: <Circle className="w-3 h-3" />,
+  },
+  'In Progress': {
+    label: 'In Progress',
+    color: 'bg-blue-100 dark:bg-blue-500/15 text-blue-700 dark:text-blue-400 ring-blue-200 dark:ring-blue-500/30',
+    icon: <Loader2 className="w-3 h-3 animate-spin" />,
+  },
+  Ready: {
+    label: 'Ready',
+    color: 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 ring-amber-200 dark:ring-amber-500/30',
+    icon: <Zap className="w-3 h-3" />,
+  },
+  'In Review': {
+    label: 'In Review',
+    color: 'bg-purple-100 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 ring-purple-200 dark:ring-purple-500/30',
+    icon: <Sparkles className="w-3 h-3" />,
+  },
+  Done: {
+    label: 'Done',
+    color: 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 ring-emerald-200 dark:ring-emerald-500/30',
+    icon: <CheckCircle2 className="w-3 h-3" />,
+  },
+};
+
+const STATUSES: TaskItem['status'][] = ['Backlog', 'Ready', 'In Progress', 'In Review', 'Done'];
+const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - Medium', 'P3 - Low'];
+
+export const TasksPage: React.FC = () => {
+  const { user } = useAuth();
+  const { addNotification } = useNotifications();
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [priorityFilter, setPriorityFilter] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
+  const [awardNotification, setAwardNotification] = useState<{ message: string; xp: number } | null>(null);
+  const [openStatusDropdown, setOpenStatusDropdown] = useState<string | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<TaskItem['status'] | null>(null);
+
+  // Subtasks & Comments state for drawer (persisted in localStorage)
+  const DEFAULT_SUBTASKS: { id: string; text: string; done: boolean }[] = [];
+
+  const [subtasks, setSubtasks] = useState<Record<string, { id: string; text: string; done: boolean }[]>>(() => {
+    try {
+      const saved = localStorage.getItem('questo_task_subtasks');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {};
+  });
+  const [newSubtaskText, setNewSubtaskText] = useState('');
+
+  const [comments, setComments] = useState<Record<string, { user: string; text: string; time: string }[]>>(() => {
+    try {
+      const saved = localStorage.getItem('questo_task_comments');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {};
+  });
+  const [newCommentText, setNewCommentText] = useState('');
+
+  useEffect(() => {
+    try { localStorage.setItem('questo_task_subtasks', JSON.stringify(subtasks)); } catch { /* ignore */ }
+  }, [subtasks]);
+
+  useEffect(() => {
+    try { localStorage.setItem('questo_task_comments', JSON.stringify(comments)); } catch { /* ignore */ }
+  }, [comments]);
+
+  // Create form state
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskDesc, setNewTaskDesc] = useState('');
+  const [newTaskAssignee, setNewTaskAssignee] = useState(user?.name || '');
+  const [newTaskPriority, setNewTaskPriority] = useState<TaskItem['priority']>('P1 - High');
+  const [newTaskStatus, setNewTaskStatus] = useState<TaskItem['status']>('Backlog');
+  const [newTaskDeadline, setNewTaskDeadline] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().substring(0, 10);
+  });
+
+  useEffect(() => {
+    loadTasks();
+    ApiService.getTeam().then((tm) => {
+      const members = tm.map(m => ({ name: m.name, email: m.email }));
+      if (user?.name && !members.some(m => m.name.toLowerCase() === user.name.toLowerCase())) {
+        members.unshift({ name: user.name, email: user.email });
+      }
+      setTeamAssignees(members);
+      if (!newTaskAssignee && members[0]) setNewTaskAssignee(members[0].name);
+    });
+  }, []);
+
+  const loadTasks = async () => {
+    setIsLoading(true);
+    const loaded = await ApiService.getTasks();
+    setTasks(loaded);
+    setIsLoading(false);
+  };
+
+  const handleStatusChange = async (taskId: string, newStatus: TaskItem['status']) => {
+    setOpenStatusDropdown(null);
+    // Optimistically move card immediately so drag-and-drop and quick buttons feel instant
+    setTasks(prev => prev.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
+    if (selectedTask && selectedTask.taskId === taskId) {
+      setSelectedTask(prev => prev ? { ...prev, status: newStatus } : null);
+    }
+
+    const targetTask = tasks.find(t => t.taskId === taskId);
+    const res = await ApiService.updateTaskStatus(taskId, newStatus);
+    if (res.xpAwarded) {
+      confetti({ particleCount: 80, spread: 75, origin: { y: 0.6 } });
+      setAwardNotification({
+        message: `+${res.xpAwarded} XP awarded to ${res.assigneeName || 'assignee'} · Quest Completed!`,
+        xp: res.xpAwarded,
+      });
+      setTimeout(() => setAwardNotification(null), 4500);
+      addNotification({
+        title: `⚡ Quest Completed: ${targetTask?.title || taskId}`,
+        message: `+${res.xpAwarded} XP awarded to ${res.assigneeName || targetTask?.assignee || 'engineer'}.`,
+        type: 'quest',
+        actionUrl: '/app/tasks',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: targetTask?.assigneeEmail ? [targetTask.assigneeEmail] : undefined,
+        targetNames: targetTask?.assignee ? [targetTask.assignee] : undefined,
+      });
+    }
+    const loaded = await ApiService.getTasks();
+    setTasks(loaded);
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTaskTitle) return;
+    const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
+    const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
+    const newTask: TaskItem = {
+      taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
+      title: newTaskTitle,
+      description: newTaskDesc,
+      assignee: assigneeName,
+      assigneeEmail: matchedAssignee?.email || user?.email || '',
+      priority: newTaskPriority,
+      status: newTaskStatus,
+      xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
+      createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
+      deadline: newTaskDeadline + ' 18:00:00',
+      tags: ['sprint', 'feature'],
+    };
+    await ApiService.saveTask(newTask);
+    addNotification({
+      title: `📌 New Quest Assigned: ${newTask.title}`,
+      message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
+      type: 'quest',
+      actionUrl: '/app/tasks',
+      targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
+      targetNames: [newTask.assignee],
+    });
+    await loadTasks();
+    setShowCreateModal(false);
+    setNewTaskTitle('');
+    setNewTaskDesc('');
+    confetti({ particleCount: 50, spread: 60, origin: { y: 0.5 } });
+  };
+
+  const handleToggleSubtask = (taskId: string, subId: string) => {
+    setSubtasks(prev => {
+      const list = prev[taskId] || DEFAULT_SUBTASKS;
+      const updated = list.map(item => item.id === subId ? { ...item, done: !item.done } : item);
+      return { ...prev, [taskId]: updated };
+    });
+  };
+
+  const handleAddSubtask = (taskId: string) => {
+    if (!newSubtaskText.trim()) return;
+    setSubtasks(prev => {
+      const list = prev[taskId] || DEFAULT_SUBTASKS;
+      return {
+        ...prev,
+        [taskId]: [...list, { id: Date.now().toString(), text: newSubtaskText.trim(), done: false }],
+      };
+    });
+    setNewSubtaskText('');
+  };
+
+  const handleAddComment = (taskId: string) => {
+    if (!newCommentText.trim()) return;
+    setComments(prev => {
+      const list = prev[taskId] || [];
+      return {
+        ...prev,
+        [taskId]: [...list, { user: user?.name || 'Engineer', text: newCommentText.trim(), time: 'Just now' }],
+      };
+    });
+    setNewCommentText('');
+  };
+
+  const counts = {
+    total: tasks.length,
+    backlog: tasks.filter(t => t.status === 'Backlog').length,
+    inProgress: tasks.filter(t => t.status === 'In Progress').length,
+    ready: tasks.filter(t => t.status === 'Ready').length,
+    inReview: tasks.filter(t => t.status === 'In Review').length,
+    done: tasks.filter(t => t.status === 'Done').length,
+  };
+
+  const completionRate = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0;
+  const totalBountyPool = tasks.reduce((sum, t) => sum + (t.xpBounty || 50), 0);
+
+  const filteredTasks = tasks.filter(t => {
+    if (statusFilter === 'My Tasks') {
+      return (
+        (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
+        (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+      );
+    }
+    if (statusFilter !== 'All' && t.status !== statusFilter) return false;
+    if (priorityFilter !== 'All' && t.priority !== priorityFilter) return false;
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      return (
+        t.title.toLowerCase().includes(q) ||
+        t.assignee.toLowerCase().includes(q) ||
+        t.taskId.toLowerCase().includes(q) ||
+        t.tags.some(tag => tag.toLowerCase().includes(q))
+      );
+    }
+    return true;
+  });
+
+  if (isLoading) {
+    return <TasksSkeleton />;
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-50/50 dark:bg-zinc-950 pb-12">
+
+      {/* Top Header */}
+      <div className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-6 py-4">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
+              Work & Delivery › Tasks & Quests
+            </p>
+            <h1 className="text-lg font-bold text-zinc-950 dark:text-white mt-0.5">
+              Engineering Work Queue & XP Bounty Board
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                  }`}
+                title="Table List View"
+              >
+                <List className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('board')}
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                  }`}
+                title="Kanban Board View"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              onClick={() => {
+                setNewTaskStatus('Backlog');
+                setShowCreateModal(true);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Quest</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-6 py-6 space-y-5">
+
+        {/* Gamified Sprint Quest Strip */}
+        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-amber-500/10 border border-indigo-500/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="p-1 rounded-lg bg-indigo-600 text-white">
+                <Zap className="w-3.5 h-3.5" />
+              </span>
+              <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
+                Sprint 4 Quest Delivery Tracker
+              </h2>
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                +{totalBountyPool} XP Bounty Pool
+              </span>
+            </div>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
+              Complete assigned quests to level up engineering craft and unlock sprint bounties.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <div className="text-right">
+              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                {user?.name || 'Workspace Queue'} ({user?.role?.replace('_', ' ') || 'Member'})
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono">
+                {counts.done} / {counts.total} Quests Completed ({completionRate}%)
+              </div>
+            </div>
+            <div className="w-28 h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden">
+              <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all" style={{ width: `${completionRate}%` }} />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+          {[
+            { label: 'Total Items', value: counts.total, accent: 'bg-zinc-400', extra: '' },
+            { label: 'Backlog', value: counts.backlog, accent: 'bg-zinc-500', extra: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%` },
+            { label: 'Ready', value: counts.ready, accent: 'bg-amber-500', extra: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%` },
+            { label: 'In Progress', value: counts.inProgress, accent: 'bg-indigo-500', extra: '' },
+            { label: 'In Review', value: counts.inReview, accent: 'bg-purple-500', extra: '' },
+            { label: 'Done', value: counts.done, accent: 'bg-emerald-500', extra: `${completionRate}%` },
+          ].map(kpi => (
+            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 overflow-hidden shadow-xs">
+              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
+              <div className="pl-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
+                <div className="flex items-baseline gap-1.5 mt-0.5">
+                  <span className="text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">{kpi.value}</span>
+                  {kpi.extra && <span className="text-xs text-zinc-400 font-medium">{kpi.extra}</span>}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Filter bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Quick status tabs */}
+          <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-xl p-0.5 gap-0.5 overflow-x-auto">
+            {['All', 'My Tasks', 'Backlog', 'Ready', 'In Progress', 'In Review', 'Done'].map(s => (
+              <button
+                key={s}
+                onClick={() => setStatusFilter(s)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap ${statusFilter === s
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
+                  }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search title, ID, tag..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-1 focus:ring-indigo-500"
+            />
+          </div>
+        </div>
+
+        {/* ── View 1: KANBAN BOARD VIEW ── */}
+        {viewMode === 'board' && (
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-start">
+            {STATUSES.map(statusCol => {
+              const colTasks = filteredTasks.filter(t => t.status === statusCol);
+              const sm = STATUS_META[statusCol];
+              const draggedTask = draggedTaskId ? tasks.find(t => t.taskId === draggedTaskId) : undefined;
+              const isDropTarget = dragOverColumn === statusCol && draggedTask?.status !== statusCol;
+
+              return (
+                <div
+                  key={statusCol}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverColumn !== statusCol) setDragOverColumn(statusCol);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverColumn(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const droppedId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+                    setDraggedTaskId(null);
+                    setDragOverColumn(null);
+                    if (!droppedId) return;
+                    const existing = tasks.find(t => t.taskId === droppedId);
+                    if (existing && existing.status !== statusCol) {
+                      handleStatusChange(droppedId, statusCol);
+                    }
+                  }}
+                  className={`rounded-2xl p-3 space-y-3 min-h-[520px] flex flex-col justify-between border transition-all ${isDropTarget
+                    ? 'bg-indigo-50/80 dark:bg-indigo-950/30 border-indigo-500 ring-2 ring-indigo-500/25'
+                    : 'bg-zinc-100/70 dark:bg-zinc-900/40 border-zinc-200/80 dark:border-zinc-800/80'
+                    }`}
+                >
+                  <div>
+                    {/* Column Header */}
+                    <div className="flex items-center justify-between px-1 pb-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`p-1 rounded-md ${sm.color}`}>{sm.icon}</span>
+                        <h3 className="text-xs font-bold text-zinc-900 dark:text-white">{statusCol}</h3>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono text-[11px] text-zinc-400 bg-white dark:bg-zinc-800 px-1.5 py-0.2 rounded-md">
+                          {colTasks.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewTaskStatus(statusCol);
+                            setShowCreateModal(true);
+                          }}
+                          title={`Add quest to ${statusCol}`}
+                          className="w-5 h-5 rounded-md hover:bg-zinc-200 dark:hover:bg-zinc-700 flex items-center justify-center text-zinc-500"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isDropTarget && (
+                      <div className="mb-2.5 py-2.5 px-3 rounded-xl border-2 border-dashed border-indigo-400 dark:border-indigo-500 bg-white/70 dark:bg-zinc-900/70 text-center text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                        Drop card to move to {statusCol}
+                      </div>
+                    )}
+
+                    {/* Tasks in column */}
+                    <div className="space-y-2.5">
+                      {colTasks.map(task => {
+                        const priorityMeta = PRIORITY_META[task.priority] || PRIORITY_META['P3 - Low'];
+                        const isDragging = draggedTaskId === task.taskId;
+
+                        return (
+                          <div
+                            key={task.taskId}
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggedTaskId(task.taskId);
+                              e.dataTransfer.setData('text/plain', task.taskId);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setDragOverColumn(null);
+                            }}
+                            onClick={() => setSelectedTask(task)}
+                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker') ? 'border-l-4 border-l-rose-500' : ''
+                              } ${isDragging ? 'opacity-45 scale-[0.98] ring-2 ring-indigo-500/40' : ''}`}
+                          >
+                            <div className="flex items-center justify-between text-[10px]">
+                              <div className="flex items-center gap-1">
+                                <GripVertical className="w-3 h-3 text-zinc-300 dark:text-zinc-600 group-hover:text-zinc-500 shrink-0" />
+                                <span className="font-mono font-semibold text-zinc-400">{task.taskId}</span>
+                              </div>
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${priorityMeta.color}`}>
+                                {task.priority.split(' - ')[0]}
+                              </span>
+                            </div>
+
+                            <h4 className="text-xs font-semibold text-zinc-950 dark:text-white leading-snug line-clamp-2">
+                              {task.title}
+                            </h4>
+
+                            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[10px]">
+                              <span className="text-zinc-500 font-medium truncate max-w-[100px]">{task.assignee.split(' ')[0]}</span>
+                              <span className="font-mono text-amber-500 font-bold">+{task.xpBounty} XP</span>
+                            </div>
+
+                            {/* 1-Click Fast Move Action Buttons */}
+                            <div className="pt-1.5 flex items-center gap-1 border-t border-zinc-50 dark:border-zinc-800/50" onClick={e => e.stopPropagation()}>
+                              {task.status === 'Backlog' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(task.taskId, 'Ready')}
+                                  className="w-full py-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 rounded-md transition-colors"
+                                >
+                                  → Move to Ready
+                                </button>
+                              )}
+                              {task.status === 'Ready' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(task.taskId, 'In Progress')}
+                                  className="w-full py-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 rounded-md transition-colors"
+                                >
+                                  → Start Quest
+                                </button>
+                              )}
+                              {task.status === 'In Progress' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStatusChange(task.taskId, 'In Review')}
+                                    className="flex-1 py-1 text-[10px] font-semibold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-500/10 hover:bg-purple-100 rounded-md transition-colors"
+                                  >
+                                    → In Review
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStatusChange(task.taskId, 'Done')}
+                                    className="px-2 py-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 rounded-md transition-colors"
+                                  >
+                                    ✓ Done
+                                  </button>
+                                </>
+                              )}
+                              {task.status === 'In Review' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStatusChange(task.taskId, 'Done')}
+                                  className="w-full py-1 text-[10px] font-semibold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-500/10 hover:bg-purple-100 rounded-md transition-colors"
+                                >
+                                  ✓ Approve PR (Done)
+                                </button>
+                              )}
+                              {task.status === 'Done' && (
+                                <span className="w-full text-center py-0.5 text-[10px] font-medium text-emerald-600 flex items-center justify-center gap-1">
+                                  <Check className="w-3 h-3" /> XP Awarded
+                                </span>
+                              )}
+                            </div>
+
+                          </div>
+                        );
+                      })}
+
+                      {colTasks.length === 0 && (
+                        <div className="py-12 text-center text-[11px] text-zinc-400">
+                          No tasks in {statusCol}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewTaskStatus(statusCol);
+                      setShowCreateModal(true);
+                    }}
+                    className="w-full py-2 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 hover:border-indigo-500 text-xs text-zinc-500 hover:text-indigo-600 flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Task</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ── View 2: TABLE LIST VIEW ── */}
+        {viewMode === 'table' && (
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/40">
+                    <th className="text-left px-5 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-28">ID</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400">Title & Objective</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-36">Assignee</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-32">Priority</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-32">Status</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-24">Bounty</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-28">Deadline</th>
+                    <th className="text-left px-4 py-3 font-semibold uppercase tracking-wider text-zinc-400 w-20">Tags</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                  {filteredTasks.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="text-center py-16 text-zinc-400">
+                        <div className="flex flex-col items-center gap-2">
+                          <CheckCircle2 className="w-8 h-8 text-zinc-300 dark:text-zinc-700" />
+                          <p className="font-semibold text-zinc-700 dark:text-zinc-300">No tasks match your filters</p>
+                          <p className="text-xs">Try clearing search or create a new quest</p>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : filteredTasks.map(task => {
+                    const priorityMeta = PRIORITY_META[task.priority] || PRIORITY_META['P3 - Low'];
+                    const statusMeta = STATUS_META[task.status] || STATUS_META['Backlog'];
+                    const isBlocked = task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker');
+
+                    return (
+                      <tr
+                        key={task.taskId}
+                        onClick={() => setSelectedTask(task)}
+                        className={`hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer group ${isBlocked ? 'border-l-4 border-l-rose-500' : ''
+                          }`}
+                      >
+                        {/* Task ID */}
+                        <td className="px-5 py-3.5">
+                          <span className="font-mono text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
+                            {task.taskId}
+                          </span>
+                        </td>
+
+                        {/* Title */}
+                        <td className="px-4 py-3.5 max-w-sm">
+                          <p className="font-semibold text-zinc-900 dark:text-white truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                            {task.title}
+                          </p>
+                          {task.description && (
+                            <p className="text-zinc-400 text-[11px] mt-0.5 truncate">{task.description}</p>
+                          )}
+                        </td>
+
+                        {/* Assignee */}
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-[9px] shrink-0">
+                              {task.assignee.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                            </div>
+                            <span className="text-zinc-700 dark:text-zinc-300 truncate">{task.assignee.split(' ')[0]}</span>
+                          </div>
+                        </td>
+
+                        {/* Priority */}
+                        <td className="px-4 py-3.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 flex items-center gap-1 w-fit ${priorityMeta.color}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${priorityMeta.dot}`} />
+                            {task.priority.split(' - ')[0]}
+                          </span>
+                        </td>
+
+                        {/* Status dropdown */}
+                        <td className="px-4 py-3.5 relative" onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setOpenStatusDropdown(openStatusDropdown === task.taskId ? null : task.taskId)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 flex items-center gap-1.5 w-fit cursor-pointer hover:opacity-80 transition-opacity ${statusMeta.color}`}
+                          >
+                            {statusMeta.icon}
+                            {task.status}
+                            <ChevronDown className="w-2.5 h-2.5 ml-0.5" />
+                          </button>
+                          {openStatusDropdown === task.taskId && (
+                            <div className="absolute z-30 top-full left-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl overflow-hidden min-w-36">
+                              {STATUSES.map(s => {
+                                const sm = STATUS_META[s];
+                                return (
+                                  <button
+                                    key={s}
+                                    type="button"
+                                    onClick={() => handleStatusChange(task.taskId, s)}
+                                    className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors ${s === task.status ? 'opacity-50 cursor-default' : ''
+                                      }`}
+                                  >
+                                    <span className="inline-flex items-center">{sm.icon}</span>
+                                    <span className="text-zinc-700 dark:text-zinc-300">{s}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* XP Bounty */}
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-1">
+                            <Award className="w-3.5 h-3.5 text-amber-500" />
+                            <span className="font-mono font-bold text-amber-600 dark:text-amber-400">+{task.xpBounty} XP</span>
+                          </div>
+                        </td>
+
+                        {/* Deadline */}
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-1 text-zinc-500 dark:text-zinc-400 font-mono text-[11px]">
+                            <Clock className="w-3 h-3" />
+                            <span>{task.deadline?.split(' ')[0] ?? '—'}</span>
+                          </div>
+                        </td>
+
+                        {/* Tags */}
+                        <td className="px-4 py-3.5">
+                          <div className="flex gap-1 flex-wrap">
+                            {task.tags.slice(0, 1).map(tag => (
+                              <span key={tag} className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 text-[10px] font-mono">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+      </div>
+
+      {/* ── TASK DETAIL SLIDE-OVER DRAWER ── */}
+      {selectedTask && (
+        <div className="fixed inset-0 z-50 overflow-hidden">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-xs transition-opacity" onClick={() => setSelectedTask(null)} />
+          <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
+            <div className="w-screen max-w-lg bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col justify-between">
+
+              {/* Drawer Header */}
+              <div className="p-6 border-b border-zinc-100 dark:border-zinc-800 flex items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <span className="font-mono text-xs font-bold text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded">
+                      {selectedTask.taskId}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${PRIORITY_META[selectedTask.priority]?.color}`}>
+                      {selectedTask.priority}
+                    </span>
+                  </div>
+                  <h2 className="text-base font-bold text-zinc-950 dark:text-white leading-snug">
+                    {selectedTask.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTask(null)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Drawer Body Scroll */}
+              <div className="flex-1 p-6 space-y-6 overflow-y-auto text-xs">
+                {/* Description */}
+                <div>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
+                    Objective & Technical Scope
+                  </span>
+                  <p className="text-zinc-700 dark:text-zinc-300 leading-relaxed bg-zinc-50 dark:bg-zinc-800/40 p-3.5 rounded-xl border border-zinc-100 dark:border-zinc-800">
+                    {selectedTask.description || 'No additional technical requirements provided.'}
+                  </p>
+                </div>
+
+                {/* Status Switcher inside Drawer */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
+                      Status Workflow
+                    </label>
+                    <select
+                      value={selectedTask.status}
+                      onChange={e => handleStatusChange(selectedTask.taskId, e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold outline-none focus:ring-1 focus:ring-indigo-500"
+                    >
+                      {STATUSES.map(s => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
+                      XP Bounty Reward
+                    </label>
+                    <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-700 dark:text-amber-400 font-mono font-bold">
+                      <Award className="w-4 h-4" />
+                      <span>+{selectedTask.xpBounty} XP Bounty</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Subtask / Deliverables Checklist */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Acceptance Criteria Checklist
+                    </span>
+                    <span className="text-[10px] text-zinc-400 font-mono">
+                      {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).filter(s => s.done).length} / {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).length} Verified
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {(subtasks[selectedTask.taskId] || DEFAULT_SUBTASKS).map((sub) => (
+                      <div
+                        key={sub.id}
+                        onClick={() => handleToggleSubtask(selectedTask.taskId, sub.id)}
+                        className="flex items-center gap-2 p-2.5 rounded-xl border border-zinc-100 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={sub.done}
+                          onChange={() => { }}
+                          className="rounded text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span className={`text-xs ${sub.done ? 'line-through text-zinc-400' : 'text-zinc-800 dark:text-zinc-200 font-medium'}`}>
+                          {sub.text}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Add subtask inline */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      placeholder="Add acceptance criterion..."
+                      value={newSubtaskText}
+                      onChange={e => setNewSubtaskText(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && handleAddSubtask(selectedTask.taskId)}
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddSubtask(selectedTask.taskId)}
+                      className="px-3 py-1.5 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 rounded-lg text-xs font-semibold"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+
+                {/* Blocker alert if blocker details present */}
+                {selectedTask.status !== 'Done' && (Boolean(selectedTask.blockerDetails) || selectedTask.priority === 'P0 - Blocker') && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-800 dark:text-rose-300 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <ShieldAlert className="w-4 h-4 text-rose-600" />
+                      <span>Hard Engineering Blocker</span>
+                    </div>
+                    <p className="leading-relaxed">
+                      {selectedTask.blockerDetails || 'External API quota dependency is stalling progress.'}
+                    </p>
+                  </div>
+                )}
+
+                {/* Discussion Stream */}
+                <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
+                    Engineering Audit & Discussion
+                  </span>
+                  <div className="space-y-2 max-h-36 overflow-y-auto">
+                    {(comments[selectedTask.taskId] || []).map((c, i) => (
+                      <div key={i} className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-100 dark:border-zinc-800 space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span className="font-semibold text-zinc-800 dark:text-zinc-200">{c.user}</span>
+                          <span>{c.time}</span>
+                        </div>
+                        <p className="text-zinc-600 dark:text-zinc-300">{c.text}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="text"
+                      placeholder="Post engineering comment..."
+                      value={newCommentText}
+                      onChange={e => setNewCommentText(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && handleAddComment(selectedTask.taskId)}
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddComment(selectedTask.taskId)}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold"
+                    >
+                      Post
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Drawer Footer */}
+              <div className="p-4 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950 flex items-center justify-between">
+                <span className="text-zinc-400 text-[11px]">
+                  Created {selectedTask.createdAt?.split(' ')[0]}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTask(null)}
+                  className="px-4 py-2 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 text-xs font-semibold shadow-xs"
+                >
+                  Close Drawer
+                </button>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── CREATE QUEST MODAL ── */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">
+                  <Award className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
+                    Create Engineering Quest
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Add new task ticket and configure XP bounty.
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setShowCreateModal(false)} className="text-zinc-400 hover:text-zinc-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateTask} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                  Title & Objective <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  required
+                  type="text"
+                  placeholder="e.g. Implement resilient Redis caching layer"
+                  value={newTaskTitle}
+                  onChange={e => setNewTaskTitle(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                  Technical Description
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Include architecture specs, acceptance criteria, dependencies..."
+                  value={newTaskDesc}
+                  onChange={e => setNewTaskDesc(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                    Assignee
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={newTaskAssignee}
+                      onChange={e => setNewTaskAssignee(e.target.value)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {(teamAssignees.length > 0 ? teamAssignees.map(m => m.name) : [user?.name || 'Assignee']).map(a => (
+                        <option key={a} value={a}>{a}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                    Priority
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={newTaskPriority}
+                      onChange={e => setNewTaskPriority(e.target.value as any)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {PRIORITIES.map(p => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                    Initial Column Status
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={newTaskStatus}
+                      onChange={e => setNewTaskStatus(e.target.value as any)}
+                      className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {STATUSES.map(s => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
+                    Target Deadline
+                  </label>
+                  <DatePicker
+                    value={newTaskDeadline}
+                    onChange={setNewTaskDeadline}
+                    align="right"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-500 hover:text-zinc-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors shadow-xs"
+                >
+                  Create Quest
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Award notification toast */}
+      {awardNotification && (
+        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-zinc-950 text-white border border-amber-500/30 shadow-2xl flex items-center gap-3 animate-bounce">
+          <Award className="w-5 h-5 text-amber-400 shrink-0" />
+          <span className="text-xs font-bold font-mono text-amber-300">
+            {awardNotification.message}
+          </span>
+        </div>
+      )}
+
+    </div>
+  );
+};

@@ -19,3 +19,11 @@
 # Logs & temp
 *.log
 *.tmp
+
+# Dependencies & Build Artefacts
+node_modules/
+.pnpm-store/
+dist/
+dist-ssr/
+*.local
+.pnpm-debug.log*

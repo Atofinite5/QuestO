@@ -14,10 +14,11 @@
 const WebhookService = {
   /**
    * Fetches the shared secret token for API authentication.
+   * Returns null if not configured (open/demo mode).
    */
   getAuthToken() {
     const props = PropertiesService.getScriptProperties();
-    return props.getProperty('QUESTO_AUTH_TOKEN') || 'questo_secret_token_123';
+    return props.getProperty('QUESTO_AUTH_TOKEN') || null;
   },
 
   /**
@@ -91,15 +92,16 @@ const WebhookService = {
 
       const body = JSON.parse(e.postData.contents);
 
-      // 2. Verify Auth Token with timing-attack safety
+      // 2. Verify Auth Token — skip check if no token is configured (demo/open mode)
       const expectedToken = this.getAuthToken();
-      const providedToken = body.token || (e.parameter && e.parameter.token) || body.authToken;
-      const isTokenValid = typeof SecurityService !== 'undefined'
-        ? SecurityService.safeCompare(providedToken || '', expectedToken)
-        : (providedToken === expectedToken);
-
-      if (!isTokenValid) {
-        return this.jsonResponse({ status: 'unauthorized', message: 'Invalid authorization token' }, 401);
+      if (expectedToken) {
+        const providedToken = body.token || (e.parameter && e.parameter.token) || body.authToken;
+        const isTokenValid = typeof SecurityService !== 'undefined'
+          ? SecurityService.safeCompare(providedToken || '', expectedToken)
+          : (providedToken === expectedToken);
+        if (!isTokenValid) {
+          return this.jsonResponse({ status: 'unauthorized', message: 'Invalid authorization token' }, 401);
+        }
       }
 
       // 3. Idempotency Check via CacheService
@@ -223,6 +225,36 @@ const WebhookService = {
           break;
         }
 
+        case 'SUBMIT_INTERN_EOD': {
+          const eodRes = StandupService.submitInternEod(data);
+          responsePayload = { status: 'success', result: eodRes };
+          break;
+        }
+
+        case 'GET_INTERN_EODS': {
+          const list = StandupService.getRecentEodsForCto(data && data.limit ? data.limit : 25);
+          responsePayload = { status: 'success', eods: list };
+          break;
+        }
+
+        case 'ACKNOWLEDGE_EOD': {
+          const ackRes = StandupService.acknowledgeEod(data.updateId, data.feedback, data.ctoEmail);
+          responsePayload = { status: 'success', result: ackRes };
+          break;
+        }
+
+        case 'GET_CTO_NOTIFICATIONS': {
+          const notifs = StandupService.getCtoNotifications();
+          responsePayload = { status: 'success', notifications: notifs };
+          break;
+        }
+
+        case 'MARK_NOTIFICATIONS_READ': {
+          const markRes = StandupService.markNotificationsRead();
+          responsePayload = { status: 'success', result: markRes };
+          break;
+        }
+
         case 'PING': {
           responsePayload = { status: 'success', message: 'Questo Enterprise API Online', version: '2.0.0-PROD' };
           break;
@@ -243,8 +275,8 @@ const WebhookService = {
       return this.jsonResponse(responsePayload);
 
     } catch (err) {
-      Logger.log('Critical error in handleInboundPost: ' + err.message);
-      return this.jsonResponse({ status: 'server_error', message: err.message }, 500);
+      Logger.log('Request failed in handleInboundPost');
+      return this.jsonResponse({ status: 'server_error', message: 'Request could not be completed' }, 500);
     }
   },
 
