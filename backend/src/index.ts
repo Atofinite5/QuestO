@@ -9,15 +9,35 @@ import { aiRouter } from './routes/ai.js';
 
 const app = express();
 
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      ...env.frontendUrl.split(',').map((u) => u.trim().replace(/\/$/, '')),
+      env.frontendUrl.includes('://questo.sbs') ? 'https://www.questo.sbs' : '',
+      'http://localhost:5173',
+      'http://localhost:4173',
+    ].filter(Boolean)
+  )
+);
+
 app.use(
   cors({
-    origin: [env.frontendUrl, 'http://localhost:5173', 'http://localhost:4173'],
+    origin: allowedOrigins,
     credentials: true,
   })
 );
 app.use(express.json({ limit: '15mb' }));
 
-/* ─── Health & Service Discovery ───────────────────────────── */
+/* ─── Root & Health Service Discovery ──────────────────────── */
+app.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'questo-backend',
+    environment: env.nodeEnv,
+    health: '/health',
+  });
+});
+
 app.get('/health', async (_req, res) => {
   const dbHealth = await DataService.checkHealth();
   const aiStatus = AiService.getStatus();
@@ -344,12 +364,14 @@ app.post('/api/gas/proxy', async (req, res) => {
   }
 });
 
-app.listen(env.port, async () => {
+app.listen(env.port, env.host, async () => {
   const dbHealth = await DataService.checkHealth();
-  console.log(`\n🚀 Questo Backend Microservice running on http://localhost:${env.port}`);
-  console.log(`   ├─ Allowed Frontend Origin: ${env.frontendUrl}`);
-  console.log(`   ├─ Health Check:           http://localhost:${env.port}/health`);
+  const aiStatus = AiService.getStatus();
+  console.log(`\n🚀 Questo Backend Microservice running at ${env.publicUrl} (bound ${env.host}:${env.port})`);
+  console.log(`   ├─ Allowed Origins:        ${allowedOrigins.join(', ')}`);
+  console.log(`   ├─ Health Check:           ${env.publicUrl}/health`);
   console.log(`   ├─ Supabase Postgres:      ${dbHealth.connected ? 'Connected ✓' : `Fallback mode (${dbHealth.message})`}`);
-  console.log(`   ├─ AI Provider:            ${AiService.getStatus().provider} (${AiService.getStatus().model})`);
+  console.log(`   ├─ AI Primary LLM:         ${aiStatus.provider} (${aiStatus.model})`);
+  console.log(`   ├─ AI Audio STT:           ${aiStatus.audioProvider} (${aiStatus.audioModel})`);
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
 });
