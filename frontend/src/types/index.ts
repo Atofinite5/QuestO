@@ -89,11 +89,13 @@ export interface LeaveRequest {
   leaveId: string;
   employeeEmail: string;
   employeeName: string;
-  leaveType: 'Vacation' | 'Sick' | 'Exam / Study' | 'Personal' | 'Conference';
+  leaveType: 'Vacation' | 'Sick' | 'Exam / Study' | 'Personal' | 'Conference' | 'Emergency' | 'Other' | string;
   startDate: string;
   endDate: string;
   daysCount: number;
   reason: string;
+  documentName?: string;
+  documentUrl?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
   approverEmail?: string;
   streakProtected: boolean;

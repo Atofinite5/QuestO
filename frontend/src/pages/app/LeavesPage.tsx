@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { 
-  CalendarOff, Plus, Check, X, ShieldCheck, 
-  Clock, Calendar, User, ArrowRight, AlertCircle, Sparkles 
+import {
+  CalendarOff, Plus, Check, X, ShieldCheck,
+  Clock, Calendar, User, ArrowRight, AlertCircle, Sparkles,
+  ChevronDown, Upload, FileText, Paperclip, ExternalLink, Link2
 } from 'lucide-react';
 import { LeaveRequest } from '../../types';
 import { ApiService, LeaveImpactResult } from '../../services/api';
@@ -12,6 +13,76 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { PERMISSIONS } from '../../lib/permissions';
+
+type LeaveCategoryKey =
+  | 'Exam / Study'
+  | 'Sick'
+  | 'Vacation'
+  | 'Personal'
+  | 'Conference'
+  | 'Emergency'
+  | 'Other';
+
+const LEAVE_CATEGORY_CONFIG: Record<
+  LeaveCategoryKey,
+  {
+    label: string;
+    placeholder: string;
+    docHint: string;
+    presets: string[];
+  }
+> = {
+  'Exam / Study': {
+    label: 'Exam / Study Leave (Streak Protected)',
+    placeholder: 'Specify course/subject exams, dates, and study prep schedule (e.g. End-semester Computer Networks & OS)...',
+    docHint: 'Admit card, hall ticket, or exam timetable PDF/image',
+    presets: ['End-Semester University Exams', 'Mid-Term Lab Practical & Viva', 'Thesis / Capstone Defense'],
+  },
+  Sick: {
+    label: 'Medical & Sick Recovery',
+    placeholder: 'Briefly note recovery window and handover coverage if applicable...',
+    docHint: 'Prescription, diagnostic note, or doctor certificate',
+    presets: ['Fever / Viral Rest & Recovery', 'Scheduled Medical Procedure & Checkup', 'Dental / Outpatient Consultation'],
+  },
+  Vacation: {
+    label: 'Planned Vacation / PTO',
+    placeholder: 'Share travel dates, backup owner for open tasks, and return date...',
+    docHint: 'Flight/travel itinerary or handover doc',
+    presets: ['Planned Family Travel', 'Scheduled Annual Recharge Break', 'Pre-Booked Out-of-Town Trip'],
+  },
+  Personal: {
+    label: 'Personal & Family Commitment',
+    placeholder: 'Provide brief context and whether you will be reachable for urgent escalations...',
+    docHint: 'Supporting travel or official notice',
+    presets: ['Family Ceremony / Celebration', 'Home Relocation & Setup', 'Personal Bank / Legal Appointment'],
+  },
+  Conference: {
+    label: 'Conference, Hackathon & Travel',
+    placeholder: 'Mention event name, city, and any demo/talk schedule...',
+    docHint: 'Event pass, invitation, or finalist confirmation',
+    presets: ['Hackathon Finalist Participation', 'Developer Conference & Workshops', 'University / Industry Symposium'],
+  },
+  Emergency: {
+    label: 'Urgent / Emergency Leave',
+    placeholder: 'Share immediate absence details; team leads will reassign P0 blockers...',
+    docHint: 'Any urgent reference note',
+    presets: ['Urgent Family Medical Situation', 'Unexpected Travel / Weather Disruption', 'Critical Household Emergency'],
+  },
+  Other: {
+    label: 'Other (Specify Custom Reason)',
+    placeholder: 'Describe your leave reason, coverage plan, and expected return date...',
+    docHint: 'Any relevant letter, notice, or PDF',
+    presets: ['Government / Passport Verification', 'Academic / Visa Documentation', 'Community / Volunteer Commitment'],
+  },
+};
+
+const computeInclusiveDays = (start: string, end: string): number => {
+  const s = new Date(start);
+  const e = new Date(end);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 1;
+  const diff = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+  return Math.max(1, diff);
+};
 
 export const LeavesPage: React.FC = () => {
   const { user } = useAuth();
@@ -36,10 +107,41 @@ export const LeavesPage: React.FC = () => {
   const loadLeaves = async () => setLeaves(await ApiService.getLeaves());
 
   // Form state
-  const [leaveType, setLeaveType] = useState<LeaveRequest['leaveType']>('Exam / Study');
+  const [leaveType, setLeaveType] = useState<LeaveCategoryKey>('Exam / Study');
+  const [customCategoryLabel, setCustomCategoryLabel] = useState('');
   const [startDate, setStartDate] = useState('2026-09-28');
   const [endDate, setEndDate] = useState('2026-09-30');
   const [reason, setReason] = useState('');
+  const [docMode, setDocMode] = useState<'upload' | 'link'>('upload');
+  const [documentName, setDocumentName] = useState('');
+  const [documentUrl, setDocumentUrl] = useState('');
+  const [docError, setDocError] = useState<string | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleDocumentFile = (file: File) => {
+    setDocError(null);
+    if (file.size > 2 * 1024 * 1024) {
+      setDocError('File exceeds 2 MB limit. Please upload a smaller PDF/image or attach a Drive link.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDocumentName(file.name);
+      setDocumentUrl(String(reader.result || ''));
+    };
+    reader.onerror = () => setDocError('Failed to read selected document.');
+    reader.readAsDataURL(file);
+  };
+
+  const resetLeaveForm = () => {
+    setLeaveType('Exam / Study');
+    setCustomCategoryLabel('');
+    setReason('');
+    setDocMode('upload');
+    setDocumentName('');
+    setDocumentUrl('');
+    setDocError(null);
+  };
 
   const handleApprove = async (leaveId: string) => {
     const targetLeave = leaves.find(l => l.leaveId === leaveId);
@@ -76,17 +178,27 @@ export const LeavesPage: React.FC = () => {
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reason) return;
+    if (!reason.trim()) return;
+
+    const resolvedCategory =
+      leaveType === 'Other' && customCategoryLabel.trim()
+        ? `Other: ${customCategoryLabel.trim()}`
+        : leaveType;
+    const trimmedDocUrl = documentUrl.trim();
+    const resolvedDocName =
+      documentName.trim() ||
+      (trimmedDocUrl ? 'Supporting Document' : undefined);
 
     const newLeave: LeaveRequest = {
       leaveId: 'LVE-' + Math.floor(1004 + Math.random() * 8000),
       employeeEmail: user?.email || '',
       employeeName: user?.name || 'Team Member',
-      leaveType: leaveType,
+      leaveType: resolvedCategory,
       startDate: startDate,
       endDate: endDate,
-      daysCount: 3,
-      reason: reason,
+      daysCount: computeInclusiveDays(startDate, endDate),
+      reason: reason.trim(),
+      ...(trimmedDocUrl ? { documentUrl: trimmedDocUrl, documentName: resolvedDocName } : {}),
       status: 'Pending',
       streakProtected: false,
       tasksRescheduled: 0,
@@ -105,7 +217,7 @@ export const LeavesPage: React.FC = () => {
     });
     await loadLeaves();
     setShowRequestModal(false);
-    setReason('');
+    resetLeaveForm();
   };
 
   const pendingCount = leaves.filter(l => l.status === 'Pending').length;
@@ -178,14 +290,29 @@ export const LeavesPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="text-xs text-zinc-700 dark:text-zinc-300">
-              <div className="flex items-center gap-4 text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                <span>📅 {item.startDate} to {item.endDate} ({item.daysCount} days)</span>
+            <div className="text-xs text-zinc-700 dark:text-zinc-300 space-y-2">
+              <div className="flex items-center gap-4 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                <span>📅 {item.startDate} to {item.endDate} ({item.daysCount} {item.daysCount === 1 ? 'day' : 'days'})</span>
                 <span>Submitted: {item.submittedAt.substring(0, 10)}</span>
               </div>
               <p className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300">
                 "{item.reason}"
               </p>
+              {item.documentUrl && (
+                <div className="flex items-center">
+                  <a
+                    href={item.documentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download={item.documentUrl.startsWith('data:') ? item.documentName || 'supporting-document' : undefined}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-zinc-700 hover:text-indigo-700 dark:text-zinc-300 dark:hover:text-indigo-300 text-[11px] font-medium transition-colors"
+                  >
+                    <Paperclip className="w-3 h-3" />
+                    <span>{item.documentName || 'View Supporting Document'}</span>
+                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                  </a>
+                </div>
+              )}
             </div>
 
             <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -266,87 +393,255 @@ export const LeavesPage: React.FC = () => {
       </div>
 
       {/* Submit Leave Modal */}
-      {showRequestModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-3">
-              <h3 className="text-base font-bold text-zinc-950 dark:text-white">Submit Leave / Exam PTO</h3>
-              <button onClick={() => setShowRequestModal(false)} className="text-zinc-400 hover:text-zinc-700">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitRequest} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Leave Category</label>
-                <select
-                  value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                >
-                  <option value="Exam / Study">Exam / Study Leave (Streak Protected)</option>
-                  <option value="Vacation">Vacation</option>
-                  <option value="Sick">Sick Leave</option>
-                  <option value="Personal">Personal Leave</option>
-                  <option value="Conference">Conference / Hackathon</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+      {showRequestModal && (() => {
+        const categoryMeta = LEAVE_CATEGORY_CONFIG[leaveType];
+        const totalDays = computeInclusiveDays(startDate, endDate);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+            onClick={() => { setShowRequestModal(false); resetLeaveForm(); }}
+          >
+            <div
+              className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 shrink-0">
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Start Date</label>
-                  <DatePicker
-                    value={startDate}
-                    onChange={setStartDate}
-                    align="left"
-                  />
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">Submit Leave / Exam PTO</h3>
+                  <p className="text-[11px] text-zinc-400">Attach optional proof and clear handover details for fast approval.</p>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">End Date</label>
-                  <DatePicker
-                    value={endDate}
-                    onChange={setEndDate}
-                    align="right"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Reason / Subject Details</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="e.g. End semester exams for Computer Networks & OS..."
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                />
-              </div>
-
-              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>Upon approval, your standup streak is automatically frozen and active task deadlines will be pushed forward.</span>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowRequestModal(false)}
-                  className="px-4 py-2 rounded-full text-xs font-medium text-zinc-500"
+                  onClick={() => { setShowRequestModal(false); resetLeaveForm(); }}
+                  className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90"
-                >
-                  Submit Request
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSubmitRequest} className="p-6 space-y-4 overflow-y-auto flex-1">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    Leave Category
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={leaveType}
+                      onChange={(e) => setLeaveType(e.target.value as LeaveCategoryKey)}
+                      className="w-full appearance-none pl-3.5 pr-9 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 cursor-pointer"
+                    >
+                      {(Object.keys(LEAVE_CATEGORY_CONFIG) as LeaveCategoryKey[]).map((key) => (
+                        <option key={key} value={key}>
+                          {LEAVE_CATEGORY_CONFIG[key].label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                {leaveType === 'Other' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Specify Category / Type <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customCategoryLabel}
+                      onChange={(e) => setCustomCategoryLabel(e.target.value)}
+                      placeholder="e.g. Visa Biometrics, Jury Duty, Home Relocation..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Leave Window
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 tabular-nums">
+                      {totalDays} {totalDays === 1 ? 'day' : 'days'} total
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-medium text-zinc-400 mb-1">Start Date</label>
+                      <DatePicker
+                        value={startDate}
+                        onChange={(next) => {
+                          setStartDate(next);
+                          if (next > endDate) setEndDate(next);
+                        }}
+                        align="left"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-medium text-zinc-400 mb-1">End Date</label>
+                      <DatePicker
+                        value={endDate}
+                        onChange={(next) => setEndDate(next < startDate ? startDate : next)}
+                        align="right"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Reason & Handover Details <span className="text-rose-500">*</span>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {categoryMeta.presets.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          setReason((prev) =>
+                            prev.trim() ? (prev.includes(preset) ? prev : `${prev.trim()} — ${preset}`) : preset
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-full bg-zinc-100/80 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-[11px] font-medium text-zinc-600 hover:text-indigo-700 dark:text-zinc-300 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+                      >
+                        + {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder={categoryMeta.placeholder}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs leading-relaxed placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 resize-y"
+                  />
+                </div>
+
+                {/* Optional Supporting Document */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                      <Paperclip className="w-3 h-3" />
+                      <span>Supporting Document</span>
+                      <span className="font-normal lowercase text-zinc-400">(optional)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocMode((m) => (m === 'upload' ? 'link' : 'upload'));
+                        setDocumentName('');
+                        setDocumentUrl('');
+                        setDocError(null);
+                      }}
+                      className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {docMode === 'upload' ? 'Paste URL instead' : 'Upload file instead'}
+                    </button>
+                  </div>
+
+                  <input
+                    ref={docInputRef}
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,application/pdf,image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) handleDocumentFile(f);
+                    }}
+                    className="hidden"
+                  />
+
+                  {docMode === 'upload' ? (
+                    documentUrl ? (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileText className="w-4 h-4 text-emerald-500 shrink-0" />
+                          <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                            {documentName}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { setDocumentName(''); setDocumentUrl(''); }}
+                          className="p-1 rounded-full text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          aria-label="Remove document"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => docInputRef.current?.click()}
+                        className="w-full rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 hover:border-indigo-400 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer text-left"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                            <Upload className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                              Attach {categoryMeta.docHint}
+                            </p>
+                            <p className="text-[10px] text-zinc-400 truncate">
+                              PDF, PNG, JPG, or DOCX up to 2 MB
+                            </p>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 shrink-0">
+                          Browse
+                        </span>
+                      </button>
+                    )
+                  ) : (
+                    <div className="relative">
+                      <Link2 className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="url"
+                        value={documentUrl}
+                        onChange={(e) => {
+                          setDocumentUrl(e.target.value);
+                          setDocumentName('External Supporting Link');
+                        }}
+                        placeholder="https://drive.google.com/... (admit card, medical note, pass)"
+                        className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                      />
+                    </div>
+                  )}
+
+                  {docError && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">{docError}</p>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>Upon approval, your standup streak is automatically frozen and active task deadlines will be pushed forward.</span>
+                </div>
+
+                <div className="pt-2 flex items-center justify-end gap-2 border-t border-zinc-100 dark:border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => { setShowRequestModal(false); resetLeaveForm(); }}
+                    className="px-4 py-2 rounded-full text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  >
+                    Submit Request
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

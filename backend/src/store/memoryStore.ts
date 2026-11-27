@@ -34,11 +34,13 @@ export interface LeaveRecord {
   leaveId: string;
   employeeEmail: string;
   employeeName: string;
-  leaveType: 'Exam / Study' | 'Sick' | 'Personal' | 'Emergency' | 'Vacation';
+  leaveType: string;
   startDate: string;
   endDate: string;
   daysCount: number;
   reason: string;
+  documentName?: string;
+  documentUrl?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
   approverEmail?: string;
   streakProtected: boolean;

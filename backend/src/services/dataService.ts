@@ -146,6 +146,8 @@ const mapLeaveFromDb = (r: any): LeaveRecord => ({
   endDate: r.end_date,
   daysCount: r.days_count,
   reason: r.reason,
+  documentName: r.document_name ?? undefined,
+  documentUrl: r.document_url ?? undefined,
   status: r.status,
   approverEmail: r.approver_email ?? undefined,
   streakProtected: Boolean(r.streak_protected),
@@ -153,7 +155,7 @@ const mapLeaveFromDb = (r: any): LeaveRecord => ({
   submittedAt: r.submitted_at,
 });
 
-const mapLeaveToDb = (l: LeaveRecord) => ({
+const mapLeaveToDb = (l: LeaveRecord, includeDocumentCols = true) => ({
   leave_id: l.leaveId,
   employee_email: l.employeeEmail,
   employee_name: l.employeeName,
@@ -162,6 +164,12 @@ const mapLeaveToDb = (l: LeaveRecord) => ({
   end_date: l.endDate,
   days_count: l.daysCount,
   reason: l.reason,
+  ...(includeDocumentCols
+    ? {
+        document_name: l.documentName ?? null,
+        document_url: l.documentUrl ?? null,
+      }
+    : {}),
   status: l.status,
   approver_email: l.approverEmail ?? null,
   streak_protected: l.streakProtected,
@@ -460,7 +468,7 @@ export class DataService {
         if (data.length > 0) return data.map(mapLeaveFromDb);
         if (!seededTables.has('leaves') && store.leaves.length > 0) {
           seededTables.add('leaves');
-          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map(mapLeaveToDb)));
+          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map((l) => mapLeaveToDb(l))));
         }
       }
     }
@@ -470,7 +478,12 @@ export class DataService {
   public static async createLeave(leave: LeaveRecord): Promise<void> {
     store.leaves.unshift(leave);
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-leave', sb.from('leaves').upsert(mapLeaveToDb(leave)));
+    if (sb) {
+      const { error } = await sb.from('leaves').upsert(mapLeaveToDb(leave, true));
+      if (error) {
+        await execDbWrite('upsert-leave-compat', sb.from('leaves').upsert(mapLeaveToDb(leave, false)));
+      }
+    }
   }
 
   public static async updateLeaveStatus(
