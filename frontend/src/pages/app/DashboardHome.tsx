@@ -591,8 +591,8 @@ export const DashboardHome: React.FC = () => {
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3.5">
-                          <span className="inline-flex items-center gap-1.5">
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             <span className={`w-6 h-6 rounded-full ring-1 flex items-center justify-center text-[10px] font-semibold shrink-0 ${avatarTone}`}>
                               {task.assignee.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
                             </span>
@@ -601,9 +601,9 @@ export const DashboardHome: React.FC = () => {
                             </span>
                           </span>
                         </td>
-                        <td className="px-3 py-3.5">
+                        <td className="px-3 py-3.5 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                               task.priority === 'P0 - Blocker'
                                 ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
                                 : task.priority === 'P1 - High'
@@ -616,26 +616,26 @@ export const DashboardHome: React.FC = () => {
                             {task.priority.split(' - ')[0]}
                           </span>
                         </td>
-                        <td className="px-3 py-3.5">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium ${stageMeta?.pillCls || ''}`}>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-medium ${stageMeta?.pillCls || ''}`}>
                             {task.status}
                           </span>
                         </td>
                         <td className="px-3 py-3.5 text-[11px] text-zinc-400 tabular-nums whitespace-nowrap">
                           {task.deadline ? task.deadline.split(' ')[0] : '—'}
                         </td>
-                        <td className="px-5 py-3.5 text-right">
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           {transition ? (
                             <button
                               type="button"
                               disabled={advancingTaskId === task.taskId}
                               onClick={(e) => void handleAdvanceTask(e, task)}
-                              className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-indigo-600 hover:text-white dark:bg-zinc-800 dark:hover:bg-indigo-500 text-zinc-700 dark:text-zinc-200 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-indigo-600 hover:text-white dark:bg-zinc-800 dark:hover:bg-indigo-500 text-zinc-700 dark:text-zinc-200 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                             >
                               {advancingTaskId === task.taskId ? '...' : `→ ${transition.label}`}
                             </button>
                           ) : (
-                            <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">Shipped</span>
+                            <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">Shipped</span>
                           )}
                         </td>
                       </tr>
