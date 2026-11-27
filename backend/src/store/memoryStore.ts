@@ -86,6 +86,23 @@ export interface OrganizationRecord {
   region: string;
 }
 
+export interface SecurityAuditRecord {
+  id: string;
+  createdAt: string;
+  category: 'AUTH' | 'SECURITY';
+  action: string;
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  actorEmail: string;
+  actorName: string;
+  actorRole: string;
+  companyId: string;
+  route: string;
+  method: string;
+  ipAddress: string;
+  userAgent: string;
+  metadata?: Record<string, unknown>;
+}
+
 export const store = {
   eods: [
     {
@@ -175,4 +192,6 @@ export const store = {
     { id: 'org-acme-corp', name: 'Acme Systems Corp', slug: 'acme-systems', status: 'ACTIVE', plan: 'Growth Scale', currency: 'USD', memberCount: 8, aiTokensUsed: '342,100', createdAt: '2026-10-02', region: 'us-east-1' },
     { id: 'org-vertex-labs', name: 'Vertex Robotics Labs', slug: 'vertex-robotics', status: 'PROVISIONING', plan: 'Enterprise 2.0', currency: 'USD', memberCount: 15, aiTokensUsed: '84,000', createdAt: '2026-11-20', region: 'eu-central-1' },
   ] as OrganizationRecord[],
+
+  securityLogs: [] as SecurityAuditRecord[],
 };

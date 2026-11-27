@@ -306,7 +306,7 @@ interface PlatformAuditEntry {
   id: string;
   timestamp: string;
   actor: string;
-  category: 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  category: 'AUTH' | 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
   severity: 'INFO' | 'WARN' | 'CRITICAL';
   action: string;
   target: string;
@@ -413,14 +413,92 @@ app.patch('/api/orgs/:id', async (req, res) => {
   res.json({ status: 'success', org: updated });
 });
 
+app.post('/api/security/events', express.text({ type: 'text/plain', limit: '64kb' }), async (req, res) => {
+  let body: Record<string, any> = {};
+  if (typeof req.body === 'string') {
+    try {
+      body = JSON.parse(req.body);
+    } catch {
+      body = {};
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    body = req.body;
+  }
+
+  const action = String(body.action || '').trim();
+  if (!action) {
+    return res.status(400).json({ status: 'error', message: 'action is required' });
+  }
+
+  const forwarded = req.headers['x-forwarded-for'];
+  const rawIp = Array.isArray(forwarded)
+    ? forwarded[0]
+    : typeof forwarded === 'string'
+    ? forwarded.split(',')[0]
+    : req.socket.remoteAddress || '';
+
+  const category = body.category === 'AUTH' ? 'AUTH' : 'SECURITY';
+  const severity =
+    body.severity === 'CRITICAL' || body.severity === 'WARN' ? body.severity : 'INFO';
+
+  const record = {
+    id: `sec-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    createdAt: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    category: category as 'AUTH' | 'SECURITY',
+    action,
+    severity: severity as 'INFO' | 'WARN' | 'CRITICAL',
+    actorEmail: String(body.actorEmail || 'anonymous@visitor'),
+    actorName: String(body.actorName || 'Visitor'),
+    actorRole: String(body.actorRole || 'ANON'),
+    companyId: String(body.companyId || ''),
+    route: String(body.route || '/'),
+    method: String(body.method || 'client-event'),
+    ipAddress: String(rawIp).replace('::ffff:', '').trim(),
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+    metadata:
+      body.metadata && typeof body.metadata === 'object'
+        ? (body.metadata as Record<string, unknown>)
+        : {},
+  };
+
+  await DataService.recordSecurityEvent(record);
+  res.status(201).json({ status: 'success', event: record });
+});
+
+app.get('/api/security/events', async (_req, res) => {
+  const events = await DataService.getSecurityEvents(150);
+  res.json({ status: 'success', events });
+});
+
 app.get('/api/platform/audit', async (_req, res) => {
-  const [orgs, eods, leaves, applicants, tasks] = await Promise.all([
+  const [orgs, eods, leaves, applicants, tasks, securityEvents] = await Promise.all([
     DataService.getOrgs(),
     DataService.getEods(),
     DataService.getLeaves(),
     DataService.getApplicants(),
     DataService.getTasks(),
+    DataService.getSecurityEvents(150),
   ]);
+
+  const mappedSecurity: PlatformAuditEntry[] = securityEvents.map((ev) => ({
+    id: ev.id,
+    timestamp: ev.createdAt,
+    actor: ev.actorEmail || ev.actorName || 'anonymous@visitor',
+    category: ev.category,
+    severity: ev.severity,
+    action: ev.action,
+    target: `${ev.actorName || 'Visitor'} (${ev.actorRole || 'ANON'}) · ${ev.route}`,
+    region: ev.ipAddress || 'client',
+    outcome: ev.category === 'AUTH' ? 'RECORDED' : 'FLAGGED',
+    metadata: {
+      method: ev.method,
+      companyId: ev.companyId,
+      route: ev.route,
+      ipAddress: ev.ipAddress,
+      userAgent: ev.userAgent,
+      ...(ev.metadata || {}),
+    },
+  }));
 
   const dbEvents: PlatformAuditEntry[] = [
     ...orgs.map((o) => ({
@@ -501,7 +579,7 @@ app.get('/api/platform/audit', async (_req, res) => {
       })),
   ];
 
-  const events = [...runtimeAuditEvents, ...dbEvents].sort((a, b) =>
+  const events = [...runtimeAuditEvents, ...mappedSecurity, ...dbEvents].sort((a, b) =>
     b.timestamp.localeCompare(a.timestamp)
   );
 

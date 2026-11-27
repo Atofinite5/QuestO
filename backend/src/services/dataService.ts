@@ -8,6 +8,7 @@ import {
   MeetingRecord,
   ApplicantRecord,
   OrganizationRecord,
+  SecurityAuditRecord,
 } from '../store/memoryStore.js';
 
 let cachedClient: SupabaseClient | null = null;
@@ -251,6 +252,40 @@ const mapOrgToDb = (o: OrganizationRecord) => ({
   ai_tokens_used: o.aiTokensUsed,
   created_at: o.createdAt,
   region: o.region,
+});
+
+const mapSecurityFromDb = (r: any): SecurityAuditRecord => ({
+  id: r.id,
+  createdAt: r.created_at,
+  category: r.category === 'AUTH' ? 'AUTH' : 'SECURITY',
+  action: r.action,
+  severity: r.severity === 'CRITICAL' || r.severity === 'WARN' ? r.severity : 'INFO',
+  actorEmail: r.actor_email || '',
+  actorName: r.actor_name || '',
+  actorRole: r.actor_role || '',
+  companyId: r.company_id || '',
+  route: r.route || '',
+  method: r.method || '',
+  ipAddress: r.ip_address || '',
+  userAgent: r.user_agent || '',
+  metadata: r.metadata && typeof r.metadata === 'object' ? r.metadata : undefined,
+});
+
+const mapSecurityToDb = (s: SecurityAuditRecord) => ({
+  id: s.id,
+  created_at: s.createdAt,
+  category: s.category,
+  action: s.action,
+  severity: s.severity,
+  actor_email: s.actorEmail,
+  actor_name: s.actorName,
+  actor_role: s.actorRole,
+  company_id: s.companyId,
+  route: s.route,
+  method: s.method,
+  ip_address: s.ipAddress,
+  user_agent: s.userAgent,
+  metadata: s.metadata || {},
 });
 
 const seededTables = new Set<string>();
@@ -607,5 +642,34 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) await execDbWrite('update-org', sb.from('organizations').upsert(mapOrgToDb(target)));
     return target;
+  }
+
+  // ── Security & Login Audit Logs ──
+  public static async recordSecurityEvent(record: SecurityAuditRecord): Promise<void> {
+    store.securityLogs.unshift(record);
+    if (store.securityLogs.length > 250) store.securityLogs.pop();
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      await execDbWrite(
+        'insert-security-audit',
+        sb.from('security_audit_logs').upsert(mapSecurityToDb(record))
+      );
+    }
+  }
+
+  public static async getSecurityEvents(limit = 150): Promise<SecurityAuditRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('security_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (!error && data) {
+        return data.map(mapSecurityFromDb);
+      }
+    }
+    return store.securityLogs.slice(0, limit);
   }
 }

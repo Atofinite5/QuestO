@@ -663,8 +663,57 @@ export const PlatformAdminPage: React.FC = () => {
         )}
 
         {/* ═══ TAB 3: PLATFORM AUDIT LOG (Live Searchable, Filterable & Exportable Stream) ═══ */}
-        {activeTab === 'audit' && (
+        {activeTab === 'audit' && (() => {
+          const authEventsCount = auditLogs.filter((e) => e.category === 'AUTH').length;
+          const captureAlertsCount = auditLogs.filter(
+            (e) =>
+              e.action.includes('SCREENSHOT') ||
+              e.action.includes('SCREEN_CAPTURE') ||
+              e.action.includes('PRINT')
+          ).length;
+          const distinctSignedInUsers = new Set(
+            auditLogs.filter((e) => e.category === 'AUTH').map((e) => e.actor)
+          ).size;
+
+          return (
           <div className="space-y-4">
+            {/* Security Telemetry Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-medium text-zinc-500">Login & Session Records</span>
+                  <p className="text-xl font-semibold text-zinc-950 dark:text-white tabular-nums mt-0.5">
+                    {authEventsCount}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-medium">
+                  {distinctSignedInUsers} {distinctSignedInUsers === 1 ? 'identity' : 'identities'}
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-medium text-zinc-500">Screen Capture / Print Alerts</span>
+                  <p className={`text-xl font-semibold tabular-nums mt-0.5 ${captureAlertsCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-950 dark:text-white'}`}>
+                    {captureAlertsCount}
+                  </p>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${captureAlertsCount > 0 ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'}`}>
+                  {captureAlertsCount > 0 ? 'Flagged' : 'Clean'}
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-medium text-zinc-500">Browser Capture Telemetry</span>
+                  <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
+                    Active across all routes
+                  </p>
+                </div>
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+              </div>
+            </div>
+
             {/* Controls Bar */}
             <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -679,7 +728,7 @@ export const PlatformAdminPage: React.FC = () => {
                   />
                 </div>
 
-                {(['ALL', 'TENANT', 'SECURITY', 'STANDUP', 'LEAVE', 'HIRING', 'TASK'] as const).map((cat) => (
+                {(['ALL', 'AUTH', 'SECURITY', 'TENANT', 'STANDUP', 'LEAVE', 'HIRING', 'TASK'] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -821,7 +870,8 @@ export const PlatformAdminPage: React.FC = () => {
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Provision Tenant Modal */}

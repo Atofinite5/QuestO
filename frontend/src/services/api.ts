@@ -75,12 +75,25 @@ export interface PlatformAuditEvent {
   id: string;
   timestamp: string;
   actor: string;
-  category: 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  category: 'AUTH' | 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
   severity: 'INFO' | 'WARN' | 'CRITICAL';
   action: string;
   target: string;
   region: string;
   outcome: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SecurityEventInput {
+  category: 'AUTH' | 'SECURITY';
+  action: string;
+  severity?: 'INFO' | 'WARN' | 'CRITICAL';
+  actorEmail?: string;
+  actorName?: string;
+  actorRole?: string;
+  companyId?: string;
+  route?: string;
+  method?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -755,12 +768,43 @@ export class ApiService {
     return remote?.org || updatedList.find((o) => o.id === orgId) || null;
   }
 
+  public static async recordSecurityEvent(event: SecurityEventInput): Promise<void> {
+    try {
+      const payload = JSON.stringify({
+        ...event,
+        route: event.route || (typeof window !== 'undefined' ? window.location.pathname : '/'),
+        metadata: {
+          ...(event.metadata || {}),
+          platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+          viewport:
+            typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown',
+        },
+      });
+      await fetch(`${this.API_BASE_URL}/api/security/events`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      });
+    } catch {
+      // Security telemetry must never block UI flows if offline
+    }
+  }
+
   public static async getPlatformAuditLogs(): Promise<PlatformAuditEvent[]> {
-    const remote = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
+    const first = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
       '/api/platform/audit'
     );
-    if (remote?.status === 'success' && Array.isArray(remote.events)) {
-      return remote.events;
+    if (first?.status === 'success' && Array.isArray(first.events)) {
+      return first.events;
+    }
+    // Retry once cleanly in case backend hot-reload was briefly mid-restart
+    await new Promise((r) => setTimeout(r, 600));
+    const retry = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
+      '/api/platform/audit'
+    );
+    if (retry?.status === 'success' && Array.isArray(retry.events)) {
+      return retry.events;
     }
     return [];
   }

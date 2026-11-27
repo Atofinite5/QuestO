@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { User, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { ApiService } from '../services/api';
 
 export interface DevAccount {
   id: string;
@@ -267,12 +268,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  const recordAuthAudit = (u: User, action: string, method: string, previousEmail?: string) => {
+    void ApiService.recordSecurityEvent({
+      category: 'AUTH',
+      action,
+      severity: 'INFO',
+      actorEmail: u.email,
+      actorName: u.name,
+      actorRole: u.role,
+      companyId: u.companyId,
+      method,
+      metadata: previousEmail ? { switchedFrom: previousEmail } : { companyName: u.companyName },
+    });
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    if (typeof window === 'undefined') return;
+    const sessionKey = `questo_session_logged_${user.email}_${user.role}`;
+    if (!sessionStorage.getItem(sessionKey)) {
+      sessionStorage.setItem(sessionKey, '1');
+      recordAuthAudit(user, 'SESSION_ACTIVE', 'session-restore');
+    }
+  }, [user?.email, user?.role]);
+
   const loginAsDevUser = async (account: DevAccount) => {
+    const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
     setUser(devUser);
     if (typeof window !== 'undefined') {
       localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
+      sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
     }
+    recordAuthAudit(
+      devUser,
+      prevUser ? 'ROLE_SWITCH' : 'USER_LOGIN',
+      prevUser ? 'role-switcher' : 'dev-persona',
+      prevUser?.email
+    );
     return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
   };
 
@@ -309,7 +342,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(loaded);
         if (typeof window !== 'undefined') {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+          sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
         }
+        recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
         return { success: true, message: 'Signed in successfully.' };
       } catch (provisioningError) {
         await supabase.auth.signOut();
@@ -327,6 +362,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    if (user) {
+      recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
+    }
     if (typeof window !== 'undefined') {
       localStorage.removeItem(DEMO_USER_STORAGE_KEY);
     }
