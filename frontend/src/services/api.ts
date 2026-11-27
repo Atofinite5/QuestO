@@ -71,11 +71,36 @@ export interface TenantOrgItem {
   region: string;
 }
 
+export interface AgentMetric {
+  label: string;
+  value: string;
+  tone: 'neutral' | 'emerald' | 'amber' | 'rose' | 'indigo';
+}
+
+export interface AgentInsight {
+  tag: 'BLOCKER' | 'VELOCITY' | 'CAPACITY' | 'HIRING' | 'MEETING' | 'STREAK';
+  text: string;
+}
+
+export interface AgentProposedAction {
+  id: string;
+  type: 'acknowledge_blocker' | 'approve_leave' | 'reassign_task' | 'move_task';
+  label: string;
+  description: string;
+  impactNote: string;
+  payload: Record<string, string>;
+}
+
 export interface AgentResponse {
   provider?: string;
+  severity?: 'critical' | 'attention' | 'healthy';
   title: string;
   summary: string;
+  metrics?: AgentMetric[];
+  insights?: AgentInsight[];
   highlights: string[];
+  proposedActions?: AgentProposedAction[];
+  followUps?: string[];
   recommendedRoute: string;
   recommendedLabel: string;
 }
@@ -700,10 +725,26 @@ export class ApiService {
     return this.requestBackend<AiStatus>('/api/ai/status');
   }
 
-  public static async runAgentPrompt(prompt: string, role?: string): Promise<AgentResponse> {
+  public static async runAgentPrompt(
+    prompt: string,
+    context?:
+      | string
+      | {
+          role?: string;
+          userName?: string;
+          userEmail?: string;
+          currentRoute?: string;
+          history?: Array<{ prompt: string; title: string; summary: string }>;
+        }
+  ): Promise<AgentResponse> {
+    const bodyPayload =
+      typeof context === 'string'
+        ? { prompt, role: context }
+        : { prompt, ...(context || {}) };
+
     const remote = await this.requestBackend<AgentResponse & { status: string }>('/api/ai/agent', {
       method: 'POST',
-      body: JSON.stringify({ prompt, role }),
+      body: JSON.stringify(bodyPayload),
       signal: AbortSignal.timeout(35000),
     });
     if (remote && remote.summary) {
@@ -711,11 +752,39 @@ export class ApiService {
     }
     return {
       provider: 'local-fallback',
+      severity: 'attention',
       title: 'Questo Sentinel Local Brief',
-      summary: 'Backend microservice is offline; showing local summary. Start `backend` on port 4000 for live workspace aggregation.',
-      highlights: ['Run `cd backend && bun run dev` to connect live telemetry.'],
+      summary: 'Backend microservice is unreachable; verify backend health before running automated operations.',
+      highlights: ['Ensure the backend microservice is running to inspect live telemetry & execute actions.'],
       recommendedRoute: '/app/standups',
       recommendedLabel: 'Open Daily Standups',
+    };
+  }
+
+  public static async executeAgentAction(payload: {
+    actionType: AgentProposedAction['type'];
+    role?: string;
+    actorEmail?: string;
+    payload: Record<string, string>;
+  }): Promise<{ status: string; message: string; executedAt?: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/agent/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      message?: string;
+      executedAt?: string;
+    };
+    if (!res.ok || json.status !== 'success') {
+      throw new Error(json.message || `Action failed (HTTP ${res.status})`);
+    }
+    return {
+      status: json.status,
+      message: json.message || 'Action completed',
+      executedAt: json.executedAt,
     };
   }
 
