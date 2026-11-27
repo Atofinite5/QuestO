@@ -73,6 +73,15 @@ export interface TeamMember {
   status: 'Active' | 'On Leave' | 'Offline';
 }
 
+export type ApplicantStage =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived';
+
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+
 export interface ApplicantItem {
   appId: string;
   name: string;
@@ -80,7 +89,7 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }

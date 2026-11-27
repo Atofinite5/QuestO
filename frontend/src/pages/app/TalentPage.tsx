@@ -1,26 +1,120 @@
 /**
  * Questo — Talent Acquisition Pipeline
- * Design: Salesforce CRM Deal Board × Greenhouse ATS × Lever
- * Column-stage funnel, conversion metrics, time-in-stage, offer velocity
+ * Design: Apple × Airbnb × Greenhouse ATS Pipeline
+ * 5-stage recruiting funnel, calendar date filtering, relevant sorting, & dossier scoring
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import {
   UserPlus, Search, Mail, Phone, Briefcase, Award,
-  TrendingUp, Clock, CheckCircle2, XCircle, ChevronRight,
+  Clock, CheckCircle2, XCircle, ChevronRight,
   Users, Target, ArrowUpRight, LayoutGrid, List, ExternalLink,
-  Filter, MoreHorizontal, Star, AlertCircle, AlertTriangle, Sparkles,
+  Filter, Star, AlertCircle, AlertTriangle, Sparkles,
   Upload, FileText, X, ChevronDown, Loader2, MapPin,
-  Copy, Check, RotateCcw, ShieldCheck
+  Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight
 } from 'lucide-react';
-import { ApiService, ApplicantItem, CandidateScreeningResult, ParsedResumeResult } from '../../services/api';
+import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
+import { DatePicker } from '../../components/ui/DatePicker';
 
-/* ─── types ──────────────────────────────────────────────── */
-type Stage = 'Pending' | 'Selected' | 'Rejected';
+/* ─── 5-Stage ATS Pipeline Model ──────────────────────────── */
 type ViewMode = 'pipeline' | 'table';
+type SortOption = 'newest' | 'oldest' | 'stage' | 'skills' | 'name';
+
+const PIPELINE_STAGES: ReadonlyArray<{
+  id: ApplicantStage;
+  label: string;
+  shortLabel: string;
+  dotColor: string;
+  pillClass: string;
+  emptyLabel: string;
+}> = [
+  {
+    id: 'Application Received',
+    label: 'Application Received',
+    shortLabel: 'Received',
+    dotColor: 'bg-sky-500',
+    pillClass: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300',
+    emptyLabel: 'No newly received applications',
+  },
+  {
+    id: 'Application Reviewed',
+    label: 'Application Reviewed',
+    shortLabel: 'Reviewed',
+    dotColor: 'bg-indigo-500',
+    pillClass: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
+    emptyLabel: 'No screened applications yet',
+  },
+  {
+    id: 'Under Review',
+    label: 'Under Review',
+    shortLabel: 'Under Review',
+    dotColor: 'bg-amber-400',
+    pillClass: 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300',
+    emptyLabel: 'No candidates in interview loop',
+  },
+  {
+    id: 'Offer Extended',
+    label: 'Offer Extended',
+    shortLabel: 'Offer Extended',
+    dotColor: 'bg-emerald-500',
+    pillClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+    emptyLabel: 'No offers extended yet',
+  },
+  {
+    id: 'Archived',
+    label: 'Archived',
+    shortLabel: 'Archived',
+    dotColor: 'bg-zinc-400',
+    pillClass: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400',
+    emptyLabel: 'No archived candidates',
+  },
+];
+
+const STAGE_INDEX_MAP: Record<ApplicantStage, number> = {
+  'Application Received': 0,
+  'Application Reviewed': 1,
+  'Under Review': 2,
+  'Offer Extended': 3,
+  'Archived': 4,
+};
+
+const normalizeApplicantStage = (decision?: string): ApplicantStage => {
+  if (decision === 'Application Received') return 'Application Received';
+  if (decision === 'Application Reviewed') return 'Application Reviewed';
+  if (decision === 'Under Review' || decision === 'Pending') return 'Under Review';
+  if (decision === 'Offer Extended' || decision === 'Selected') return 'Offer Extended';
+  if (decision === 'Archived' || decision === 'Rejected') return 'Archived';
+  return 'Application Received';
+};
+
+const getNextStage = (stage: ApplicantStage): ApplicantStage | null => {
+  if (stage === 'Application Received') return 'Application Reviewed';
+  if (stage === 'Application Reviewed') return 'Under Review';
+  if (stage === 'Under Review') return 'Offer Extended';
+  return null;
+};
+
+const getStageMeta = (stage: ApplicantStage) =>
+  PIPELINE_STAGES.find((s) => s.id === stage) || PIPELINE_STAGES[0];
+
+const getIsoDateOnly = (timestamp?: string): string => {
+  if (!timestamp) return '';
+  const match = String(timestamp).match(/\d{4}-\d{2}-\d{2}/);
+  if (match) return match[0];
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
+};
+
+const formatAppliedDate = (timestamp?: string): string => {
+  if (!timestamp) return '—';
+  const d = new Date(timestamp.includes(' ') ? timestamp.replace(' ', 'T') : timestamp);
+  if (Number.isNaN(d.getTime())) return getIsoDateOnly(timestamp) || '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
 
 /* ─── Subtle deterministic human avatar tones ────────────── */
 const AVATAR_TONES = [
@@ -39,33 +133,6 @@ const getAvatarTone = (seed: string) => {
   return AVATAR_TONES[hash % AVATAR_TONES.length];
 };
 
-/* ─── Apple Bento Metric Card ────────────────────────────── */
-const MetricChip: React.FC<{
-  label: string;
-  value: string | number;
-  sub?: string;
-  dotColor?: string;
-}> = ({ label, value, sub, dotColor = 'bg-zinc-400' }) => (
-  <div className="rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200/75 dark:border-zinc-800 px-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.08)] transition-shadow duration-200 flex flex-col justify-between min-w-[140px]">
-    <div className="flex items-center justify-between gap-2 mb-2">
-      <span className="text-[11px] font-medium tracking-tight text-zinc-500 dark:text-zinc-400">
-        {label}
-      </span>
-      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
-    </div>
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-[26px] leading-none font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
-        {value}
-      </span>
-      {sub && (
-        <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
-          {sub}
-        </span>
-      )}
-    </div>
-  </div>
-);
-
 /* ─── Stage column header ─────────────────────────────────── */
 const StageHeader: React.FC<{
   label: string;
@@ -73,29 +140,31 @@ const StageHeader: React.FC<{
   meta?: string;
   dotColor: string;
 }> = ({ label, count, meta, dotColor }) => (
-  <div className="px-2 pt-1 pb-3 flex items-center justify-between gap-2">
-    <div className="flex items-center gap-2">
-      <span className={`w-2 h-2 rounded-full ${dotColor}`} />
-      <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+  <div className="px-1.5 pt-1 pb-3 flex items-center justify-between gap-2">
+    <div className="flex items-center gap-2 min-w-0">
+      <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+      <h2 className="text-[12.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
         {label}
       </h2>
-      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-white dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-[11px] font-semibold tabular-nums text-zinc-600 dark:text-zinc-300 shadow-[0_1px_1px_rgba(0,0,0,0.02)]">
+      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-white dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-[10.5px] font-semibold tabular-nums text-zinc-600 dark:text-zinc-300 shadow-[0_1px_1px_rgba(0,0,0,0.02)] shrink-0">
         {count}
       </span>
     </div>
     {meta && (
-      <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 tabular-nums">
+      <span className="text-[10.5px] font-medium text-zinc-400 dark:text-zinc-500 tabular-nums shrink-0">
         {meta}
       </span>
     )}
   </div>
 );
 
-/* ─── Candidate card (Airbnb Tactile Card) ───────────────── */
+/* ─── Candidate card (Apple × Airbnb Tactile Card) ────────── */
 const CandidateCard: React.FC<{
   applicant: ApplicantItem;
+  canDecide: boolean;
   onClick: () => void;
-}> = ({ applicant, onClick }) => {
+  onAdvanceStage?: (nextStage: ApplicantStage) => void;
+}> = ({ applicant, canDecide, onClick, onAdvanceStage }) => {
   const initials = applicant.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
   const parsedTime = new Date(applicant.timestamp).getTime();
   const daysAgo = Number.isNaN(parsedTime) ? 0 : Math.max(0, Math.floor((Date.now() - parsedTime) / 86400000));
@@ -104,79 +173,109 @@ const CandidateCard: React.FC<{
     .map(s => s.trim())
     .filter(Boolean);
   const avatarTone = getAvatarTone(applicant.email || applicant.name);
+  const stage = normalizeApplicantStage(applicant.decision);
+  const stageMeta = getStageMeta(stage);
+  const nextStage = getNextStage(stage);
+  const appliedShort = formatAppliedDate(applicant.timestamp);
 
   return (
     <div
       onClick={onClick}
-      className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:shadow-[0_12px_28px_-12px_rgba(0,0,0,0.12)] hover:-translate-y-[1px] transition-all duration-200 cursor-pointer group p-4 space-y-3"
+      className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:shadow-[0_12px_28px_-14px_rgba(0,0,0,0.14)] hover:-translate-y-[1px] transition-all duration-200 cursor-pointer group p-4 space-y-3"
     >
-      {/* Avatar + Name */}
+      {/* Identity Header */}
       <div className="flex items-start gap-3">
-        <div className={`w-10 h-10 rounded-full ring-1 flex items-center justify-center text-xs font-semibold tracking-tight shrink-0 ${avatarTone}`}>
+        <div className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center text-[11px] font-semibold tracking-tight shrink-0 ${avatarTone}`}>
           {initials}
         </div>
-        <div className="flex-1 min-w-0 pt-0.5">
-          <p className="text-[14px] font-semibold tracking-[-0.01em] text-zinc-950 dark:text-white leading-snug truncate">
-            {applicant.name}
-          </p>
-          <p className="text-[12px] text-zinc-400 dark:text-zinc-500 truncate">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-zinc-950 dark:text-white leading-snug truncate">
+              {applicant.name}
+            </p>
+            <span className="text-[10px] font-mono text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+              {applicant.appId}
+            </span>
+          </div>
+          <p className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
             {applicant.email}
           </p>
         </div>
-        <div className="w-6 h-6 rounded-full flex items-center justify-center text-zinc-300 dark:text-zinc-600 group-hover:bg-zinc-100 dark:group-hover:bg-zinc-800 group-hover:text-zinc-700 dark:group-hover:text-zinc-200 transition-colors shrink-0">
-          <ChevronRight className="w-3.5 h-3.5" />
-        </div>
       </div>
 
-      {/* Role */}
-      <div className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
-        <Briefcase className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-        <span className="truncate">{applicant.role}</span>
+      {/* Role + Applied Date Chip */}
+      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+        <div className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 min-w-0">
+          <Briefcase className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          <span className="truncate">{applicant.role}</span>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/70 text-[10px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+          {appliedShort}
+        </span>
       </div>
 
       {/* Skills */}
       {skillTags.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1">
           {skillTags.slice(0, 3).map(s => (
             <span
               key={s}
-              className="px-2.5 py-0.5 bg-zinc-100/90 dark:bg-zinc-800/90 text-zinc-600 dark:text-zinc-300 rounded-full text-[11px] font-medium"
+              className="px-2 py-0.5 bg-zinc-100/85 dark:bg-zinc-800/90 text-zinc-600 dark:text-zinc-300 rounded-full text-[10.5px] font-medium"
             >
               {s}
             </span>
           ))}
           {skillTags.length > 3 && (
-            <span className="px-2 py-0.5 bg-zinc-50 dark:bg-zinc-800/50 text-zinc-400 rounded-full text-[11px] font-medium tabular-nums">
+            <span className="px-2 py-0.5 bg-zinc-50 dark:bg-zinc-800/50 text-zinc-400 rounded-full text-[10.5px] font-medium tabular-nums">
               +{skillTags.length - 3}
             </span>
           )}
         </div>
       )}
 
-      {/* Subtle Note Preview */}
+      {/* Editorial Recruiter Highlight */}
       {applicant.feedback && (
-        <p className="text-[11px] text-zinc-400 dark:text-zinc-500 line-clamp-1 leading-relaxed">
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-relaxed border-l-2 border-zinc-200 dark:border-zinc-700 pl-2.5">
           {applicant.feedback}
         </p>
       )}
 
-      {/* Footer */}
-      <div className="flex items-center justify-between pt-2.5 border-t border-zinc-100/90 dark:border-zinc-800/80">
-        <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums">
-          <Clock className="w-3 h-3" />
-          <span>{daysAgo === 0 ? 'Today' : `${daysAgo}d ago`}</span>
+      {/* Interactive Footer */}
+      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-100/90 dark:border-zinc-800/80">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1 text-[10.5px] text-zinc-400 tabular-nums shrink-0">
+            <span className={`w-1.5 h-1.5 rounded-full ${stageMeta.dotColor}`} />
+            <span>{daysAgo === 0 ? 'Today' : `${daysAgo}d`}</span>
+          </span>
+          {applicant.resumeUrl && (
+            <a
+              href={applicant.resumeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={e => e.stopPropagation()}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium text-zinc-600 dark:text-zinc-300 bg-zinc-100/80 dark:bg-zinc-800 hover:bg-zinc-200/80 dark:hover:bg-zinc-700 transition-colors"
+            >
+              <ExternalLink className="w-2.5 h-2.5" />
+              <span>Resume</span>
+            </a>
+          )}
         </div>
-        {applicant.resumeUrl && (
-          <a
-            href={applicant.resumeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={e => e.stopPropagation()}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-zinc-600 dark:text-zinc-300 bg-zinc-100/70 dark:bg-zinc-800 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300 transition-colors"
+
+        {canDecide && nextStage && onAdvanceStage ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAdvanceStage(nextStage);
+            }}
+            title={`Move to ${nextStage}`}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[10px] font-semibold transition-all cursor-pointer shrink-0 opacity-90 group-hover:opacity-100"
           >
-            <ExternalLink className="w-2.5 h-2.5" />
-            <span>Resume</span>
-          </a>
+            <span>{getStageMeta(nextStage).shortLabel}</span>
+            <ArrowRight className="w-2.5 h-2.5" />
+          </button>
+        ) : (
+          <ChevronRight className="w-3.5 h-3.5 text-zinc-300 group-hover:text-zinc-600 dark:group-hover:text-zinc-300 transition-colors shrink-0" />
         )}
       </div>
     </div>
@@ -206,6 +305,9 @@ export const TalentPage: React.FC = () => {
   const [feedbackNote, setFeedbackNote] = useState('');
   const [decisionLoading, setDecisionLoading] = useState(false);
   const [roleFilter, setRoleFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [screeningResult, setScreeningResult] = useState<CandidateScreeningResult | null>(null);
   const [screeningCache, setScreeningCache] = useState<Record<string, CandidateScreeningResult>>({});
   const [screeningLoading, setScreeningLoading] = useState(false);
@@ -373,12 +475,18 @@ export const TalentPage: React.FC = () => {
     setSkillInput('');
   };
 
-  const handleDecision = async (decision: 'Selected' | 'Rejected' | 'Pending') => {
-    if (!selectedApplicant) return;
+  const handleDecision = async (decision: ApplicantStage, targetApp?: ApplicantItem, noteOverride?: string) => {
+    const target = targetApp || selectedApplicant;
+    if (!target) return;
     setDecisionLoading(true);
-    await ApiService.decideApplicant(selectedApplicant.appId, decision, feedbackNote);
-    if (decision === 'Selected') confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
-    setSelectedApplicant(null); setFeedbackNote(''); await load();
+    const nextNote = noteOverride !== undefined ? noteOverride : (feedbackNote || target.feedback || '');
+    await ApiService.decideApplicant(target.appId, decision, nextNote);
+    if (decision === 'Offer Extended') confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+    if (!targetApp) {
+      setSelectedApplicant(null);
+      setFeedbackNote('');
+    }
+    await load();
     setDecisionLoading(false);
   };
 
@@ -397,11 +505,12 @@ export const TalentPage: React.FC = () => {
       role: form.role.trim() || 'Full-Stack Engineering Intern',
       skills: uniqueSkills,
       resumeUrl: normalizeProfileUrl(form.resumeUrl),
+      decision: 'Application Received',
       feedback: form.notes.trim(),
     });
     addNotification({
       title: `👤 Candidate Added: ${form.name.trim()}`,
-      message: `${form.role.trim()} entered Under Review stage${parsedMeta ? ' (parsed via Resume AI)' : ''}.`,
+      message: `${form.role.trim()} entered Application Received stage${parsedMeta ? ' (parsed via Resume AI)' : ''}.`,
       type: 'directive',
       actionUrl: '/app/talent',
       targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
@@ -413,21 +522,68 @@ export const TalentPage: React.FC = () => {
 
   const roles = ['All', ...Array.from(new Set(applicants.map(a => a.role)))];
 
-  const filtered = applicants.filter(a => {
-    const q = searchQuery.toLowerCase();
-    const matchSearch = !q || a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q) || a.role.toLowerCase().includes(q);
-    const matchRole = roleFilter === 'All' || a.role === roleFilter;
-    return matchSearch && matchRole;
-  });
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = applicants.filter((a) => {
+      const matchSearch =
+        !q ||
+        a.name.toLowerCase().includes(q) ||
+        a.email.toLowerCase().includes(q) ||
+        a.role.toLowerCase().includes(q) ||
+        (a.skills || '').toLowerCase().includes(q) ||
+        a.appId.toLowerCase().includes(q);
+      const matchRole = roleFilter === 'All' || a.role === roleFilter;
+      const appDate = getIsoDateOnly(a.timestamp);
+      const matchFrom = !dateFrom || (appDate && appDate >= dateFrom);
+      const matchTo = !dateTo || (appDate && appDate <= dateTo);
+      return matchSearch && matchRole && matchFrom && matchTo;
+    });
 
-  const pipeline = {
-    pending: filtered.filter(a => a.decision === 'Pending'),
-    selected: filtered.filter(a => a.decision === 'Selected'),
-    rejected: filtered.filter(a => a.decision === 'Rejected'),
-  };
+    return [...list].sort((a, b) => {
+      if (sortBy === 'oldest') {
+        return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+      }
+      if (sortBy === 'stage') {
+        const diff =
+          STAGE_INDEX_MAP[normalizeApplicantStage(a.decision)] -
+          STAGE_INDEX_MAP[normalizeApplicantStage(b.decision)];
+        return diff !== 0
+          ? diff
+          : new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+      }
+      if (sortBy === 'skills') {
+        const countSkills = (s?: string) => (s || '').split(',').map((x) => x.trim()).filter(Boolean).length;
+        return countSkills(b.skills) - countSkills(a.skills);
+      }
+      if (sortBy === 'name') {
+        return a.name.localeCompare(b.name);
+      }
+      // default 'newest'
+      return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+    });
+  }, [applicants, searchQuery, roleFilter, dateFrom, dateTo, sortBy]);
+
+  const stageBuckets = useMemo(() => {
+    const buckets: Record<ApplicantStage, ApplicantItem[]> = {
+      'Application Received': [],
+      'Application Reviewed': [],
+      'Under Review': [],
+      'Offer Extended': [],
+      'Archived': [],
+    };
+    filtered.forEach((a) => {
+      buckets[normalizeApplicantStage(a.decision)].push(a);
+    });
+    return buckets;
+  }, [filtered]);
 
   const total = applicants.length;
-  const conversion = total ? Math.round((pipeline.selected.length / total) * 100) : 0;
+  const offersTotal = applicants.filter((a) => normalizeApplicantStage(a.decision) === 'Offer Extended').length;
+  const activeReviewTotal = applicants.filter((a) =>
+    ['Application Received', 'Application Reviewed', 'Under Review'].includes(normalizeApplicantStage(a.decision))
+  ).length;
+  const intakeCount = stageBuckets['Application Received'].length + stageBuckets['Application Reviewed'].length;
+  const conversion = total ? Math.round((offersTotal / total) * 100) : 0;
   const avgDaysInPipeline = total
     ? Math.max(
         1,
@@ -439,194 +595,305 @@ export const TalentPage: React.FC = () => {
         )
       )
     : 0;
+  const hasActiveFilters = Boolean(searchQuery.trim() || roleFilter !== 'All' || dateFrom || dateTo || sortBy !== 'newest');
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F7F7F8] dark:bg-zinc-950">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#FAFAFB] dark:bg-zinc-950">
 
-      {/* ── Architectural Header & KPI Bento Strip ── */}
-      <div className="px-6 sm:px-8 pt-7 pb-6 bg-white dark:bg-zinc-900/95 border-b border-zinc-200/70 dark:border-zinc-800/80">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-          <div>
-            <div className="flex items-center gap-1.5 mb-1">
-              <span className="text-[11px] font-medium text-zinc-400">People</span>
-              <span className="text-zinc-300 dark:text-zinc-700 text-xs">/</span>
-              <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">Talent Acquisition</span>
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
-              Candidate Pipeline
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Apple Segmented View Switcher */}
-            <div className="inline-flex p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/90 border border-zinc-200/60 dark:border-zinc-700/60">
-              <button
-                type="button"
-                onClick={() => setViewMode('pipeline')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
-                  viewMode === 'pipeline'
-                    ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
-                    : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>Pipeline</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
-                  viewMode === 'table'
-                    ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
-                    : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-                <span>Table</span>
-              </button>
+      {/* ── Architectural Header & Unified Apple Telemetry Strip ── */}
+      <div className="px-6 sm:px-8 pt-7 pb-6 bg-white dark:bg-zinc-900/95 border-b border-zinc-200/75 dark:border-zinc-800/80 space-y-5">
+        <div className="max-w-7xl mx-auto space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-zinc-400">People</span>
+                <span className="text-zinc-300 dark:text-zinc-700 text-xs">/</span>
+                <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">Talent Acquisition</span>
+              </div>
+              <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-zinc-950 dark:text-white leading-tight">
+                Candidate Pipeline
+              </h1>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 rounded-full text-xs font-semibold tracking-tight shadow-sm transition-all cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Add Candidate</span>
-            </button>
-          </div>
-        </div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {/* Apple Segmented View Switcher */}
+              <div className="inline-flex p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/90 border border-zinc-200/70 dark:border-zinc-700/60">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('pipeline')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+                    viewMode === 'pipeline'
+                      ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Pipeline</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>Table</span>
+                </button>
+              </div>
 
-        {/* Apple Bento Metric Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <MetricChip label="Total Candidates" value={total} sub="in pipeline" dotColor="bg-indigo-500" />
-          <MetricChip label="Active Review" value={pipeline.pending.length} sub="awaiting loop" dotColor="bg-amber-400" />
-          <MetricChip label="Hired" value={pipeline.selected.length} sub="offers extended" dotColor="bg-emerald-500" />
-          <MetricChip label="Conversion Rate" value={`${conversion}%`} sub="pending → hired" dotColor="bg-sky-500" />
-          <MetricChip label="Avg. Time to Decision" value={`${avgDaysInPipeline}d`} sub="velocity" dotColor="bg-violet-500" />
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="flex items-center gap-2 px-4 py-2 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 rounded-full text-xs font-semibold tracking-tight shadow-sm transition-all cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Candidate</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 5-Cell Sculpted Apple Hairline Telemetry Strip */}
+          <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden">
+            <div className="px-4 py-3.5 flex flex-col justify-between gap-1.5 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Total Candidates</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">{total}</span>
+                <span className="text-[11px] text-zinc-400">in ATS</span>
+              </div>
+            </div>
+
+            <div className="px-4 py-3.5 flex flex-col justify-between gap-1.5 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Received &amp; Reviewed</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">{intakeCount}</span>
+                <span className="text-[11px] text-zinc-400">early stage</span>
+              </div>
+            </div>
+
+            <div className="px-4 py-3.5 flex flex-col justify-between gap-1.5 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Active Pipeline</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">{activeReviewTotal}</span>
+                <span className="text-[11px] text-zinc-400">in evaluation</span>
+              </div>
+            </div>
+
+            <div className="px-4 py-3.5 flex flex-col justify-between gap-1.5 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Offer Extended</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">{offersTotal}</span>
+                <span className="text-[11px] text-zinc-400">{conversion}% conversion</span>
+              </div>
+            </div>
+
+            <div className="px-4 py-3.5 flex flex-col justify-between gap-1.5 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Avg. Time in Stage</span>
+                <Clock className="w-3.5 h-3.5 text-zinc-400" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">{avgDaysInPipeline}d</span>
+                <span className="text-[11px] text-zinc-400">velocity</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* ── Airy Search & Filter Bar ── */}
-      <div className="px-6 sm:px-8 pt-5 pb-1 flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400 pointer-events-none" />
-          <input
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search candidates, skills, or roles…"
-            className="w-full h-10 pl-10 pr-9 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full text-xs placeholder:text-zinc-400 shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-              aria-label="Clear search"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="relative">
-            <Filter className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <select
-              value={roleFilter}
-              onChange={e => setRoleFilter(e.target.value)}
-              className="appearance-none h-10 pl-9 pr-9 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 text-zinc-700 dark:text-zinc-200 cursor-pointer"
-            >
-              {roles.map(r => <option key={r}>{r}</option>)}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+      {/* ── Airy Search, Role, Relevant Sort & Calendar Date Filter Bar ── */}
+      <div className="px-6 sm:px-8 pt-5 pb-1">
+        <div className="max-w-7xl mx-auto flex flex-col xl:flex-row xl:items-center gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
+            <input
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search name, skill, role, or ID…"
+              className="w-full h-9 pl-9 pr-9 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full text-xs placeholder:text-zinc-400 shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:outline-none focus:ring-2 focus:ring-zinc-950/10 focus:border-zinc-400 transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
 
-          <span className="hidden md:inline-flex items-center px-3 h-10 rounded-full bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/60 dark:border-zinc-800 text-[11px] font-medium text-zinc-500 tabular-nums">
-            {filtered.length} {filtered.length === 1 ? 'candidate' : 'candidates'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Role Filter */}
+            <div className="relative">
+              <Filter className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+              <select
+                value={roleFilter}
+                onChange={e => setRoleFilter(e.target.value)}
+                className="appearance-none h-9 pl-8 pr-8 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:outline-none focus:border-zinc-400 text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                aria-label="Filter by role"
+              >
+                {roles.map(r => (
+                  <option key={r} value={r}>
+                    {r === 'All' ? 'All Roles' : r}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+            </div>
+
+            {/* Relevant Sort Selector */}
+            <div className="relative">
+              <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as SortOption)}
+                className="appearance-none h-9 pl-8 pr-8 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:outline-none focus:border-zinc-400 text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                aria-label="Sort candidates"
+              >
+                <option value="newest">Sort: Newest Applied</option>
+                <option value="oldest">Sort: Waiting Longest</option>
+                <option value="stage">Sort: Pipeline Stage</option>
+                <option value="skills">Sort: Skill Breadth</option>
+                <option value="name">Sort: Name (A → Z)</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+            </div>
+
+            {/* Calendar Date Range Filter */}
+            <div className="inline-flex items-center gap-1.5 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-full pl-3 pr-2 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="text-[11px] font-medium text-zinc-400 hidden sm:inline">Applied</span>
+              <div className="w-[122px]">
+                <DatePicker
+                  value={dateFrom}
+                  onChange={(d) => {
+                    setDateFrom(d);
+                    if (dateTo && d > dateTo) setDateTo(d);
+                  }}
+                  placeholder="From date"
+                  align="left"
+                />
+              </div>
+              <span className="text-zinc-300 dark:text-zinc-700 text-xs">–</span>
+              <div className="w-[122px]">
+                <DatePicker
+                  value={dateTo}
+                  onChange={(d) => {
+                    setDateTo(dateFrom && d < dateFrom ? dateFrom : d);
+                  }}
+                  placeholder="To date"
+                  align="right"
+                />
+              </div>
+              {(dateFrom || dateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFrom('');
+                    setDateTo('');
+                  }}
+                  className="p-1 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  title="Clear date filter"
+                  aria-label="Clear date filter"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/60 dark:border-zinc-800 text-[11px] font-medium text-zinc-500 tabular-nums">
+              {filtered.length} {filtered.length === 1 ? 'candidate' : 'candidates'}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setRoleFilter('All');
+                    setSortBy('newest');
+                    setDateFrom('');
+                    setDateTo('');
+                  }}
+                  className="ml-1 text-indigo-600 dark:text-indigo-400 hover:underline font-semibold cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* ── Pipeline Board / Table Surface ── */}
+      {/* ── 5-Stage Pipeline Board / Table Surface ── */}
       <div className="flex-1 overflow-auto px-6 sm:px-8 py-5">
+        <div className="max-w-7xl mx-auto h-full">
         {viewMode === 'pipeline' ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 h-full">
-            {/* Under Review */}
-            <div className="flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/60 dark:border-zinc-800/80 p-3.5 overflow-hidden">
-              <StageHeader
-                label="Under Review"
-                count={pipeline.pending.length}
-                meta={`≈ ${avgDaysInPipeline}d avg`}
-                dotColor="bg-amber-400"
-              />
-              <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-                {pipeline.pending.map(a => (
-                  <CandidateCard key={a.appId} applicant={a} onClick={() => setSelectedApplicant(a)} />
-                ))}
-                {pipeline.pending.length === 0 && (
-                  <div className="h-44 rounded-2xl border border-dashed border-zinc-200/90 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-center px-4">
-                    <div className="w-9 h-9 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-center text-zinc-300 dark:text-zinc-600">
-                      <Users className="w-4 h-4" />
-                    </div>
-                    <p className="text-xs font-medium text-zinc-400">No candidates under review</p>
-                  </div>
-                )}
-              </div>
-            </div>
+          <div className="flex gap-4 overflow-x-auto pb-3 min-h-full items-stretch">
+            {PIPELINE_STAGES.map((stage) => {
+              const items = stageBuckets[stage.id];
+              const stageMetaText =
+                stage.id === 'Offer Extended'
+                  ? `${conversion}% conv.`
+                  : stage.id === 'Under Review' && items.length > 0
+                    ? `≈ ${avgDaysInPipeline}d`
+                    : undefined;
 
-            {/* Offer Extended */}
-            <div className="flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/60 dark:border-zinc-800/80 p-3.5 overflow-hidden">
-              <StageHeader
-                label="Offer Extended"
-                count={pipeline.selected.length}
-                meta={`${conversion}% conv.`}
-                dotColor="bg-emerald-500"
-              />
-              <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-                {pipeline.selected.map(a => (
-                  <CandidateCard key={a.appId} applicant={a} onClick={() => setSelectedApplicant(a)} />
-                ))}
-                {pipeline.selected.length === 0 && (
-                  <div className="h-44 rounded-2xl border border-dashed border-zinc-200/90 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-center px-4">
-                    <div className="w-9 h-9 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-center text-zinc-300 dark:text-zinc-600">
-                      <Award className="w-4 h-4" />
-                    </div>
-                    <p className="text-xs font-medium text-zinc-400">No offers extended yet</p>
+              return (
+                <div
+                  key={stage.id}
+                  className="w-[290px] xl:flex-1 xl:min-w-[235px] shrink-0 flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/65 dark:border-zinc-800/80 p-3.5 overflow-hidden"
+                >
+                  <StageHeader
+                    label={stage.label}
+                    count={items.length}
+                    meta={stageMetaText}
+                    dotColor={stage.dotColor}
+                  />
+                  <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+                    {items.map((a) => (
+                      <CandidateCard
+                        key={a.appId}
+                        applicant={a}
+                        canDecide={canDecide}
+                        onClick={() => setSelectedApplicant(a)}
+                        onAdvanceStage={(nextStage) => void handleDecision(nextStage, a)}
+                      />
+                    ))}
+                    {items.length === 0 && (
+                      <div className="h-44 rounded-2xl border border-dashed border-zinc-200/90 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-center px-4">
+                        <div className="w-8 h-8 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-center text-zinc-300 dark:text-zinc-600">
+                          <Users className="w-4 h-4" />
+                        </div>
+                        <p className="text-[11px] font-medium text-zinc-400">{stage.emptyLabel}</p>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
-
-            {/* Not Progressed */}
-            <div className="flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/60 dark:border-zinc-800/80 p-3.5 overflow-hidden">
-              <StageHeader
-                label="Not Progressed"
-                count={pipeline.rejected.length}
-                dotColor="bg-zinc-400"
-              />
-              <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-                {pipeline.rejected.map(a => (
-                  <CandidateCard key={a.appId} applicant={a} onClick={() => setSelectedApplicant(a)} />
-                ))}
-                {pipeline.rejected.length === 0 && (
-                  <div className="h-44 rounded-2xl border border-dashed border-zinc-200/90 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-center px-4">
-                    <div className="w-9 h-9 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-center text-zinc-300 dark:text-zinc-600">
-                      <CheckCircle2 className="w-4 h-4" />
-                    </div>
-                    <p className="text-xs font-medium text-zinc-400">No archived candidates</p>
-                  </div>
-                )}
-              </div>
-            </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           /* ── Apple / Airbnb Crisp Table View ── */
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900">
-                  {['Candidate', 'Role', 'Skills', 'Applied', 'Status', 'Actions'].map(h => (
+                  {['Candidate', 'Role', 'Skills', 'Applied Date', 'Stage', 'Actions'].map(h => (
                     <th key={h} className="text-left px-5 py-3.5 text-[11px] font-semibold text-zinc-400">
                       {h}
                     </th>
@@ -635,9 +902,10 @@ export const TalentPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {filtered.map(a => {
-                  const daysAgo = Math.max(0, Math.floor((Date.now() - new Date(a.timestamp).getTime()) / 86400000));
                   const skills = (a.skills || '').split(',').map(s => s.trim()).filter(Boolean);
                   const avatarTone = getAvatarTone(a.email || a.name);
+                  const stage = normalizeApplicantStage(a.decision);
+                  const stageMeta = getStageMeta(stage);
                   return (
                     <tr
                       key={a.appId}
@@ -672,29 +940,17 @@ export const TalentPage: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 text-xs text-zinc-400 tabular-nums">
-                        {daysAgo === 0 ? 'Today' : `${daysAgo}d ago`}
+                      <td className="px-5 py-3.5 text-xs text-zinc-500 tabular-nums whitespace-nowrap">
+                        {formatAppliedDate(a.timestamp)}
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium ${
-                          a.decision === 'Selected'
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'
-                            : a.decision === 'Rejected'
-                            ? 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
-                            : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
-                        }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${
-                            a.decision === 'Selected'
-                              ? 'bg-emerald-500'
-                              : a.decision === 'Rejected'
-                              ? 'bg-zinc-400'
-                              : 'bg-amber-400'
-                          }`} />
-                          {a.decision === 'Selected' ? 'Offer Extended' : a.decision === 'Rejected' ? 'Archived' : 'In Review'}
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap ${stageMeta.pillClass}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${stageMeta.dotColor}`} />
+                          {stage}
                         </span>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors whitespace-nowrap">
                           <span>Open Dossier</span>
                           <ArrowUpRight className="w-3.5 h-3.5" />
                         </span>
@@ -713,6 +969,7 @@ export const TalentPage: React.FC = () => {
             </table>
           </div>
         )}
+        </div>
       </div>
 
       {/* ── Fortune 500 Executive Candidate Dossier & Hiring Committee Modal ── */}
@@ -791,20 +1048,10 @@ export const TalentPage: React.FC = () => {
             ? { label: 'In SLA Window', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400' }
             : { label: 'Needs Follow-Up', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' };
         const avatarTone = getAvatarTone(selectedApplicant.email || selectedApplicant.name);
-        const stageSteps = [
-          { key: 'Applied', done: true, active: false },
-          {
-            key: 'Technical & Committee Review',
-            done: selectedApplicant.decision !== 'Pending',
-            active: selectedApplicant.decision === 'Pending',
-          },
-          {
-            key: selectedApplicant.decision === 'Rejected' ? 'Archived / Not Progressed' : 'Offer Extended',
-            done: selectedApplicant.decision !== 'Pending',
-            active: selectedApplicant.decision !== 'Pending',
-            rejected: selectedApplicant.decision === 'Rejected',
-          },
-        ];
+        const currentStage = normalizeApplicantStage(selectedApplicant.decision);
+        const currentStageMeta = getStageMeta(currentStage);
+        const currentStageIdx = STAGE_INDEX_MAP[currentStage];
+        const isTerminalStage = currentStage === 'Offer Extended' || currentStage === 'Archived';
 
         return (
           <div
@@ -828,30 +1075,12 @@ export const TalentPage: React.FC = () => {
                           {selectedApplicant.name}
                         </h3>
                         <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                            selectedApplicant.decision === 'Selected'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                              : selectedApplicant.decision === 'Rejected'
-                              ? 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
-                          }`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${currentStageMeta.pillClass}`}
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              selectedApplicant.decision === 'Selected'
-                                ? 'bg-emerald-500'
-                                : selectedApplicant.decision === 'Rejected'
-                                ? 'bg-zinc-400'
-                                : 'bg-amber-400'
-                            }`}
-                          />
-                          {selectedApplicant.decision === 'Selected'
-                            ? 'Offer Extended'
-                            : selectedApplicant.decision === 'Rejected'
-                            ? 'Not Progressed'
-                            : 'Active Review'}
+                          <span className={`w-1.5 h-1.5 rounded-full ${currentStageMeta.dotColor}`} />
+                          {currentStage}
                         </span>
-                        {slaBadge && selectedApplicant.decision === 'Pending' && (
+                        {slaBadge && !isTerminalStage && (
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${slaBadge.cls}`}>
                             {slaBadge.label}
                           </span>
@@ -909,29 +1138,42 @@ export const TalentPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* ATS Stage Stepper Strip */}
-                <div className="grid grid-cols-3 gap-2 pt-0.5">
-                  {stageSteps.map((step, idx) => (
-                    <div
-                      key={step.key}
-                      className={`px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 transition-colors ${
-                        step.rejected
-                          ? 'bg-zinc-100/80 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
-                          : step.done
-                          ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20 text-emerald-800 dark:text-emerald-300'
-                          : step.active
-                          ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-200/80 dark:border-indigo-500/25 text-indigo-800 dark:text-indigo-300 font-medium'
-                          : 'bg-zinc-50 dark:bg-zinc-950/40 border-zinc-200/60 dark:border-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      <span className="truncate flex items-center gap-1.5">
-                        <span className="font-mono text-[10px] opacity-65">0{idx + 1}</span>
-                        <span className="truncate">{step.key}</span>
-                      </span>
-                      {step.done && !step.rejected && <Check className="w-3 h-3 shrink-0" />}
-                      {step.active && !step.done && <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />}
-                    </div>
-                  ))}
+                {/* Interactive 5-Stage ATS Pipeline Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-0.5">
+                  {PIPELINE_STAGES.map((stage, idx) => {
+                    const isCurrent = currentStage === stage.id;
+                    const isPassed = idx < currentStageIdx && currentStage !== 'Archived';
+                    const isArchivedCurrent = isCurrent && stage.id === 'Archived';
+
+                    return (
+                      <button
+                        key={stage.id}
+                        type="button"
+                        disabled={!canDecide || decisionLoading || isCurrent}
+                        onClick={() => void handleDecision(stage.id)}
+                        title={canDecide ? `Move candidate to ${stage.label}` : stage.label}
+                        className={`px-2.5 py-2 rounded-xl border text-[10.5px] flex items-center justify-between gap-1.5 transition-all text-left ${
+                          isArchivedCurrent
+                            ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 font-semibold'
+                            : isCurrent
+                            ? 'bg-zinc-950 dark:bg-white border-zinc-950 dark:border-white text-white dark:text-zinc-950 font-semibold shadow-xs'
+                            : isPassed
+                            ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:border-emerald-300 cursor-pointer'
+                            : 'bg-zinc-50 dark:bg-zinc-950/40 border-zinc-200/70 dark:border-zinc-800 text-zinc-500 hover:border-zinc-300 dark:hover:border-zinc-700 disabled:hover:border-zinc-200/70 cursor-pointer disabled:cursor-default'
+                        }`}
+                      >
+                        <span className="truncate flex items-center gap-1.5">
+                          <span className="font-mono text-[9.5px] opacity-65">0{idx + 1}</span>
+                          <span className="truncate">{stage.shortLabel}</span>
+                        </span>
+                        {isPassed ? (
+                          <Check className="w-3 h-3 shrink-0" />
+                        ) : isCurrent ? (
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${stage.id === 'Archived' ? 'bg-zinc-500' : 'bg-emerald-400'}`} />
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -985,14 +1227,14 @@ export const TalentPage: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                        Final Interview Scorecard
+                        Hiring Committee Scorecard
                       </span>
                       <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-500">
                         {canDecide ? 'Hiring Lead' : 'Reviewer'}
                       </span>
                     </div>
 
-                    {selectedApplicant.decision === 'Pending' ? (
+                    {!isTerminalStage ? (
                       <div className="space-y-3">
                         {/* Industry 1–4 Hiring Recommendation Rating */}
                         <div>
@@ -1032,46 +1274,48 @@ export const TalentPage: React.FC = () => {
 
                         <div>
                           <label className="block text-[11px] font-medium text-zinc-500 mb-1.5">
-                            Written Evaluation & Calibration Notes
+                            Written Evaluation &amp; Calibration Notes
                           </label>
                           <textarea
                             value={feedbackNote}
                             onChange={(e) => setFeedbackNote(e.target.value)}
                             placeholder="Document problem-solving signal, architecture depth, leveling, and compensation/next-step notes..."
                             rows={3}
-                            className="w-full px-3 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs leading-relaxed placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-400 resize-y"
+                            className="w-full px-3 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs leading-relaxed placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-950/15 focus:border-zinc-400 resize-y"
                           />
                         </div>
 
                         {canDecide ? (
-                          <div className="grid grid-cols-2 gap-2.5 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => handleDecision('Selected')}
-                              disabled={decisionLoading}
-                              className="flex items-center justify-center gap-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Extend Offer</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDecision('Rejected')}
-                              disabled={decisionLoading}
-                              className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-300 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>Pass & Archive</span>
-                            </button>
+                          <div className="space-y-2 pt-1">
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleDecision('Offer Extended')}
+                                disabled={decisionLoading}
+                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
+                                <span>Extend Offer</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDecision('Archived')}
+                                disabled={decisionLoading}
+                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-300 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Archive</span>
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <div className="space-y-2.5 pt-1">
                             <div className="p-2.5 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl text-[11px] text-amber-700 dark:text-amber-300">
-                              Offer approvals and rejections require CEO / CTO authorization.
+                              Stage decisions require CEO / CTO authorization.
                             </div>
                             <button
                               type="button"
-                              onClick={() => handleDecision('Pending')}
+                              onClick={() => void handleDecision(currentStage)}
                               disabled={decisionLoading}
                               className="w-full py-2.5 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold rounded-full transition-colors cursor-pointer"
                             >
@@ -1084,26 +1328,26 @@ export const TalentPage: React.FC = () => {
                       <div className="space-y-3">
                         <div
                           className={`p-3.5 rounded-xl border ${
-                            selectedApplicant.decision === 'Selected'
+                            currentStage === 'Offer Extended'
                               ? 'bg-emerald-50/80 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25'
                               : 'bg-zinc-100/80 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              {selectedApplicant.decision === 'Selected' ? (
+                              {currentStage === 'Offer Extended' ? (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               ) : (
                                 <XCircle className="w-4 h-4 text-zinc-500 shrink-0" />
                               )}
                               <span
                                 className={`text-xs font-semibold ${
-                                  selectedApplicant.decision === 'Selected'
+                                  currentStage === 'Offer Extended'
                                     ? 'text-emerald-800 dark:text-emerald-300'
                                     : 'text-zinc-700 dark:text-zinc-300'
                                 }`}
                               >
-                                {selectedApplicant.decision === 'Selected' ? 'Offer Extended' : 'Not Progressed'}
+                                {currentStage}
                               </span>
                             </div>
                             {appliedDate && !Number.isNaN(appliedDate.getTime()) && (
@@ -1113,7 +1357,7 @@ export const TalentPage: React.FC = () => {
                             )}
                           </div>
                           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1.5">
-                            {selectedApplicant.decision === 'Selected'
+                            {currentStage === 'Offer Extended'
                               ? 'Approved for offer dispatch. Compensation packet & onboarding handoff queued.'
                               : 'Moved out of active loop and retained in searchable talent archive.'}
                           </p>
@@ -1122,12 +1366,12 @@ export const TalentPage: React.FC = () => {
                         {canDecide && (
                           <button
                             type="button"
-                            onClick={() => handleDecision('Pending')}
+                            onClick={() => void handleDecision('Under Review')}
                             disabled={decisionLoading}
                             className="w-full py-2 px-3 rounded-full border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
-                            <span>Reopen to Active Review</span>
+                            <span>Reopen to Under Review</span>
                           </button>
                         )}
                       </div>
@@ -1785,8 +2029,8 @@ export const TalentPage: React.FC = () => {
               {/* Footer */}
               <div className="px-6 py-4 flex items-center justify-between border-t border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
                 <span className="text-[11px] font-medium text-zinc-400 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  Stage: Under Review
+                  <span className="w-2 h-2 rounded-full bg-sky-500" />
+                  Stage: Application Received
                 </span>
                 <div className="flex items-center gap-2">
                   <button

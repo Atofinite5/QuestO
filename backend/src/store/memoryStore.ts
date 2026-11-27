@@ -61,6 +61,16 @@ export interface MeetingRecord {
   status: 'Scheduled' | 'Completed';
 }
 
+export type ApplicantDecision =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived'
+  | 'Pending'
+  | 'Selected'
+  | 'Rejected';
+
 export interface ApplicantRecord {
   appId: string;
   name: string;
@@ -68,7 +78,7 @@ export interface ApplicantRecord {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }

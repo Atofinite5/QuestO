@@ -189,7 +189,16 @@ app.post('/api/tasks/batch', async (req, res) => {
 
 const VALID_TASK_STATUSES: TaskRecord['status'][] = ['Backlog', 'In Progress', 'Ready', 'In Review', 'Done'];
 const VALID_LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
-const VALID_APPLICANT_DECISIONS = ['Pending', 'Selected', 'Rejected'] as const;
+const VALID_APPLICANT_DECISIONS = [
+  'Application Received',
+  'Application Reviewed',
+  'Under Review',
+  'Offer Extended',
+  'Archived',
+  'Pending',
+  'Selected',
+  'Rejected',
+] as const;
 
 app.patch('/api/tasks/:id/status', async (req, res) => {
   const { id } = req.params;
@@ -270,6 +279,9 @@ app.post('/api/applicants', async (req, res) => {
   if (!appItem?.name) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
   }
+  const initialDecision = VALID_APPLICANT_DECISIONS.includes(appItem.decision)
+    ? appItem.decision
+    : ('Application Received' as const);
   const newApp = {
     appId: appItem.appId || 'APP-' + Math.floor(1004 + Math.random() * 8000),
     name: String(appItem.name).trim(),
@@ -277,7 +289,7 @@ app.post('/api/applicants', async (req, res) => {
     role: String(appItem.role || 'Software Engineering Intern').trim(),
     skills: String(appItem.skills || '').trim(),
     resumeUrl: String(appItem.resumeUrl || '').trim(),
-    decision: 'Pending' as const,
+    decision: initialDecision,
     feedback: String(appItem.feedback || '').trim(),
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
   };

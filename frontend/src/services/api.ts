@@ -33,6 +33,15 @@ export interface InternEodItem {
   ctoFeedback: string;
 }
 
+export type ApplicantStage =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived';
+
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+
 export interface ApplicantItem {
   appId: string;
   name: string;
@@ -40,7 +49,7 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }
@@ -483,7 +492,7 @@ export class ApiService {
     return this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
   }
 
-  public static async decideApplicant(appId: string, decision: 'Selected' | 'Rejected' | 'Pending', feedback: string): Promise<boolean> {
+  public static async decideApplicant(appId: string, decision: ApplicantDecision, feedback: string): Promise<boolean> {
     await this.requestBackend(`/api/applicants/${encodeURIComponent(appId)}/decision`, {
       method: 'PATCH',
       body: JSON.stringify({ decision, feedback }),
@@ -512,7 +521,7 @@ export class ApiService {
       role: app.role || 'Software Engineering Intern',
       skills: app.skills || '',
       resumeUrl: app.resumeUrl || '',
-      decision: 'Pending',
+      decision: app.decision || 'Application Received',
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     };

@@ -61,7 +61,9 @@ aiRouter.post('/agent', async (req, res) => {
     Done: doneTasks.length,
   };
   const pendingLeaves = leaves.filter((l) => l.status === 'Pending');
-  const pendingCandidates = applicants.filter((a) => a.decision === 'Pending');
+  const pendingCandidates = applicants.filter((a) =>
+    ['Application Received', 'Application Reviewed', 'Under Review', 'Pending'].includes(a.decision)
+  );
   const upcomingMeetings = meetings.filter((m) => m.status === 'Scheduled');
   const topLeader = [...team].sort((a, b) => b.totalXp - a.totalXp)[0];
   const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
