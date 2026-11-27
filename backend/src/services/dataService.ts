@@ -589,4 +589,23 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) await execDbWrite('upsert-org', sb.from('organizations').upsert(mapOrgToDb(org)));
   }
+
+  public static async updateOrg(
+    orgId: string,
+    patch: Partial<Pick<OrganizationRecord, 'plan' | 'status' | 'memberCount'>>
+  ): Promise<OrganizationRecord | null> {
+    const orgs = await this.getOrgs();
+    const target = orgs.find((o) => o.id === orgId);
+    if (!target) return null;
+
+    if (patch.plan) target.plan = patch.plan;
+    if (patch.status) target.status = patch.status;
+    if (typeof patch.memberCount === 'number' && Number.isFinite(patch.memberCount)) {
+      target.memberCount = Math.max(1, Math.round(patch.memberCount));
+    }
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('update-org', sb.from('organizations').upsert(mapOrgToDb(target)));
+    return target;
+  }
 }

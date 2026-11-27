@@ -301,14 +301,38 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
   res.json({ status: 'success', applicant: target });
 });
 
-/* ─── Platform Organizations (Super Admin) ─────────────────── */
+/* ─── Platform Organizations & Audit (Super Admin) ─────────── */
+interface PlatformAuditEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  category: 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  action: string;
+  target: string;
+  region: string;
+  outcome: string;
+  metadata?: Record<string, unknown>;
+}
+
+const runtimeAuditEvents: PlatformAuditEntry[] = [];
+
+const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) => {
+  runtimeAuditEvents.unshift({
+    id: `aud-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    ...entry,
+  });
+  if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
+};
+
 app.get('/api/orgs', async (_req, res) => {
   const orgs = await DataService.getOrgs();
   res.json({ status: 'success', orgs });
 });
 
 app.post('/api/orgs', async (req, res) => {
-  const { name, plan } = req.body || {};
+  const { name, plan, region } = req.body || {};
   const trimmedName = String(name || '').trim();
   if (!trimmedName) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
@@ -322,20 +346,166 @@ app.post('/api/orgs', async (req, res) => {
   const slugTaken = existingOrgs.some((o) => o.slug === baseSlug);
   const uniqueSlug = slugTaken ? `${baseSlug}-${String(Date.now()).slice(-4)}` : baseSlug;
 
+  const allowedPlans = ['Enterprise 2.0', 'Growth Scale', 'Starter'] as const;
+  const resolvedPlan = allowedPlans.includes(plan) ? plan : 'Enterprise 2.0';
+  const allowedRegions = ['us-east-1', 'eu-central-1', 'ap-south-1', 'ap-southeast-1'];
+  const resolvedRegion = allowedRegions.includes(String(region)) ? String(region) : 'us-east-1';
+
   const newOrg = {
     id: `org-${Date.now()}`,
     name: trimmedName,
     slug: uniqueSlug,
     status: 'ACTIVE' as const,
-    plan: (plan || 'Enterprise 2.0') as 'Enterprise 2.0' | 'Growth Scale' | 'Starter',
+    plan: resolvedPlan as 'Enterprise 2.0' | 'Growth Scale' | 'Starter',
     currency: 'USD' as const,
     memberCount: 1,
     aiTokensUsed: '0',
     createdAt: new Date().toISOString().split('T')[0],
-    region: 'us-east-1',
+    region: resolvedRegion,
   };
   await DataService.createOrg(newOrg);
+  pushRuntimeAudit({
+    actor: 'super-admin@questo.app',
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TENANT_PROVISIONED',
+    target: `${newOrg.name} (${newOrg.slug})`,
+    region: newOrg.region,
+    outcome: '201 CREATED',
+    metadata: { orgId: newOrg.id, plan: newOrg.plan, region: newOrg.region },
+  });
   res.status(201).json({ status: 'success', org: newOrg });
+});
+
+app.patch('/api/orgs/:id', async (req, res) => {
+  const { id } = req.params;
+  const { plan, status, memberCount } = req.body || {};
+  const allowedPlans = ['Enterprise 2.0', 'Growth Scale', 'Starter'];
+  const allowedStatuses = ['ACTIVE', 'PROVISIONING', 'SUSPENDED'];
+
+  if (plan !== undefined && !allowedPlans.includes(plan)) {
+    return res.status(400).json({ status: 'error', message: 'Invalid tenant plan tier' });
+  }
+  if (status !== undefined && !allowedStatuses.includes(status)) {
+    return res.status(400).json({ status: 'error', message: 'Invalid tenant status' });
+  }
+
+  const updated = await DataService.updateOrg(id, {
+    ...(plan !== undefined ? { plan } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(memberCount !== undefined ? { memberCount: Number(memberCount) } : {}),
+  });
+  if (!updated) {
+    return res.status(404).json({ status: 'error', message: 'Organization not found' });
+  }
+
+  pushRuntimeAudit({
+    actor: 'super-admin@questo.app',
+    category: status === 'SUSPENDED' ? 'SECURITY' : 'TENANT',
+    severity: status === 'SUSPENDED' ? 'WARN' : 'INFO',
+    action: plan ? 'TENANT_PLAN_UPDATED' : 'TENANT_STATUS_UPDATED',
+    target: `${updated.name} (${updated.slug})`,
+    region: updated.region,
+    outcome: '200 OK',
+    metadata: { orgId: updated.id, plan: updated.plan, status: updated.status },
+  });
+
+  res.json({ status: 'success', org: updated });
+});
+
+app.get('/api/platform/audit', async (_req, res) => {
+  const [orgs, eods, leaves, applicants, tasks] = await Promise.all([
+    DataService.getOrgs(),
+    DataService.getEods(),
+    DataService.getLeaves(),
+    DataService.getApplicants(),
+    DataService.getTasks(),
+  ]);
+
+  const dbEvents: PlatformAuditEntry[] = [
+    ...orgs.map((o) => ({
+      id: `org-sync-${o.id}`,
+      timestamp: `${o.createdAt} 09:00:00`,
+      actor: 'control-plane@questo.app',
+      category: 'TENANT' as const,
+      severity: o.status === 'SUSPENDED' ? ('WARN' as const) : ('INFO' as const),
+      action: o.status === 'PROVISIONING' ? 'TENANT_PROVISIONING' : 'TENANT_BOUNDARY_VERIFIED',
+      target: `${o.name} (${o.plan})`,
+      region: o.region,
+      outcome: o.status,
+      metadata: { orgId: o.id, seats: o.memberCount, aiTokensUsed: o.aiTokensUsed },
+    })),
+    ...eods
+      .filter((e) => e.hasBlocker)
+      .slice(0, 6)
+      .map((e) => ({
+        id: `eod-${e.updateId}`,
+        timestamp: e.timestamp,
+        actor: e.internEmail,
+        category: 'STANDUP' as const,
+        severity: e.reviewStatus.includes('Acknowledged') ? ('INFO' as const) : ('CRITICAL' as const),
+        action: e.reviewStatus.includes('Acknowledged') ? 'BLOCKER_ACKNOWLEDGED' : 'P0_BLOCKER_ESCALATED',
+        target: `${e.updateId} · ${e.internName}`,
+        region: 'ap-south-1',
+        outcome: e.reviewStatus.includes('Acknowledged') ? 'RESOLVED' : 'OPEN',
+        metadata: { blocker: e.blockers, ctoFeedback: e.ctoFeedback || null },
+      })),
+    ...leaves.slice(0, 6).map((l) => ({
+      id: `lve-${l.leaveId}`,
+      timestamp: l.submittedAt,
+      actor: l.employeeEmail,
+      category: 'LEAVE' as const,
+      severity: 'INFO' as const,
+      action:
+        l.status === 'Approved'
+          ? 'LEAVE_APPROVED_STREAK_FROZEN'
+          : l.status === 'Rejected'
+          ? 'LEAVE_DECLINED'
+          : 'LEAVE_SUBMITTED',
+      target: `${l.leaveId} · ${l.employeeName} (${l.daysCount}d)`,
+      region: 'ap-south-1',
+      outcome: l.status.toUpperCase(),
+      metadata: { leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate },
+    })),
+    ...applicants.slice(0, 5).map((a) => ({
+      id: `app-${a.appId}`,
+      timestamp: a.timestamp,
+      actor: 'hiring-committee@questo.app',
+      category: 'HIRING' as const,
+      severity: 'INFO' as const,
+      action:
+        a.decision === 'Selected'
+          ? 'OFFER_EXTENDED'
+          : a.decision === 'Rejected'
+          ? 'CANDIDATE_ARCHIVED'
+          : 'CANDIDATE_IN_REVIEW',
+      target: `${a.appId} · ${a.name} (${a.role})`,
+      region: 'us-east-1',
+      outcome: a.decision.toUpperCase(),
+      metadata: { skills: a.skills },
+    })),
+    ...tasks
+      .filter((t) => t.priority === 'P0 - Blocker' || t.status === 'Done')
+      .slice(0, 6)
+      .map((t) => ({
+        id: `tsk-${t.taskId}`,
+        timestamp: t.completedAt || t.createdAt,
+        actor: t.assigneeEmail,
+        category: 'TASK' as const,
+        severity: t.priority === 'P0 - Blocker' && t.status !== 'Done' ? ('CRITICAL' as const) : ('INFO' as const),
+        action: t.status === 'Done' ? 'QUEST_COMPLETED_XP_MINTED' : 'P0_QUEST_FLAGGED',
+        target: `${t.taskId} · ${t.title}`,
+        region: 'ap-south-1',
+        outcome: t.status.toUpperCase(),
+        metadata: { priority: t.priority, xpBounty: t.xpBounty },
+      })),
+  ];
+
+  const events = [...runtimeAuditEvents, ...dbEvents].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp)
+  );
+
+  res.json({ status: 'success', events });
 });
 
 /* ─── AI Agent & Intelligence Routes ───────────────────────── */

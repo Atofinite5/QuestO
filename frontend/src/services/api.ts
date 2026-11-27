@@ -71,6 +71,19 @@ export interface TenantOrgItem {
   region: string;
 }
 
+export interface PlatformAuditEvent {
+  id: string;
+  timestamp: string;
+  actor: string;
+  category: 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  action: string;
+  target: string;
+  region: string;
+  outcome: string;
+  metadata?: Record<string, unknown>;
+}
+
 export interface AgentMetric {
   label: string;
   value: string;
@@ -697,10 +710,14 @@ export class ApiService {
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
   }
 
-  public static async createOrganization(name: string, plan: TenantOrgItem['plan']): Promise<TenantOrgItem> {
+  public static async createOrganization(
+    name: string,
+    plan: TenantOrgItem['plan'],
+    region = 'us-east-1'
+  ): Promise<TenantOrgItem> {
     const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>('/api/orgs', {
       method: 'POST',
-      body: JSON.stringify({ name, plan }),
+      body: JSON.stringify({ name, plan, region }),
     });
     const newOrg: TenantOrgItem = remote?.org || {
       id: `org-${Date.now()}`,
@@ -712,11 +729,40 @@ export class ApiService {
       memberCount: 1,
       aiTokensUsed: '0',
       createdAt: new Date().toISOString().split('T')[0],
-      region: 'us-east-1',
+      region,
     };
     const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
     localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify([newOrg, ...list]));
     return newOrg;
+  }
+
+  public static async updateOrganization(
+    orgId: string,
+    patch: Partial<Pick<TenantOrgItem, 'plan' | 'status' | 'memberCount'>>
+  ): Promise<TenantOrgItem | null> {
+    const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>(
+      `/api/orgs/${encodeURIComponent(orgId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
+    const updatedList = list.map((o) =>
+      o.id === orgId ? { ...o, ...(remote?.org || patch) } : o
+    );
+    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(updatedList));
+    return remote?.org || updatedList.find((o) => o.id === orgId) || null;
+  }
+
+  public static async getPlatformAuditLogs(): Promise<PlatformAuditEvent[]> {
+    const remote = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
+      '/api/platform/audit'
+    );
+    if (remote?.status === 'success' && Array.isArray(remote.events)) {
+      return remote.events;
+    }
+    return [];
   }
 
   // ── Sentinel Agent & AI Provisions ────────────────────────────────────────
