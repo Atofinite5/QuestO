@@ -950,7 +950,7 @@ export const TalentPage: React.FC = () => {
       <div className="flex-1 overflow-auto px-6 sm:px-8 py-5">
         <div className="max-w-7xl mx-auto h-full">
         {viewMode === 'pipeline' ? (
-          <div className="flex gap-4 overflow-x-auto pb-3 min-h-full items-stretch">
+          <div className="flex gap-5 overflow-x-auto pb-4 min-h-full items-stretch snap-x snap-mandatory sm:snap-none">
             {PIPELINE_STAGES.map((stage) => {
               const items = stageBuckets[stage.id];
               const stageMetaText =
@@ -963,7 +963,7 @@ export const TalentPage: React.FC = () => {
               return (
                 <div
                   key={stage.id}
-                  className="w-[290px] xl:flex-1 xl:min-w-[235px] shrink-0 flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/65 dark:border-zinc-800/80 p-3.5 overflow-hidden"
+                  className="w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-3xl bg-zinc-100/75 dark:bg-zinc-900/50 border border-zinc-200/65 dark:border-zinc-800/80 p-4 overflow-hidden"
                 >
                   <StageHeader
                     label={stage.label}
