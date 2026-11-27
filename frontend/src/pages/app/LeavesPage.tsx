@@ -1,18 +1,39 @@
 import React, { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  CalendarOff, Plus, Check, X, ShieldCheck,
-  Clock, Calendar, User, ArrowRight, AlertCircle, Sparkles,
+  Plus, Check, X, ShieldCheck,
+  Clock, Calendar, Sparkles, Search,
   ChevronDown, Upload, FileText, Paperclip, ExternalLink, Link2
 } from 'lucide-react';
 import { LeaveRequest } from '../../types';
 import { ApiService, LeaveImpactResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
-import { PageHeader } from '../../components/ui/PageHeader';
-import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { PERMISSIONS } from '../../lib/permissions';
+
+const AVATAR_TONES = [
+  'bg-indigo-50 text-indigo-700 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
+  'bg-rose-50 text-rose-700 ring-rose-200/70 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25',
+  'bg-amber-50 text-amber-800 ring-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/25',
+  'bg-emerald-50 text-emerald-700 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/25',
+  'bg-sky-50 text-sky-700 ring-sky-200/70 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/25',
+];
+
+const getAvatarTone = (seed: string) => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+};
+
+const formatHumanDate = (iso: string): string => {
+  if (!iso) return '—';
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
 
 type LeaveCategoryKey =
   | 'Exam / Study'
@@ -147,6 +168,8 @@ export const LeavesPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [impactMap, setImpactMap] = useState<Record<string, LeaveImpactResult>>({});
   const [impactLoading, setImpactLoading] = useState<string | null>(null);
@@ -290,174 +313,400 @@ export const LeavesPage: React.FC = () => {
 
   const pendingCount = leaves.filter(l => l.status === 'Pending').length;
   const approvedCount = leaves.filter(l => l.status === 'Approved').length;
+  const rejectedCount = leaves.filter(l => l.status === 'Rejected').length;
+  const totalCoveredDays = leaves
+    .filter(l => l.status === 'Approved')
+    .reduce((sum, l) => sum + (Number(l.daysCount) || 0), 0);
+
+  const filteredLeaves = leaves.filter((item) => {
+    const matchStatus = statusFilter === 'All' || item.status === statusFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      item.employeeName.toLowerCase().includes(q) ||
+      item.employeeEmail.toLowerCase().includes(q) ||
+      item.leaveType.toLowerCase().includes(q) ||
+      item.reason.toLowerCase().includes(q) ||
+      item.leaveId.toLowerCase().includes(q);
+    return matchStatus && matchSearch;
+  });
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      <PageHeader
-        title="Leave & PTO Management"
-        subtitle={roleMeta.pageSubtitle}
-        action={
-          <button
-            onClick={() => setShowRequestModal(true)}
-            className="px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-sm cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{roleMeta.ctaLabel}</span>
-          </button>
-        }
-      />
+    <div className="flex-1 flex flex-col min-h-full bg-[#F7F7F8] dark:bg-zinc-950">
+      {/* ── Architectural Header & KPI Bento Strip ── */}
+      <div className="bg-white dark:bg-zinc-900/95 border-b border-zinc-200/75 dark:border-zinc-800/80 px-6 sm:px-8 pt-7 pb-6">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-1.5 mb-1">
+                <span className="text-[11px] font-medium text-zinc-400">People</span>
+                <span className="text-zinc-300 dark:text-zinc-700 text-xs">/</span>
+                <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">Time Off & Coverage</span>
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                Leave & PTO Management
+              </h1>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl">
+                {roleMeta.pageSubtitle}
+              </p>
+            </div>
 
-      {/* KPI Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm">
-          <span className="text-[11px] font-semibold uppercase text-zinc-400">Pending Requests</span>
-          <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{pendingCount}</p>
-        </div>
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm">
-          <span className="text-[11px] font-semibold uppercase text-zinc-400">Approved Leaves</span>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">{approvedCount}</p>
-        </div>
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm">
-          <span className="text-[11px] font-semibold uppercase text-zinc-400">Streak Freeze Protocol</span>
-          <p className="text-sm font-medium text-indigo-600 dark:text-indigo-400 mt-2 flex items-center gap-1">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Streaks guaranteed against reset</span>
-          </p>
+            <button
+              type="button"
+              onClick={() => setShowRequestModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold tracking-tight shadow-sm transition-all cursor-pointer shrink-0 self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{roleMeta.ctaLabel}</span>
+            </button>
+          </div>
+
+          {/* 4-Card Apple Bento Metrics */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Pending Review</span>
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {pendingCount}
+                </span>
+                <span className="text-[11px] text-zinc-400">awaiting action</span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Approved Leaves</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {approvedCount}
+                </span>
+                <span className="text-[11px] text-zinc-400">scheduled off</span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Approved PTO Days</span>
+                <span className="w-2 h-2 rounded-full bg-sky-500" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {totalCoveredDays}d
+                </span>
+                <span className="text-[11px] text-zinc-400">capacity covered</span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Streak Freeze Protocol</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-semibold tracking-tight text-indigo-600 dark:text-indigo-400">
+                  Active Protection
+                </span>
+                <span className="text-[11px] text-zinc-400">auto-lock</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Leave Requests Cards List */}
-      <div className="space-y-4">
-        {leaves.map((item) => (
-          <div
-            key={item.leaveId}
-            className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 shadow-sm space-y-3"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white flex items-center justify-center font-bold text-xs">
-                  {item.employeeName.substring(0, 2).toUpperCase()}
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
-                    {item.employeeName}
-                  </h4>
-                  <span className="text-[10px] text-zinc-400">
-                    {item.employeeEmail} • ID: {item.leaveId}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Badge color={item.leaveType === 'Exam / Study' ? 'purple' : 'blue'}>
-                  {item.leaveType}
-                </Badge>
-                <Badge color={item.status === 'Approved' ? 'emerald' : item.status === 'Rejected' ? 'rose' : 'yellow'}>
-                  {item.status}
-                </Badge>
-              </div>
-            </div>
-
-            <div className="text-xs text-zinc-700 dark:text-zinc-300 space-y-2">
-              <div className="flex items-center gap-4 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                <span>📅 {item.startDate} to {item.endDate} ({item.daysCount} {item.daysCount === 1 ? 'day' : 'days'})</span>
-                <span>Submitted: {item.submittedAt.substring(0, 10)}</span>
-              </div>
-              <p className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300">
-                "{item.reason}"
-              </p>
-              {item.documentUrl && (
-                <div className="flex items-center">
-                  <a
-                    href={item.documentUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={item.documentUrl.startsWith('data:') ? item.documentName || 'supporting-document' : undefined}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-zinc-700 hover:text-indigo-700 dark:text-zinc-300 dark:hover:text-indigo-300 text-[11px] font-medium transition-colors"
-                  >
-                    <Paperclip className="w-3 h-3" />
-                    <span>{item.documentName || 'View Supporting Document'}</span>
-                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-                  </a>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-3 text-[11px] text-zinc-500">
-                {item.streakProtected ? (
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Streak Frozen & Protected
-                  </span>
-                ) : (
-                  <span>Pending streak freeze confirmation</span>
-                )}
-                {item.tasksRescheduled > 0 && (
-                  <span className="text-indigo-600 dark:text-indigo-400">
-                    • {item.tasksRescheduled} task deadlines auto-extended
-                  </span>
-                )}
-              </div>
-
-              {item.status === 'Pending' && (
-                <div className="flex flex-wrap items-center gap-2">
+      {/* ── Main Content & Filter Controls ── */}
+      <div className="flex-1 px-6 sm:px-8 py-6">
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Segmented Tabs + Search Bar */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="inline-flex p-1 rounded-full bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start overflow-x-auto max-w-full">
+              {(
+                [
+                  { id: 'All', label: 'All', count: leaves.length },
+                  { id: 'Pending', label: 'Pending Review', count: pendingCount },
+                  { id: 'Approved', label: 'Approved', count: approvedCount },
+                  { id: 'Rejected', label: 'Declined', count: rejectedCount },
+                ] as const
+              ).map((tab) => {
+                const active = statusFilter === tab.id;
+                return (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={() => handleCheckImpact(item)}
-                    disabled={impactLoading === item.leaveId}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                        : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    }`}
                   >
-                    <Sparkles className="w-3 h-3" />
-                    <span>{impactLoading === item.leaveId ? 'Checking...' : 'Check Task Impact'}</span>
-                  </button>
-                  {!PERMISSIONS.canApproveLeaves(user?.role) ? (
-                    <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-500/20">
-                      Pending review by Manager & Leadership
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[10px] font-semibold tabular-nums px-1.5 py-0.2 rounded-full ${
+                        active
+                          ? 'bg-zinc-100 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
+                          : 'text-zinc-400'
+                      }`}
+                    >
+                      {tab.count}
                     </span>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleApprove(item.leaveId)}
-                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Approve (Freeze Streak)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleReject(item.leaveId)}
-                        className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold cursor-pointer"
-                      >
-                        Reject
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
+                  </button>
+                );
+              })}
             </div>
 
-            {impactMap[item.leaveId] && (
-              <div className="mt-2 p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-500/20 text-xs space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                    Capacity & Task Impact Analysis
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    impactMap[item.leaveId].riskLevel === 'High' ? 'bg-rose-500/15 text-rose-600' :
-                    impactMap[item.leaveId].riskLevel === 'Medium' ? 'bg-amber-500/15 text-amber-600' :
-                    'bg-emerald-500/15 text-emerald-600'
-                  }`}>
-                    {impactMap[item.leaveId].riskLevel} Risk
-                  </span>
-                </div>
-                <p className="text-[11px] text-zinc-700 dark:text-zinc-300">{impactMap[item.leaveId].recommendation}</p>
+            <div className="relative w-full md:w-80">
+              <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search person, category, or reason..."
+                className="w-full h-9 pl-9 pr-8 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Leave Requests List */}
+          <div className="space-y-3.5">
+            {filteredLeaves.length === 0 ? (
+              <div className="rounded-3xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-200 dark:border-zinc-800 p-12 text-center space-y-2">
+                <Calendar className="w-7 h-7 text-zinc-300 dark:text-zinc-700 mx-auto" />
+                <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                  No leave requests match this view
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Switch filter tabs or clear your search query to see all requests.
+                </p>
               </div>
+            ) : (
+              filteredLeaves.map((item) => {
+                const avatarTone = getAvatarTone(item.employeeEmail || item.employeeName);
+                const initials = item.employeeName
+                  .split(' ')
+                  .map((n) => n[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase();
+                const isExam = item.leaveType.toLowerCase().includes('exam');
+
+                return (
+                  <div
+                    key={item.leaveId}
+                    className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.12)] hover:border-zinc-300/90 dark:hover:border-zinc-700 transition-all duration-200 space-y-4"
+                  >
+                    {/* Card Header */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className={`w-10 h-10 rounded-full ring-1 flex items-center justify-center font-semibold text-xs shrink-0 ${avatarTone}`}>
+                          {initials}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
+                              {item.employeeName}
+                            </h4>
+                            <span className="text-[10px] font-mono text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-md">
+                              {item.leaveId}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400 truncate mt-0.5">
+                            {item.employeeEmail}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                            isExam
+                              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                              : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                          }`}
+                        >
+                          {item.leaveType}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                            item.status === 'Approved'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              : item.status === 'Rejected'
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              item.status === 'Approved'
+                                ? 'bg-emerald-500'
+                                : item.status === 'Rejected'
+                                ? 'bg-rose-500'
+                                : 'bg-amber-400'
+                            }`}
+                          />
+                          {item.status}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Schedule Window + Reason */}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>
+                            {formatHumanDate(item.startDate)}
+                            {item.endDate && item.endDate !== item.startDate ? ` — ${formatHumanDate(item.endDate)}` : ''}
+                          </span>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums">
+                          {item.daysCount} {item.daysCount === 1 ? 'day' : 'days'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                          <Clock className="w-3 h-3" />
+                          Submitted {formatHumanDate(item.submittedAt)}
+                        </span>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-zinc-50/90 dark:bg-zinc-950/60 border border-zinc-200/60 dark:border-zinc-800/80 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+                        {item.reason}
+                      </div>
+
+                      {item.documentUrl && (
+                        <div className="flex items-center">
+                          <a
+                            href={item.documentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download={item.documentUrl.startsWith('data:') ? item.documentName || 'supporting-document' : undefined}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-zinc-700 hover:text-indigo-700 dark:text-zinc-300 dark:hover:text-indigo-300 text-[11px] font-medium transition-colors"
+                          >
+                            <Paperclip className="w-3 h-3" />
+                            <span>{item.documentName || 'View Supporting Document'}</span>
+                            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Footer Status & Actions */}
+                    <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+                        {item.streakProtected ? (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Streak Frozen & Protected</span>
+                          </span>
+                        ) : (
+                          <span className="text-zinc-400 inline-flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Pending streak freeze confirmation</span>
+                          </span>
+                        )}
+                        {item.tasksRescheduled > 0 && (
+                          <span className="text-indigo-600 dark:text-indigo-400 font-medium">
+                            • {item.tasksRescheduled} {item.tasksRescheduled === 1 ? 'task deadline' : 'task deadlines'} auto-extended
+                          </span>
+                        )}
+                      </div>
+
+                      {item.status === 'Pending' && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCheckImpact(item)}
+                            disabled={impactLoading === item.leaveId}
+                            className="px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>{impactLoading === item.leaveId ? 'Analyzing...' : 'Check Task Impact'}</span>
+                          </button>
+
+                          {!PERMISSIONS.canApproveLeaves(user?.role) ? (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-500/10 px-3 py-1.5 rounded-full">
+                              Awaiting manager review
+                            </span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleApprove(item.leaveId)}
+                                className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Approve Request</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleReject(item.leaveId)}
+                                className="px-3.5 py-1.5 rounded-full bg-zinc-100 hover:bg-rose-50 text-zinc-700 hover:text-rose-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-rose-500/15 dark:hover:text-rose-300 text-xs font-medium transition-colors cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Capacity & Task Impact Analysis */}
+                    {impactMap[item.leaveId] && (
+                      <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-500/20 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                            Capacity & Task Impact Analysis
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                              impactMap[item.leaveId].riskLevel === 'High'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : impactMap[item.leaveId].riskLevel === 'Medium'
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {impactMap[item.leaveId].riskLevel} Risk
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-zinc-700 dark:text-zinc-300">
+                          {impactMap[item.leaveId].recommendation}
+                        </p>
+                        {impactMap[item.leaveId].impactedTasks?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {impactMap[item.leaveId].impactedTasks.map((t) => (
+                              <span
+                                key={t.taskId}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white dark:bg-zinc-900 border border-indigo-200/60 dark:border-indigo-500/20 text-[10px] font-medium text-zinc-700 dark:text-zinc-300"
+                              >
+                                <span className="font-mono text-indigo-600 dark:text-indigo-400">{t.taskId}</span>
+                                <span className="truncate max-w-[200px]">{t.title}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
-        ))}
+        </div>
       </div>
 
       {/* Submit Leave Modal */}
