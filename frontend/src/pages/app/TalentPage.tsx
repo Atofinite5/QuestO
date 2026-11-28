@@ -12,9 +12,9 @@ import {
   Filter, Star, AlertCircle, AlertTriangle, Sparkles,
   Upload, FileText, X, ChevronDown, Loader2, MapPin,
   Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight,
-  Pencil, GripVertical
+  Pencil, GripVertical, GitPullRequest, Play
 } from 'lucide-react';
-import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult } from '../../services/api';
+import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult, TrialScorecardResponse } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
@@ -247,15 +247,22 @@ const CandidateCard: React.FC<{
         </div>
       </div>
 
-      {/* Role + Applied Date Chip */}
+      {/* Role + Applied Date Chip + Trial Badge */}
       <div className="flex items-center justify-between gap-2 text-[11.5px]">
         <div className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300 min-w-0">
           <Briefcase className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <span className="truncate">{applicant.role}</span>
         </div>
-        <span className="px-2 py-0.5 rounded-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/70 text-[10px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
-          {appliedShort}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {applicant.feedback?.includes('[Trial Active') && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+              Trial Active
+            </span>
+          )}
+          <span className="px-2 py-0.5 rounded-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/70 text-[10px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {appliedShort}
+          </span>
+        </div>
       </div>
 
       {/* Skills */}
@@ -434,6 +441,9 @@ export const TalentPage: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draggedAppId, setDraggedAppId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<ApplicantStage | null>(null);
+  const [trialGithubHandle, setTrialGithubHandle] = useState('');
+  const [trialLoading, setTrialLoading] = useState(false);
+  const [trialScorecard, setTrialScorecard] = useState<TrialScorecardResponse['scorecard'] | null>(null);
 
   const handleCopyText = async (key: string, text: string) => {
     try {
@@ -448,10 +458,49 @@ export const TalentPage: React.FC = () => {
   useEffect(() => {
     if (!selectedApplicant) {
       setScreeningResult(null);
+      setTrialScorecard(null);
+      setTrialGithubHandle('');
       return;
     }
     setScreeningResult(screeningCache[selectedApplicant.appId] || null);
+    const match = selectedApplicant.feedback?.match(/GitHub:\s*@([A-Za-z0-9-]+)/i);
+    const extractedHandle = match?.[1] || '';
+    setTrialGithubHandle(extractedHandle);
+    ApiService.getTrialScorecard({
+      email: selectedApplicant.email,
+      name: selectedApplicant.name,
+      githubLogin: extractedHandle,
+    }).then((res) => setTrialScorecard(res.scorecard));
   }, [selectedApplicant?.appId]);
+
+  const handleStartTrial = async () => {
+    if (!selectedApplicant) return;
+    setTrialLoading(true);
+    try {
+      const res = await ApiService.startCandidateTrial(selectedApplicant.appId, trialGithubHandle);
+      if (res.success) {
+        if (res.updatedFeedback) {
+          setSelectedApplicant((prev) => (prev ? { ...prev, feedback: res.updatedFeedback } : null));
+        }
+        const refreshed = await ApiService.getTrialScorecard({
+          email: selectedApplicant.email,
+          name: selectedApplicant.name,
+          githubLogin: trialGithubHandle,
+        });
+        setTrialScorecard(refreshed.scorecard);
+        addNotification({
+          title: `🧪 3-Day Trial Started: ${selectedApplicant.name}`,
+          message: `Provisioned 2 Work-Sample Trial Quests in Tasks Board (${trialGithubHandle ? `@${trialGithubHandle.replace(/^@/, '')}` : selectedApplicant.email}).`,
+          type: 'directive',
+          actionUrl: '/app/tasks',
+          targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        });
+        await load();
+      }
+    } finally {
+      setTrialLoading(false);
+    }
+  };
 
   const handleScreenCandidate = async () => {
     if (!selectedApplicant) return;
@@ -1369,6 +1418,62 @@ export const TalentPage: React.FC = () => {
                       <p className="text-xs text-zinc-400 italic">
                         No recruiting highlights added yet.
                       </p>
+                    )}
+                  </div>
+
+                  {/* 3-Day Work-Sample Trial & Proof-of-Work Scorecard */}
+                  <div className="p-4 rounded-2xl border border-indigo-200/80 dark:border-indigo-500/25 bg-indigo-50/40 dark:bg-indigo-500/5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                        <GitPullRequest className="w-3.5 h-3.5" />
+                        3-Day Work-Sample Trial
+                      </span>
+                      {trialScorecard && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300">
+                          {trialScorecard.recommendation} · {trialScorecard.readinessScore}/100
+                        </span>
+                      )}
+                    </div>
+
+                    {trialScorecard?.trialActive ? (
+                      <div className="grid grid-cols-4 gap-2">
+                        {[
+                          { label: 'Quests Done', value: `${trialScorecard.trialTasksDone}/${trialScorecard.trialTasksTotal}` },
+                          { label: 'PRs Merged', value: `${trialScorecard.prsMerged}/${trialScorecard.prsTracked}` },
+                          { label: 'Cycle Time', value: `${trialScorecard.avgCycleTimeHours}h` },
+                          { label: 'Standups', value: `${trialScorecard.standupsCount}` },
+                        ].map((m) => (
+                          <div key={m.label} className="rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 p-2 text-center">
+                            <p className="text-[10px] text-zinc-400">{m.label}</p>
+                            <p className="text-xs font-bold tabular-nums text-zinc-900 dark:text-white mt-0.5">{m.value}</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                        Assign 2 scoped work-sample quests (Bugfix + AI PR Audit) and auto-score real GitHub PR delivery before extending an offer.
+                      </p>
+                    )}
+
+                    {!isTerminalStage && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={trialGithubHandle}
+                          onChange={(e) => setTrialGithubHandle(e.target.value)}
+                          placeholder="@github-username (optional)"
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleStartTrial}
+                          disabled={trialLoading}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          {trialLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                          <span>{trialScorecard?.trialActive ? 'Refresh Trial' : 'Launch 3-Day Trial'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 

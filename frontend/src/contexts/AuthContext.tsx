@@ -98,6 +98,19 @@ export const DEV_ACCOUNTS: DevAccount[] = [
     avatarColor: 'from-blue-500 to-indigo-600',
   },
   {
+    id: 'dev-trial',
+    email: 'maya.sen@cmu.edu',
+    password: 'demo',
+    name: 'Maya Sen',
+    role: 'TRIAL_CANDIDATE',
+    roleTitle: '3-Day Work-Sample Trial Candidate',
+    category: 'Engineering',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'Scoped 3-day paid trial quests, GitHub PR delivery & daily standup evaluation',
+    avatarColor: 'from-amber-500 to-orange-600',
+  },
+  {
     id: 'dev-tenant-acme',
     email: 'sarah.chen@acme-systems.com',
     password: 'demo',
@@ -132,6 +145,7 @@ const ROLE_STYLE: Record<UserRole, string> = {
   TEAM_LEAD: 'from-cyan-500 to-blue-600',
   ENGINEER: 'from-purple-500 to-pink-600',
   INTERN: 'from-blue-500 to-indigo-600',
+  TRIAL_CANDIDATE: 'from-amber-500 to-orange-600',
 };
 
 function makeUserFromDevAccount(account: DevAccount): User {

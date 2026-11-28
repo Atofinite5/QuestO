@@ -384,8 +384,8 @@ export const StandupsPage: React.FC = () => {
     await transcribeBlob(file, file.name);
   };
 
-  // 1-Click Auto-Fill Toggle from Real Tasks
-  const handleAutoFillFromTasks = () => {
+  // 1-Click Auto-Fill Toggle from Real GitHub PRs + Assigned Tasks
+  const handleAutoFillFromTasks = async () => {
     setAudioError(null);
 
     if (isAutoFilled) {
@@ -402,6 +402,9 @@ export const StandupsPage: React.FC = () => {
       return;
     }
 
+    const ghAutofill = await ApiService.getGitHubStandupAutofill(user?.name || user?.email);
+    const ghDraft = ghAutofill.tasksCompletedDraft.trim();
+
     const myTasks = tasks.filter(t =>
       (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
       (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
@@ -409,8 +412,8 @@ export const StandupsPage: React.FC = () => {
     const isLeadOrExec = isExec || user?.role === 'TEAM_LEAD';
     const sourceTasks = myTasks.length > 0 ? myTasks : isLeadOrExec ? tasks : [];
 
-    if (sourceTasks.length === 0) {
-      setAudioError('No assigned quests found in the task board to auto-fill.');
+    if (sourceTasks.length === 0 && !ghDraft) {
+      setAudioError('No recent GitHub PRs or assigned quests found to auto-fill.');
       return;
     }
 
@@ -422,7 +425,8 @@ export const StandupsPage: React.FC = () => {
       t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
     );
 
-    const doneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const taskDoneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const doneStr = [ghDraft, taskDoneStr].filter(Boolean).join('\n');
     const planStr = planned.map(t => `• ${t.title} (${t.taskId})`).join('\n');
     const blockStr = blocked
       .map(t => `• BLOCKED: ${t.title} - ${t.blockerDetails || 'Awaiting external dependency'}`)

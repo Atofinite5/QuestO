@@ -6,6 +6,8 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
+import type { TaskItem } from '../types';
+
 export interface InternEodPayload {
   internName: string;
   internEmail: string;
@@ -248,6 +250,65 @@ export interface BackendSettings {
   n8nWebhookUrl: string;
   aiModel?: string;
   useLiveBackend: boolean;
+}
+
+export interface GitHubPrItem {
+  id: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  branch: string;
+  url: string;
+  authorLogin: string;
+  linkedTaskId?: string;
+  state: 'draft' | 'open' | 'in_review' | 'changes_requested' | 'approved' | 'merged' | 'closed';
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  createdAt: string;
+  firstReviewedAt?: string;
+  mergedAt?: string;
+  timeToFirstReviewHours?: number;
+  cycleTimeHours?: number;
+  reviewers: string[];
+  checksConclusion?: 'success' | 'failure' | 'pending';
+}
+
+export interface GitHubMetricsResponse {
+  status: string;
+  summary: {
+    totalPrs: number;
+    openPrs: number;
+    mergedPrs: number;
+    stalePrsCount: number;
+    avgCycleTimeHours: number;
+    avgTimeToFirstReviewHours: number;
+    smallBatchRate: number;
+  };
+  stalePrs: GitHubPrItem[];
+  pullRequests: GitHubPrItem[];
+}
+
+export interface GitHubStandupAutofillResponse {
+  status: string;
+  count: number;
+  tasksCompletedDraft: string;
+  pullRequests: GitHubPrItem[];
+}
+
+export interface TrialScorecardResponse {
+  status: string;
+  scorecard: {
+    trialActive: boolean;
+    trialTasksTotal: number;
+    trialTasksDone: number;
+    prsTracked: number;
+    prsMerged: number;
+    avgCycleTimeHours: number;
+    standupsCount: number;
+    readinessScore: number;
+    recommendation: string;
+  };
 }
 
 const SETTINGS_KEY = 'questo_backend_settings';
@@ -1026,5 +1087,153 @@ export class ApiService {
       throw new Error(data?.message || `Resume parsing failed (HTTP ${res.status})`);
     }
     return data as ParsedResumeResult;
+  }
+
+  public static async getGitHubMetrics(): Promise<GitHubMetricsResponse> {
+    const remote = await this.requestBackend<GitHubMetricsResponse>('/api/github/metrics', {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (remote?.summary) return remote;
+    return {
+      status: 'offline',
+      summary: {
+        totalPrs: 0,
+        openPrs: 0,
+        mergedPrs: 0,
+        stalePrsCount: 0,
+        avgCycleTimeHours: 0,
+        avgTimeToFirstReviewHours: 0,
+        smallBatchRate: 0,
+      },
+      stalePrs: [],
+      pullRequests: [],
+    };
+  }
+
+  public static async getGitHubStandupAutofill(author?: string): Promise<GitHubStandupAutofillResponse> {
+    const query = author ? `?author=${encodeURIComponent(author)}` : '';
+    const remote = await this.requestBackend<GitHubStandupAutofillResponse>(
+      `/api/github/standup-autofill${query}`,
+      { method: 'GET', signal: AbortSignal.timeout(8000) }
+    );
+    if (remote?.status === 'success') return remote;
+    return { status: 'offline', count: 0, tasksCompletedDraft: '', pullRequests: [] };
+  }
+
+  public static async startCandidateTrial(
+    appId: string,
+    githubHandle?: string
+  ): Promise<{ success: boolean; updatedFeedback?: string }> {
+    const remote = await this.requestBackend<{ status: string; applicant?: ApplicantItem; trialTasks?: TaskItem[] }>(
+      `/api/applicants/${encodeURIComponent(appId)}/start-trial`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ githubHandle: githubHandle || '' }),
+      }
+    );
+
+    const apps = this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
+    const target = apps.find((a) => a.appId === appId);
+    const cleanHandle = (githubHandle || '').trim().replace(/^@/, '');
+    const handleTag = cleanHandle ? ` · GitHub: @${cleanHandle}` : '';
+    const updatedFeedback =
+      remote?.applicant?.feedback ||
+      (target
+        ? `[Trial Active: 3-Day Work Sample${handleTag}] ${(target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim()}`.trim()
+        : undefined);
+
+    if (target && updatedFeedback) {
+      target.feedback = updatedFeedback;
+      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(apps));
+    }
+
+    if (remote?.trialTasks?.length) {
+      const existingTasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
+      const merged = [...remote.trialTasks, ...existingTasks.filter((t) => !remote.trialTasks!.some((rt) => rt.taskId === t.taskId))];
+      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(merged));
+    } else if (target) {
+      const now = new Date();
+      const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
+      const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
+      const suffix = target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4) || '100';
+      const localTrialTasks: TaskItem[] = [
+        {
+          taskId: `QST-TRL-${suffix}1`,
+          title: `[Trial] Debug & ship fix + test for ${target.name}`,
+          description: `3-Day Work-Sample Quest for ${target.role}. Fix edge-case failure and open a PR referencing QST-TRL-${suffix}1.`,
+          assignee: target.name,
+          assigneeEmail: target.email,
+          priority: 'P1 - High',
+          status: 'Ready',
+          xpBounty: 60,
+          createdAt,
+          deadline,
+          tags: ['trial-quest', 'work-sample'],
+        },
+        {
+          taskId: `QST-TRL-${suffix}2`,
+          title: `[Trial] Audit AI-generated PR & review checklist`,
+          description: `Identify security/logic defects in sample PR and verify fixes referencing QST-TRL-${suffix}2.`,
+          assignee: target.name,
+          assigneeEmail: target.email,
+          priority: 'P1 - High',
+          status: 'Backlog',
+          xpBounty: 60,
+          createdAt,
+          deadline,
+          tags: ['trial-quest', 'code-review'],
+        },
+      ];
+      await this.saveTasksBatch(localTrialTasks);
+    }
+
+    return { success: Boolean(remote?.status === 'success' || target), updatedFeedback };
+  }
+
+  public static async getTrialScorecard(params: {
+    email?: string;
+    name?: string;
+    githubLogin?: string;
+  }): Promise<TrialScorecardResponse> {
+    const qs = new URLSearchParams();
+    if (params.email) qs.set('email', params.email);
+    if (params.name) qs.set('name', params.name);
+    if (params.githubLogin) qs.set('githubLogin', params.githubLogin);
+
+    const remote = await this.requestBackend<TrialScorecardResponse>(
+      `/api/github/trial-scorecard?${qs.toString()}`,
+      { method: 'GET', signal: AbortSignal.timeout(8000) }
+    );
+    if (remote?.scorecard) return remote;
+
+    const tasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
+    const eods = this.readLocal<InternEodItem>(STORAGE_EOD_KEY, []);
+    const email = (params.email || '').toLowerCase();
+    const name = (params.name || '').toLowerCase();
+    const trialTasks = tasks.filter(
+      (t) =>
+        (t.tags?.includes('trial-quest') || t.taskId.startsWith('QST-TRL-')) &&
+        ((email && t.assigneeEmail.toLowerCase() === email) || (name && t.assignee.toLowerCase() === name))
+    );
+    const done = trialTasks.filter((t) => t.status === 'Done').length;
+    const standupsCount = eods.filter(
+      (e) => (email && e.internEmail.toLowerCase() === email) || (name && e.internName.toLowerCase() === name)
+    ).length;
+    const score = Math.min(100, (trialTasks.length ? Math.round((done / trialTasks.length) * 50) : 0) + Math.min(15, standupsCount * 5));
+    return {
+      status: 'offline',
+      scorecard: {
+        trialActive: trialTasks.length > 0,
+        trialTasksTotal: trialTasks.length,
+        trialTasksDone: done,
+        prsTracked: 0,
+        prsMerged: 0,
+        avgCycleTimeHours: 0,
+        standupsCount,
+        readinessScore: score,
+        recommendation: trialTasks.length > 0 ? (score >= 75 ? 'Strong Hire' : 'Awaiting Trial Delivery') : 'Not Started',
+      },
+    };
   }
 }

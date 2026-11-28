@@ -113,6 +113,30 @@ export interface SecurityAuditRecord {
   metadata?: Record<string, unknown>;
 }
 
+export interface PullRequestRecord {
+  id: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  branch: string;
+  url: string;
+  authorLogin: string;
+  linkedTaskId?: string;
+  state: 'draft' | 'open' | 'in_review' | 'changes_requested' | 'approved' | 'merged' | 'closed';
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  createdAt: string;
+  firstReviewedAt?: string;
+  approvedAt?: string;
+  mergedAt?: string;
+  closedAt?: string;
+  timeToFirstReviewHours?: number;
+  cycleTimeHours?: number;
+  reviewers: string[];
+  checksConclusion?: 'success' | 'failure' | 'pending';
+}
+
 export const store = {
   eods: [
     {
@@ -204,4 +228,6 @@ export const store = {
   ] as OrganizationRecord[],
 
   securityLogs: [] as SecurityAuditRecord[],
+  pullRequests: [] as PullRequestRecord[],
+  processedDeliveries: new Set<string>(),
 };

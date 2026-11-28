@@ -24,4 +24,6 @@ export const env = {
   groqChatModel: process.env.GROQ_CHAT_MODEL || process.env.AI_MODEL || 'openai/gpt-oss-120b',
   groqTranscribeModel: process.env.GROQ_TRANSCRIBE_MODEL || 'whisper-large-v3',
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
+  githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
+  githubToken: process.env.GITHUB_TOKEN || '',
 };
