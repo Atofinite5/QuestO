@@ -2,29 +2,75 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  html, body {
-    font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  }
+:root {
+  --q-bg-canvas: #F8F7F4;
+  --q-bg-sidebar: #F4F2ED;
+  --q-bg-card: #FFFFFF;
+  --q-bg-muted: #EFECE6;
+  --q-text-primary: #171717;
+  --q-text-secondary: #777777;
+  --q-text-tertiary: #9B9890;
+  --q-border: #E8E6E1;
+  --q-border-strong: #D6D3CB;
+  --q-cobalt-soft: #EEF0FC;
+  --q-cobalt-ink: #3546C7;
+  --q-apricot-soft: #FDF3EA;
+}
 
-  body {
-    @apply bg-zinc-50 dark:bg-[#0c0d12] text-zinc-900 dark:text-zinc-100 font-sans antialiased;
+.dark {
+  --q-bg-canvas: #111110;
+  --q-bg-sidebar: #161614;
+  --q-bg-card: #1B1B19;
+  --q-bg-muted: #242421;
+  --q-text-primary: #F4F3EF;
+  --q-text-secondary: #A19E95;
+  --q-text-tertiary: #75726A;
+  --q-border: #2B2A27;
+  --q-border-strong: #3A3834;
+  --q-cobalt-soft: rgba(67, 85, 219, 0.18);
+  --q-cobalt-ink: #8C99F5;
+  --q-apricot-soft: rgba(233, 154, 88, 0.16);
+}
+
+@layer base {
+  html {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* High-Contrast Crisp Selection Styling */
+  body {
+    background-color: var(--q-bg-canvas);
+    color: var(--q-text-primary);
+    @apply font-sans antialiased;
+  }
+
   ::selection {
-    background-color: rgba(99, 102, 241, 0.22);
-    color: #0f172a;
+    background-color: rgba(67, 85, 219, 0.16);
+    color: #171717;
   }
 
   .dark ::selection {
-    background-color: rgba(99, 102, 241, 0.45);
+    background-color: rgba(99, 116, 242, 0.35);
     color: #ffffff;
   }
 }
 
-/* Custom Scrollbar */
+@layer components {
+  .swiss-card {
+    background-color: var(--q-bg-card);
+    border: 1px solid var(--q-border);
+    @apply rounded-xl shadow-swiss-xs;
+  }
+
+  .swiss-interactive {
+    @apply transition-all duration-150 hover:border-line-strong hover:shadow-swiss-sm;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Restrained Editorial Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -33,21 +79,29 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(160, 160, 160, 0.2);
+  background: rgba(119, 119, 119, 0.22);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(160, 160, 160, 0.35);
+  background: rgba(119, 119, 119, 0.4);
 }
 
-/* Shimmer animation & Apple / Airbnb motion */
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Shimmer & Skeleton Motion */
 @keyframes shimmer {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
 }
 
 .animate-shimmer {
-  animation: shimmer 2.5s infinite;
+  animation: shimmer 2.2s infinite;
 }
 
 @keyframes airbnb-shimmer {
@@ -58,9 +112,9 @@
 .airbnb-skeleton {
   background: linear-gradient(
     90deg,
-    rgba(228, 228, 231, 0.45) 0%,
-    rgba(250, 250, 250, 0.95) 50%,
-    rgba(228, 228, 231, 0.45) 100%
+    rgba(232, 230, 225, 0.55) 0%,
+    rgba(255, 255, 255, 0.9) 50%,
+    rgba(232, 230, 225, 0.55) 100%
   );
   background-size: 200% 100%;
   animation: airbnb-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -69,9 +123,9 @@
 .dark .airbnb-skeleton {
   background: linear-gradient(
     90deg,
-    rgba(39, 39, 42, 0.4) 0%,
-    rgba(63, 63, 70, 0.75) 50%,
-    rgba(39, 39, 42, 0.4) 100%
+    rgba(43, 42, 39, 0.5) 0%,
+    rgba(64, 62, 57, 0.8) 50%,
+    rgba(43, 42, 39, 0.5) 100%
   );
   background-size: 200% 100%;
   animation: airbnb-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -85,5 +139,5 @@
 
 @keyframes apple-spoke-fade {
   0% { opacity: 1; }
-  100% { opacity: 0.12; }
+  100% { opacity: 0.14; }
 }

@@ -1,41 +1,41 @@
 <!doctype html>
-<html lang="en" class="dark scroll-smooth">
+<html lang="en" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Questo Enterprise 2.0 — Autonomous Engineering & Operations Platform</title>
-    <meta name="description" content="Autonomous company operations, engineering leadership, talent pipeline, and real-time intern workflow intelligence orchestrated via Google Sheets, Gemini 2.5 Flash, and n8n." />
-    
-    <!-- Synchronous Theme Initializer to prevent flash of incorrect theme -->
+    <title>Questo — Enterprise Operations & Leadership Intelligence</title>
+    <meta name="description" content="Enterprise operations, engineering leadership, project execution, and team intelligence unified in one connected workspace." />
+
+    <!-- Synchronous Theme Initializer: Swiss Editorial light mode is default -->
     <script>
       (function() {
         try {
           var saved = localStorage.getItem('questo_theme');
-          if (saved === 'light') {
-            document.documentElement.classList.remove('dark');
-          } else {
+          if (saved === 'dark') {
             document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
           }
         } catch (e) {
-          document.documentElement.classList.add('dark');
+          document.documentElement.classList.remove('dark');
         }
       })();
     </script>
 
     <!-- Open Graph / Social Media -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Questo Enterprise 2.0 — Autonomous Engineering & Operations" />
-    <meta property="og:description" content="Autonomous company operations, engineering leadership, talent pipeline, and real-time intern workflow intelligence orchestrated via Google Sheets, Gemini 2.5 Flash, and n8n." />
-    
+    <meta property="og:title" content="Questo — Enterprise Operations & Leadership Intelligence" />
+    <meta property="og:description" content="Enterprise operations, engineering leadership, project execution, and team intelligence unified in one connected workspace." />
+
     <link rel="preconnect" href="https://api.fontshare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500,700,900&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased min-h-screen">
+  <body class="bg-[#F8F7F4] dark:bg-[#111110] text-[#171717] dark:text-[#F4F3EF] font-sans antialiased min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

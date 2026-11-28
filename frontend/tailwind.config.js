@@ -8,47 +8,67 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: '#07080c',
+        // Swiss Editorial Hybrid semantic tokens (CSS var backed for light + dark)
+        canvas: 'var(--q-bg-canvas)',
+        sidebar: 'var(--q-bg-sidebar)',
+        card: 'var(--q-bg-card)',
+        muted: 'var(--q-bg-muted)',
+        ink: {
+          primary: 'var(--q-text-primary)',
+          secondary: 'var(--q-text-secondary)',
+          tertiary: 'var(--q-text-tertiary)',
+        },
+        line: {
+          DEFAULT: 'var(--q-border)',
+          strong: 'var(--q-border-strong)',
+        },
+        cobalt: {
+          DEFAULT: '#4355DB',
+          hover: '#3546C7',
+          soft: 'var(--q-cobalt-soft)',
+          ink: 'var(--q-cobalt-ink)',
+        },
+        apricot: {
+          DEFAULT: '#E99A58',
+          soft: 'var(--q-apricot-soft)',
+        },
+        status: {
+          success: '#269B68',
+          warning: '#E5A13D',
+          error: '#DC6262',
+        },
+        // Legacy aliases preserved for backward compatibility
+        background: '#F8F7F4',
         surface: {
-          50: '#1e2230',
-          100: '#161922',
-          200: '#11131a',
-          300: '#0c0e14',
-          DEFAULT: '#0f121a',
+          50: '#F8F7F4',
+          100: '#F1EFEA',
+          200: '#E8E6E1',
+          300: '#D6D3CB',
+          DEFAULT: '#FFFFFF',
         },
         questo: {
-          cyan: '#06b6d4',
-          indigo: '#6366f1',
-          violet: '#8b5cf6',
-          emerald: '#10b981',
-          rose: '#f43f5e',
-          amber: '#f59e0b',
-        }
+          cyan: '#4355DB',
+          indigo: '#4355DB',
+          violet: '#7C5CDB',
+          emerald: '#269B68',
+          rose: '#DC6262',
+          amber: '#E5A13D',
+        },
       },
       fontFamily: {
-        sans: ['Satoshi', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+        sans: ['"Geist"', '"Inter"', 'Satoshi', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+      },
+      boxShadow: {
+        'swiss-xs': '0 1px 2px rgba(23, 23, 23, 0.03)',
+        'swiss-sm': '0 1px 3px rgba(23, 23, 23, 0.04), 0 1px 2px rgba(23, 23, 23, 0.02)',
+        'swiss-md': '0 6px 20px -6px rgba(23, 23, 23, 0.08), 0 2px 6px -2px rgba(23, 23, 23, 0.04)',
+        'swiss-lg': '0 18px 40px -12px rgba(23, 23, 23, 0.14)',
       },
       animation: {
         'pulse-slow': 'pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        'glow-pulse': 'glowPulse 3s ease-in-out infinite',
-        'float': 'float 6s ease-in-out infinite',
       },
-      keyframes: {
-        glowPulse: {
-          '0%, 100%': { opacity: '0.4', transform: 'scale(1)' },
-          '50%': { opacity: '0.8', transform: 'scale(1.05)' },
-        },
-        float: {
-          '0%, 100%': { transform: 'translateY(0px)' },
-          '50%': { transform: 'translateY(-8px)' },
-        }
-      },
-      backgroundImage: {
-        'radial-glow': 'radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.15), transparent 70%)',
-        'grid-pattern': 'linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px)',
-      }
     },
   },
   plugins: [],
-}
+};

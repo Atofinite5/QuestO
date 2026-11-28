@@ -14,6 +14,7 @@ import { DashboardLayout } from './layouts/DashboardLayout';
 import { DashboardHome } from './pages/app/DashboardHome';
 import { StandupsPage } from './pages/app/StandupsPage';
 import { TasksPage } from './pages/app/TasksPage';
+import { ProjectsPage } from './pages/app/ProjectsPage';
 import { RoadmapsPage } from './pages/app/RoadmapsPage';
 import { TeamPage } from './pages/app/TeamPage';
 import { TalentPage } from './pages/app/TalentPage';
@@ -84,6 +85,7 @@ export const RootRouter: React.FC = () => {
         <Route index element={<DashboardHome />} />
         <Route path="standups" element={<StandupsPage />} />
         <Route path="tasks" element={<TasksPage />} />
+        <Route path="projects" element={<ProjectsPage />} />
         <Route path="roadmaps" element={<RoadmapsPage />} />
         <Route path="team" element={<TeamPage />} />
         

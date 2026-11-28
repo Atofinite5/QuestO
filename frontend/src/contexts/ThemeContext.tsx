@@ -12,16 +12,16 @@ interface ThemeContextType {
 const THEME_STORAGE_KEY = 'questo_theme';
 
 function getStoredTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') {
       return saved;
     }
-    // Default to dark mode for Questo brand aesthetic
-    return 'dark';
+    // Swiss Editorial Hybrid light theme is default on first load
+    return 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
@@ -30,7 +30,6 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<Theme>(getStoredTheme);
 
-  // Sync class on root documentElement and localStorage
   const applyTheme = (targetTheme: Theme) => {
     const root = document.documentElement;
     if (targetTheme === 'dark') {
@@ -49,7 +48,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyTheme(theme);
   }, [theme]);
 
-  // Sync across tabs/windows
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === THEME_STORAGE_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
@@ -61,7 +59,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const toggleTheme = () => {
-    setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   const setTheme = (newTheme: Theme) => {

@@ -1,32 +1,35 @@
 import React from 'react';
 import { Inbox } from 'lucide-react';
+import { cn } from '../../lib/cn';
 
 interface EmptyStateProps {
   icon?: React.ReactNode;
   title: string;
   description: string;
   action?: React.ReactNode;
+  className?: string;
 }
 
 export const EmptyState: React.FC<EmptyStateProps> = ({
   icon,
   title,
   description,
-  action
+  action,
+  className,
 }) => {
   return (
-    <div className="py-14 px-6 text-center rounded-2xl border border-dashed border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 flex flex-col items-center justify-center">
-      <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 flex items-center justify-center mb-3">
-        {icon || <Inbox className="w-6 h-6" />}
+    <div
+      className={cn(
+        'py-12 px-6 text-center rounded-xl border border-dashed border-line-strong bg-muted/35 flex flex-col items-center justify-center',
+        className
+      )}
+    >
+      <div className="w-11 h-11 rounded-xl bg-card border border-line text-ink-secondary flex items-center justify-center mb-3 shadow-swiss-xs">
+        {icon || <Inbox className="w-5 h-5" />}
       </div>
-      <h3 className="text-sm font-semibold text-zinc-900 dark:text-white mb-1">
-        {title}
-      </h3>
-      <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mb-4">
-        {description}
-      </p>
+      <h3 className="text-[14px] font-semibold text-ink-primary mb-1">{title}</h3>
+      <p className="text-xs text-ink-secondary max-w-sm leading-relaxed mb-4">{description}</p>
       {action && <div>{action}</div>}
     </div>
   );
 };
-

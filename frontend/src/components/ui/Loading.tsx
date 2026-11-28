@@ -4,7 +4,7 @@ interface AppleSpinnerProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
   label?: string;
-  tone?: 'default' | 'indigo' | 'white';
+  tone?: 'default' | 'indigo' | 'cobalt' | 'white';
 }
 
 const SPINNER_SIZES = {
@@ -15,10 +15,6 @@ const SPINNER_SIZES = {
   xl: { box: 48, stroke: 4, length: 12, dist: 11 },
 };
 
-/**
- * Apple iOS / macOS Radiating Spoke Spinner
- * 12 precision-tapered capsule spokes with stepped opacity animation
- */
 export const AppleSpinner: React.FC<AppleSpinnerProps> = ({
   size = 'md',
   className = '',
@@ -29,9 +25,10 @@ export const AppleSpinner: React.FC<AppleSpinnerProps> = ({
   const center = config.box / 2;
 
   const toneColor = {
-    default: 'text-zinc-400 dark:text-zinc-500',
-    indigo: 'text-indigo-500 dark:text-indigo-400',
-    white: 'text-white/80',
+    default: 'text-ink-tertiary',
+    indigo: 'text-[#4355DB]',
+    cobalt: 'text-[#4355DB]',
+    white: 'text-white/85',
   }[tone];
 
   return (
@@ -71,7 +68,7 @@ export const AppleSpinner: React.FC<AppleSpinnerProps> = ({
       </svg>
 
       {label && (
-        <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400 tracking-tight font-sans">
+        <span className="text-xs font-medium text-ink-secondary tracking-tight font-sans">
           {label}
         </span>
       )}
@@ -81,22 +78,17 @@ export const AppleSpinner: React.FC<AppleSpinnerProps> = ({
 
 export const LoadingSpinner = AppleSpinner;
 
-/**
- * Airbnb × Apple Frosted Glass Loading Pill / Card
- */
 export const LoadingCard: React.FC<{ message?: string; height?: string }> = ({
-  message = 'Curating workspace telemetry...',
+  message = 'Loading workspace data...',
   height = 'h-64',
 }) => {
   return (
-    <div className={`w-full ${height} rounded-3xl border border-zinc-200/60 dark:border-zinc-800/60 bg-gradient-to-b from-white/90 to-zinc-50/70 dark:from-zinc-900/80 dark:to-zinc-950/60 backdrop-blur-2xl flex flex-col items-center justify-center p-6 relative overflow-hidden shadow-xs`}>
-      {/* Ambient breathing halo */}
-      <div className="absolute w-64 h-64 rounded-full bg-gradient-to-tr from-indigo-500/10 via-purple-500/10 to-transparent blur-3xl pointer-events-none animate-pulse" />
-
-      {/* Frosted floating capsule */}
-      <div className="relative px-6 py-3.5 rounded-full bg-white/90 dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/80 shadow-xl flex items-center gap-3 backdrop-blur-md">
-        <AppleSpinner size="md" tone="indigo" />
-        <span className="text-xs font-semibold tracking-tight text-zinc-800 dark:text-zinc-200 font-sans">
+    <div
+      className={`w-full ${height} rounded-xl border border-line bg-card flex flex-col items-center justify-center p-6 shadow-swiss-xs`}
+    >
+      <div className="px-5 py-3 rounded-full bg-canvas border border-line shadow-swiss-xs flex items-center gap-3">
+        <AppleSpinner size="sm" tone="cobalt" />
+        <span className="text-xs font-medium tracking-tight text-ink-primary">
           {message}
         </span>
       </div>
@@ -104,36 +96,29 @@ export const LoadingCard: React.FC<{ message?: string; height?: string }> = ({
   );
 };
 
-/**
- * Full-screen frosted clearance overlay (Apple & Airbnb Grade)
- */
 export const LoadingScreen: React.FC<{ message?: string; subtext?: string }> = ({
-  message = 'Verifying workspace clearance...',
-  subtext = 'Validating cryptographic company boundary & role authorization',
+  message = 'Verifying workspace session...',
+  subtext = 'Checking account profile and company clearance',
 }) => {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-zinc-50/80 dark:bg-zinc-950/80 backdrop-blur-2xl text-zinc-900 dark:text-zinc-100 transition-all">
-      <div className="relative flex flex-col items-center max-w-sm text-center px-8 py-9 rounded-3xl bg-white/90 dark:bg-zinc-900/90 border border-zinc-200/80 dark:border-zinc-800/80 shadow-2xl backdrop-blur-xl">
-        {/* Ambient glow */}
-        <div className="absolute inset-0 rounded-3xl bg-gradient-to-tr from-indigo-500/15 via-purple-500/10 to-transparent blur-2xl pointer-events-none" />
-
-        <div className="relative mb-5">
-          <AppleSpinner size="xl" tone="indigo" />
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-canvas text-ink-primary transition-all">
+      <div className="flex flex-col items-center max-w-sm text-center px-8 py-9 rounded-2xl bg-card border border-line shadow-swiss-md">
+        <div className="mb-5">
+          <AppleSpinner size="lg" tone="cobalt" />
         </div>
 
-        <h3 className="text-sm font-bold tracking-tight text-zinc-950 dark:text-white">
+        <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
           {message}
         </h3>
         {subtext && (
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-2 leading-relaxed">
+          <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
             {subtext}
           </p>
         )}
 
-        {/* Micro progress line */}
-        <div className="w-36 h-1 bg-zinc-100 dark:bg-zinc-800 rounded-full mt-5 overflow-hidden relative">
+        <div className="w-36 h-1 bg-muted rounded-full mt-5 overflow-hidden relative">
           <div
-            className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 rounded-full"
+            className="h-full bg-[#4355DB] rounded-full"
             style={{
               animation: 'loading-bar 1.8s cubic-bezier(0.65, 0, 0.35, 1) infinite',
             }}
@@ -144,45 +129,37 @@ export const LoadingScreen: React.FC<{ message?: string; subtext?: string }> = (
   );
 };
 
-/* ─── Airbnb-Grade Skeleton Box Component ─────────────────────── */
 export const SkeletonItem: React.FC<{ className?: string }> = ({ className = '' }) => (
   <div className={`airbnb-skeleton rounded-lg ${className}`} />
 );
 
-/**
- * High-Fidelity Apple/Airbnb Shimmer Skeletons
- * Mimics real layouts so screens never look blank or broken
- */
 export const DashboardSkeleton: React.FC = () => {
   return (
-    <div className="flex-1 p-6 space-y-6 bg-zinc-50/50 dark:bg-zinc-950 min-h-0 overflow-hidden">
-      {/* Top Header skeleton */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="flex-1 p-5 sm:p-6 lg:p-8 max-w-[1440px] mx-auto w-full space-y-6 bg-canvas min-h-0 overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-line">
         <div className="space-y-2">
           <SkeletonItem className="h-3 w-36 rounded-full" />
-          <SkeletonItem className="h-7 w-60 rounded-xl" />
+          <SkeletonItem className="h-7 w-64 rounded-lg" />
           <SkeletonItem className="h-3 w-48 rounded-full" />
         </div>
-        <SkeletonItem className="h-9 w-32 rounded-xl" />
+        <SkeletonItem className="h-9 w-36 rounded-xl" />
       </div>
 
-      {/* KPI Cards skeleton */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-3 shadow-xs">
+          <div key={i} className="p-5 rounded-xl bg-card border border-line space-y-3 shadow-swiss-xs">
             <div className="flex justify-between items-center">
               <SkeletonItem className="h-2.5 w-24 rounded-full" />
-              <SkeletonItem className="h-5 w-5 rounded-md" />
+              <SkeletonItem className="h-7 w-7 rounded-lg" />
             </div>
             <SkeletonItem className="h-8 w-20 rounded-lg" />
-            <SkeletonItem className="h-2 w-32 rounded-full" />
+            <SkeletonItem className="h-2.5 w-32 rounded-full" />
           </div>
         ))}
       </div>
 
-      {/* Grid 2 Column skeleton */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-4 shadow-xs">
+        <div className="lg:col-span-2 p-6 rounded-xl bg-card border border-line space-y-4 shadow-swiss-xs">
           <SkeletonItem className="h-4 w-44 rounded-md" />
           <div className="space-y-3 pt-2">
             {[1, 2, 3, 4].map((i) => (
@@ -190,25 +167,21 @@ export const DashboardSkeleton: React.FC = () => {
             ))}
           </div>
         </div>
-        <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-4 shadow-xs">
+        <div className="p-6 rounded-xl bg-card border border-line space-y-4 shadow-swiss-xs">
           <SkeletonItem className="h-4 w-32 rounded-md" />
-          <SkeletonItem className="h-44 rounded-2xl" />
+          <SkeletonItem className="h-44 rounded-xl" />
         </div>
       </div>
     </div>
   );
 };
 
-/**
- * Daily Standups Skeleton
- */
 export const StandupsSkeleton: React.FC = () => {
   return (
-    <div className="flex-1 p-6 space-y-6 bg-zinc-50/50 dark:bg-zinc-950 min-h-0 overflow-hidden">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="flex-1 p-5 sm:p-6 lg:p-8 max-w-[1440px] mx-auto w-full space-y-6 bg-canvas min-h-0 overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-line">
         <div className="space-y-2">
-          <SkeletonItem className="h-7 w-48 rounded-xl" />
+          <SkeletonItem className="h-7 w-48 rounded-lg" />
           <SkeletonItem className="h-3.5 w-80 rounded-full" />
         </div>
         <div className="flex gap-2">
@@ -217,8 +190,7 @@ export const StandupsSkeleton: React.FC = () => {
         </div>
       </div>
 
-      {/* Adherence Strip */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs flex flex-wrap items-center justify-between gap-4">
+      <div className="p-4 rounded-xl bg-card border border-line shadow-swiss-xs flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <SkeletonItem className="w-10 h-10 rounded-full" />
           <div className="space-y-1.5">
@@ -233,10 +205,9 @@ export const StandupsSkeleton: React.FC = () => {
         </div>
       </div>
 
-      {/* Feed Cards */}
       <div className="space-y-3">
         {[1, 2, 3].map((i) => (
-          <div key={i} className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs space-y-3">
+          <div key={i} className="p-4 rounded-xl bg-card border border-line shadow-swiss-xs space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <SkeletonItem className="w-8 h-8 rounded-full" />
@@ -255,16 +226,12 @@ export const StandupsSkeleton: React.FC = () => {
   );
 };
 
-/**
- * Tasks & Quests Skeleton
- */
 export const TasksSkeleton: React.FC = () => {
   return (
-    <div className="flex-1 p-6 space-y-6 bg-zinc-50/50 dark:bg-zinc-950 min-h-0 overflow-hidden">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="flex-1 p-5 sm:p-6 lg:p-8 max-w-[1440px] mx-auto w-full space-y-6 bg-canvas min-h-0 overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-line">
         <div className="space-y-2">
-          <SkeletonItem className="h-7 w-40 rounded-xl" />
+          <SkeletonItem className="h-7 w-40 rounded-lg" />
           <SkeletonItem className="h-3.5 w-72 rounded-full" />
         </div>
         <div className="flex gap-2">
@@ -273,25 +240,15 @@ export const TasksSkeleton: React.FC = () => {
         </div>
       </div>
 
-      {/* Quest Bounty Strip */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs flex items-center justify-between gap-4">
-        <div className="space-y-2">
-          <SkeletonItem className="h-3.5 w-44 rounded-full" />
-          <SkeletonItem className="h-2.5 w-64 rounded-full" />
-        </div>
-        <SkeletonItem className="h-8 w-28 rounded-full" />
-      </div>
-
-      {/* 4 Kanban Columns */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((col) => (
-          <div key={col} className="p-3.5 rounded-2xl bg-zinc-100/60 dark:bg-zinc-900/60 border border-zinc-200/60 dark:border-zinc-800/60 space-y-3">
+          <div key={col} className="p-3.5 rounded-xl bg-muted/50 border border-line space-y-3">
             <div className="flex items-center justify-between pb-2">
               <SkeletonItem className="h-3.5 w-20 rounded-full" />
               <SkeletonItem className="h-4 w-6 rounded-md" />
             </div>
             {[1, 2].map((card) => (
-              <div key={card} className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-2 shadow-xs">
+              <div key={card} className="p-3.5 rounded-xl bg-card border border-line space-y-2 shadow-swiss-xs">
                 <SkeletonItem className="h-3 w-full rounded-md" />
                 <SkeletonItem className="h-2.5 w-3/4 rounded-md" />
                 <div className="flex justify-between items-center pt-2">
@@ -307,16 +264,12 @@ export const TasksSkeleton: React.FC = () => {
   );
 };
 
-/**
- * Roadmaps Skeleton
- */
 export const RoadmapsSkeleton: React.FC = () => {
   return (
-    <div className="flex-1 p-6 space-y-6 bg-zinc-50/50 dark:bg-zinc-950 min-h-0 overflow-hidden">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="flex-1 p-5 sm:p-6 lg:p-8 max-w-[1440px] mx-auto w-full space-y-6 bg-canvas min-h-0 overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-line">
         <div className="space-y-2">
-          <SkeletonItem className="h-7 w-48 rounded-xl" />
+          <SkeletonItem className="h-7 w-48 rounded-lg" />
           <SkeletonItem className="h-3.5 w-80 rounded-full" />
         </div>
         <div className="flex gap-2">
@@ -325,21 +278,19 @@ export const RoadmapsSkeleton: React.FC = () => {
         </div>
       </div>
 
-      {/* Active Initiative Banner */}
-      <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs space-y-4">
+      <div className="p-6 rounded-xl bg-card border border-line shadow-swiss-xs space-y-4">
         <div className="flex items-center justify-between">
           <SkeletonItem className="h-4 w-32 rounded-full" />
           <SkeletonItem className="h-6 w-24 rounded-full" />
         </div>
-        <SkeletonItem className="h-6 w-3/4 rounded-xl" />
+        <SkeletonItem className="h-6 w-3/4 rounded-lg" />
         <SkeletonItem className="h-3.5 w-full rounded-full" />
         <SkeletonItem className="h-2 w-full rounded-full" />
       </div>
 
-      {/* 4 Milestones Timeline */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs space-y-3">
+          <div key={i} className="p-5 rounded-xl bg-card border border-line shadow-swiss-xs space-y-3">
             <div className="flex justify-between items-center">
               <SkeletonItem className="h-3 w-16 rounded-full" />
               <SkeletonItem className="h-5 w-20 rounded-full" />

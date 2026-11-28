@@ -143,16 +143,16 @@ export const DatePicker: React.FC<DatePickerProps> = ({
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border text-xs flex items-center justify-between gap-2 transition-all cursor-pointer text-left ${
+        className={`w-full h-9 px-3 rounded-xl bg-card border text-[13px] flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
           open
-            ? 'border-indigo-500 ring-2 ring-indigo-500/20'
-            : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+            ? 'border-[#4355DB] ring-2 ring-[#4355DB]/15'
+            : 'border-line hover:border-line-strong'
         }`}
       >
-        <span className={value ? 'font-medium text-zinc-900 dark:text-zinc-100 tabular-nums' : 'text-zinc-400'}>
+        <span className={value ? 'font-medium text-ink-primary tabular-nums' : 'text-ink-tertiary'}>
           {value ? formatHumanDate(value) : placeholder}
         </span>
-        <CalendarIcon className={`w-3.5 h-3.5 shrink-0 transition-colors ${open ? 'text-indigo-500' : 'text-zinc-400'}`} />
+        <CalendarIcon className={`w-3.5 h-3.5 shrink-0 transition-colors ${open ? 'text-[#4355DB]' : 'text-ink-tertiary'}`} />
       </button>
 
       {open &&
@@ -161,15 +161,15 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           <div
             ref={popoverRef}
             style={{ top: coords.top, left: coords.left }}
-            className="fixed z-[100] w-[308px] rounded-3xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24)] p-4 select-none animate-in fade-in zoom-in-95 duration-150"
+            className="fixed z-[100] w-[308px] rounded-2xl bg-card border border-line shadow-swiss-lg p-4 select-none"
           >
             {/* Header: Month & Navigation */}
             <div className="flex items-center justify-between mb-3">
               <div className="px-1">
-                <span className="text-[14px] font-semibold tracking-tight text-zinc-950 dark:text-white">
+                <span className="text-[14px] font-semibold tracking-tight text-ink-primary">
                   {MONTHS[month]}
                 </span>{' '}
-                <span className="text-[14px] font-medium text-zinc-400 tabular-nums">
+                <span className="text-[14px] font-medium text-ink-secondary tabular-nums">
                   {year}
                 </span>
               </div>
@@ -178,7 +178,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewDate(new Date(year, month - 1, 1))}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all active:scale-95 cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink-primary hover:bg-muted transition-colors cursor-pointer"
                   aria-label="Previous month"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -186,7 +186,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewDate(new Date(year, month + 1, 1))}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all active:scale-95 cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink-primary hover:bg-muted transition-colors cursor-pointer"
                   aria-label="Next month"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -195,7 +195,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             </div>
 
             {/* Quick Sprint Presets */}
-            <div className="flex items-center gap-1.5 mb-3 pb-3 border-b border-zinc-100 dark:border-zinc-800/80">
+            <div className="flex items-center gap-1.5 mb-3 pb-3 border-b border-line">
               {[
                 { label: 'Today', offset: 0 },
                 { label: '+3 days', offset: 3 },
@@ -206,7 +206,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
                   key={preset.label}
                   type="button"
                   onClick={() => applyOffsetDays(preset.offset)}
-                  className="px-2.5 py-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 hover:bg-zinc-950 hover:text-white dark:hover:bg-white dark:hover:text-zinc-950 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-muted hover:bg-[#171717] hover:text-white dark:hover:bg-white dark:hover:text-[#171717] text-[10px] font-semibold text-ink-secondary transition-colors cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -218,7 +218,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
               {WEEKDAYS.map((wd) => (
                 <div
                   key={wd}
-                  className="text-center text-[10px] font-semibold uppercase tracking-wider text-zinc-400 py-1"
+                  className="text-center text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary py-1"
                 >
                   {wd}
                 </div>
@@ -236,17 +236,17 @@ export const DatePicker: React.FC<DatePickerProps> = ({
                     key={iso}
                     type="button"
                     onClick={() => selectDate(iso)}
-                    className={`relative h-9 w-9 mx-auto rounded-full text-xs tabular-nums flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                    className={`relative h-9 w-9 mx-auto rounded-lg text-xs tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                        ? 'bg-[#4355DB] text-white font-semibold shadow-swiss-xs'
                         : inMonth
-                        ? 'text-zinc-800 dark:text-zinc-200 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                        : 'text-zinc-300 dark:text-zinc-600 hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
+                        ? 'text-ink-primary font-medium hover:bg-muted'
+                        : 'text-ink-tertiary opacity-50 hover:bg-muted/50'
                     }`}
                   >
                     <span>{date.getDate()}</span>
                     {isToday && !isSelected && (
-                      <span className="absolute bottom-1 w-1 h-1 rounded-full bg-indigo-500" />
+                      <span className="absolute bottom-1 w-1 h-1 rounded-full bg-[#E99A58]" />
                     )}
                   </button>
                 );
@@ -254,14 +254,14 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="mt-3 pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[11px]">
-              <span className="text-zinc-400 font-medium">
+            <div className="mt-3 pt-2.5 border-t border-line flex items-center justify-between text-[11px]">
+              <span className="text-ink-secondary font-medium">
                 {value ? formatHumanDate(value) : 'No date selected'}
               </span>
               <button
                 type="button"
                 onClick={() => selectDate(todayIso)}
-                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                className="font-semibold text-[#4355DB] hover:underline cursor-pointer"
               >
                 Jump to Today
               </button>
