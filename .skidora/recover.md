@@ -8,9 +8,16 @@
 - [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
 - [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
 - [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)
-
 - [2026-11-28] Added HMAC-SHA256 GitHub webhook engine (`POST /api/webhooks/github`), PR->Task/XP auto-sync, `/api/github/metrics`, `/api/github/standup-autofill`, and Supabase telemetry migration.
-
 - [2026-11-28] Wired GitHub PR autofill into StandupsPage and live DORA/PR flow telemetry card into AnalyticsPage (`api.ts`, `StandupsPage.tsx`, `AnalyticsPage.tsx`).
-
 - [2026-11-28] Phase 3: Added `TRIAL_CANDIDATE` role, `POST /api/applicants/:id/start-trial`, `GET /api/github/trial-scorecard`, and 3-Day Work-Sample Trial panel in TalentPage.
+- [2026-11-28] Replaced SVG logo icons with highlighted Satoshi `QuestO` wordmark (`DashboardLayout`, `LoginPage`, `Navbar`) and enforced Satoshi globally across all font families.
+- [2026-11-28] Polished TasksPage Kanban cards: added linked GitHub PR pills, Trial badges, assignee initials avatars, compact inline quick actions, clean blocker ring, and removed redundant column Add Task footers.
+- [2026-11-28] Built ACP + Webhook Integration Hub (`backend/src/routes/integrations.ts`), fed cross-platform signals into Sentinel Agent (`ai.ts`), upgraded `AppSettingsPage.tsx` with 6 live connectors + CTO telemetry stream, and added Cross-Platform ACP strip to `AnalyticsPage.tsx`.
+- [2026-11-28] Simplified AppSettingsPage & AnalyticsPage to 1-click Direct Integration cards (Connect / Sync Now + hidden Configure/Advanced drawer, zero developer jargon).
+- [2026-11-28] Replaced dummy integration mocks with real OAuth2 flows + live external API handshakes & pulls (GitHub REST, Slack Web API, Gmail, Google Calendar, GAS Sheets, n8n) with fail-closed validation.
+- [2026-11-28] Added zero-token GitHub App Manifest direct-connect flow (`/github/manifest/callback` + hidden form POST to `github.com/settings/apps/new`) and runtime OAuth credential setup (`/oauth/config`) in `integrations.ts` and `AppSettingsPage.tsx`.
+- [2026-11-28] Unified Google OAuth (`/google/oauth/callback` authorizing Gmail + Calendar + Sheets together), added 1-click Slack App Manifest setup (`api.slack.com/apps?new_app=1`), and added gitignored runtime persistence (`.questo-integrations.json`).
+- [2026-11-28] Replaced fake meet.google random links with 3-tier real meeting provisioning (`meetingProvider.ts`: Google Calendar `hangoutsMeet`, Daily.co, or instant Jitsi WebRTC) + RFC-5545 `.ics` export (`GET /api/meetings/:id/ics`).
+- [2026-11-29] Integrated Hostinger Agentic Mail API (`bhargav@questo.sbs`, `mailService.ts`) with HTML templates (`member_invite`, `trial_invite`, `meeting_invite`, `offer_invite`), `POST /api/mail/invite`, TeamPage Invite Modal, and auto-dispatched Trial/Offer/Meeting emails.
+- [2026-11-29] Enforced CTO hierarchy & Allow Member-to-Member toggle on Meetings (`/api/meetings/policy`, `POST /api/meetings`, `POST /api/meetings/:id/invite`), blocked upward/non-platform invites (`403`/`400`), role-aware Mail dispatch, and hidden raw meet URLs with `Copy Invite Link` + platform picker in `MeetingsPage.tsx`.

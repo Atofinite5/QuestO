@@ -9,6 +9,7 @@
 *.key
 *.pem
 *.token
+.questo-integrations.json
 
 # Tooling & IDE internals
 .gemini/

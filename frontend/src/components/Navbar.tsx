@@ -45,16 +45,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={() => onScrollToSection('hero')}
-          className="flex items-center gap-2.5 p-1 -ml-1 rounded-2xl group text-left shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          aria-label="Questo Home"
+          className="flex items-center gap-2 p-1 -ml-1 rounded-2xl group text-left shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          aria-label="QuestO Home"
         >
-          <img src="/logo.svg" alt="" className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 transition-transform active:scale-95" />
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-base sm:text-lg tracking-tight text-zinc-950 dark:text-white shrink-0">Questo</span>
-            <span className="hidden sm:inline-flex text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium shrink-0">
-              v2.0
-            </span>
-          </div>
+          <span className="font-sans font-black text-base sm:text-lg leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white shrink-0">
+            Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
+          </span>
         </button>
 
         {/* Center: Desktop Navigation Floating Pill (Shown on lg+ screens to prevent squishing) */}

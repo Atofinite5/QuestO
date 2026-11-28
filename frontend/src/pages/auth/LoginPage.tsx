@@ -7,7 +7,6 @@ import {
 } from 'lucide-react';
 import { useAuth, DevAccount, DEV_ACCOUNTS } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
-import { Logo } from '../../components/ui/Logo';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -252,13 +251,12 @@ export const LoginPage: React.FC = () => {
             {/* Branding Card */}
             <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-5">
               
-              <div className="flex items-center gap-3">
-                <Logo size={40} className="w-10 h-10 shrink-0" />
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-bold text-zinc-950 dark:text-white">
-                    Questo Enterprise 2.0
-                  </h1>
-                  <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
+                  <span className="inline-block font-sans font-black text-xl leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white">
+                    Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
+                  </span>
+                  <span className="block mt-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
                     Workspace Authorization
                   </span>
                 </div>

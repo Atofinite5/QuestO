@@ -1,91 +1,241 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Video, Calendar, Clock, Plus, Users, 
-  ExternalLink, Copy, Check, Sparkles, AlertCircle 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle
 } from 'lucide-react';
 import { MeetingItem } from '../../types';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
 
+const EXECUTIVE_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+
+function buildGoogleCalendarUrl(m: MeetingItem): string {
+  if (m.calendarEventUrl) return m.calendarEventUrl;
+  const normalized = m.scheduledAt.includes('T') ? m.scheduledAt : m.scheduledAt.replace(' ', 'T');
+  const start = new Date(normalized);
+  const safeStart = Number.isNaN(start.getTime()) ? new Date(Date.now() + 3600_000) : start;
+  const safeEnd = new Date(safeStart.getTime() + (m.duration || 30) * 60_000);
+  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const url = new URL('https://calendar.google.com/calendar/render');
+  url.searchParams.set('action', 'TEMPLATE');
+  url.searchParams.set('text', m.title);
+  url.searchParams.set('dates', `${fmt(safeStart)}/${fmt(safeEnd)}`);
+  url.searchParams.set('location', m.meetLink);
+  url.searchParams.set('details', `${m.agenda.join('\n')}\n\nJoin Video Call: ${m.meetLink}`);
+  return url.toString();
+}
+
 export const MeetingsPage: React.FC = () => {
   const { user } = useAuth();
-  const [meetings, setMeetings] = useState<MeetingItem[]>([]);
-  const [copiedLink, setCopiedLink] = useState<string | null>(null);
+  const isExecutive = PERMISSIONS.isExecutiveHierarchy(user?.role);
 
-  useEffect(() => { loadMeetings(); }, []);
-  const loadMeetings = async () => setMeetings(await ApiService.getMeetings());
+  const [meetings, setMeetings] = useState<MeetingItem[]>([]);
+  const [directory, setDirectory] = useState<Array<{ name: string; email: string; role: string }>>([]);
+  const [allowMemberMeetings, setAllowMemberMeetings] = useState(false);
+  const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Per-card direct email invite state
+  const [inviteTargetByMeeting, setInviteTargetByMeeting] = useState<Record<string, string>>({});
+  const [sendingCardInvite, setSendingCardInvite] = useState<string | null>(null);
+  const [cardInviteNotice, setCardInviteNotice] = useState<Record<string, string>>({});
 
   // Form state
   const [title, setTitle] = useState('1-on-1 Blocker Resolution & Mentorship');
-  const [attendees, setAttendees] = useState('rohan.intern@company.com');
+  const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
+  const [memberSearch, setMemberSearch] = useState('');
   const [meetingType, setMeetingType] = useState<MeetingItem['type']>('1-on-1 Mentorship');
-  const [meetingDate, setMeetingDate] = useState('2026-09-18');
+  const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [meetingTime, setMeetingTime] = useState('14:30');
   const [duration, setDuration] = useState(30);
   const [isScheduling, setIsScheduling] = useState(false);
-  const [lastScheduled, setLastScheduled] = useState<MeetingItem | null>(null);
+  const [lastScheduled, setLastScheduled] = useState<
+    (MeetingItem & { emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string } }) | null
+  >(null);
 
-  const handleCopy = async (link: string) => {
+  const loadAll = async () => {
+    const [mtgs, policyData] = await Promise.all([
+      ApiService.getMeetings(),
+      ApiService.getMeetingPolicy(),
+    ]);
+    setMeetings(mtgs);
+    setAllowMemberMeetings(policyData.policy.allowMemberMeetings);
+    setDirectory(policyData.directory);
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  // Only platform members matching hierarchy rule can be invited:
+  // Executives can invite anyone; members/interns can NEVER invite CTO/CEO/Super Admin.
+  const eligibleInvitees = useMemo(() => {
+    const myEmail = (user?.email || '').toLowerCase();
+    return directory.filter((member) => {
+      if (member.email.toLowerCase() === myEmail) return false;
+      if (!isExecutive && EXECUTIVE_ROLES.has(member.role)) return false;
+      return true;
+    });
+  }, [directory, isExecutive, user?.email]);
+
+  const filteredInvitees = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return eligibleInvitees;
+    return eligibleInvitees.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        m.role.toLowerCase().includes(q)
+    );
+  }, [eligibleInvitees, memberSearch]);
+
+  const toggleRecipient = (email: string) => {
+    setSelectedEmails((prev) =>
+      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    );
+  };
+
+  const handleTogglePolicy = async () => {
+    if (!isExecutive || !user?.email) return;
+    setIsUpdatingPolicy(true);
+    setErrorBanner(null);
+    try {
+      const updated = await ApiService.updateMeetingPolicy(!allowMemberMeetings, user.email);
+      setAllowMemberMeetings(updated.allowMemberMeetings);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update meeting policy.');
+    } finally {
+      setIsUpdatingPolicy(false);
+    }
+  };
+
+  const handleCopy = async (id: string, link: string) => {
     try {
       await navigator.clipboard.writeText(link);
-      setCopiedLink(link);
-      setTimeout(() => setCopiedLink(null), 2000);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      setCopiedLink(null);
+      setCopiedId(null);
     }
   };
 
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !attendees) return;
+    setErrorBanner(null);
+    if (!title || selectedEmails.length === 0) {
+      setErrorBanner('Select at least one existing platform member to invite.');
+      return;
+    }
     setIsScheduling(true);
 
-    const randomPart = () => Math.random().toString(36).substring(2, 5);
-    const newMeetLink = `https://meet.google.com/${randomPart()}-${randomPart()}-${randomPart()}`;
+    try {
+      const draftMeeting: MeetingItem = {
+        meetingId: 'MTG-' + Math.floor(1003 + Math.random() * 8000),
+        title,
+        attendees: selectedEmails,
+        meetLink: '',
+        scheduledAt: `${meetingDate} ${meetingTime}:00`,
+        duration: Number(duration),
+        type: meetingType,
+        agenda: [
+          `1. Active blocker diagnosis for ${selectedEmails[0]}`,
+          '2. Technical architecture and dependency resolution',
+          '3. Milestone progress validation and next steps',
+        ],
+        createdBy: user?.email || 'cto@questo.app',
+        status: 'Scheduled',
+      };
 
-    const newMeeting: MeetingItem = {
-      meetingId: 'MTG-' + Math.floor(1003 + Math.random() * 8000),
-      title: title,
-      attendees: attendees.split(',').map(s => s.trim()),
-      meetLink: newMeetLink,
-      scheduledAt: `${meetingDate} ${meetingTime}:00`,
-      duration: Number(duration),
-      type: meetingType,
-      agenda: [
-        `1. Active blocker diagnosis for ${attendees.split(',')[0]}`,
-        '2. Technical architecture and dependency resolution with CTO',
-        '3. Milestone progress validation and next steps'
-      ],
-      createdBy: user?.email || 'admin@questo.app',
-      status: 'Scheduled'
-    };
-
-    await ApiService.saveMeeting(newMeeting);
-    await loadMeetings();
-    setLastScheduled(newMeeting);
-    setIsScheduling(false);
+      const saved = await ApiService.saveMeeting(draftMeeting);
+      await loadAll();
+      setLastScheduled(saved);
+      setSelectedEmails([]);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not schedule meeting.');
+    } finally {
+      setIsScheduling(false);
+    }
   };
+
+  const handleDirectCardInvite = async (meetingId: string) => {
+    const recipientEmail = inviteTargetByMeeting[meetingId] || eligibleInvitees[0]?.email;
+    if (!recipientEmail || !user?.email) return;
+    setSendingCardInvite(meetingId);
+    setErrorBanner(null);
+    try {
+      const result = await ApiService.sendMeetingInvite(meetingId, recipientEmail, user.email);
+      await loadAll();
+      setCardInviteNotice((prev) => ({
+        ...prev,
+        [meetingId]: result.emailInvites?.sent
+          ? `Sent to ${recipientEmail} (${result.emailInvites.from})`
+          : result.emailInvites?.error || 'Added to meeting; email could not dispatch.',
+      }));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to send invite.');
+    } finally {
+      setSendingCardInvite(null);
+    }
+  };
+
+  const canCreateMeeting = isExecutive || allowMemberMeetings;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      <PageHeader
-        title="Google Meet Coordinator"
-        subtitle="Schedule native Google Meet calls with automatic pre-meeting agendas synthesized from active sheet blockers."
-      />
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <PageHeader
+          title="Meetings & Calendar"
+          subtitle="Hierarchy-governed video scheduling and verified workspace email invites."
+        />
+
+        {isExecutive && (
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm shrink-0">
+            <ShieldCheck className="w-4 h-4 text-indigo-500" />
+            <div className="text-left">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-white">
+                Allow Member-to-Member Meetings
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                {allowMemberMeetings ? 'Peer invites unlocked (upward CTO invites remain blocked)' : 'CTO / Leadership only'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isUpdatingPolicy}
+              onClick={handleTogglePolicy}
+              aria-pressed={allowMemberMeetings}
+              className={`ml-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                allowMemberMeetings
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-zinc-700'
+              }`}
+            >
+              {isUpdatingPolicy ? 'Saving...' : allowMemberMeetings ? 'Allowed' : 'Locked'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {errorBanner && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorBanner}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
         {/* Left Column: Scheduled Meetings Feed (7 Cols) */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800">
             <div>
               <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">Upcoming & Recent Calls</h3>
-              <p className="text-xs text-zinc-400">Local preview schedule</p>
+              <p className="text-xs text-zinc-400">Use Copy Link for manual sharing or direct email invite to workspace members</p>
             </div>
-            <span className="text-xs font-mono font-bold text-indigo-500">
+            <span className="text-xs font-bold text-indigo-500">
               {meetings.length} Total Sessions
             </span>
           </div>
@@ -100,7 +250,7 @@ export const MeetingsPage: React.FC = () => {
                   <div>
                     <h4 className="text-sm font-bold text-zinc-950 dark:text-white">{m.title}</h4>
                     <span className="text-xs text-zinc-400">
-                      📅 {m.scheduledAt} • {m.duration} mins
+                      📅 {m.scheduledAt} • {m.duration} mins • Host: {m.createdBy}
                     </span>
                   </div>
 
@@ -125,20 +275,76 @@ export const MeetingsPage: React.FC = () => {
                   </ul>
                 </div>
 
-                <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-zinc-500">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{m.attendees.join(', ')}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
+                {/* Direct platform-only email invite row */}
+                {canCreateMeeting && eligibleInvitees.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      value={inviteTargetByMeeting[m.meetingId] || eligibleInvitees[0]?.email || ''}
+                      onChange={(e) =>
+                        setInviteTargetByMeeting((prev) => ({ ...prev, [m.meetingId]: e.target.value }))
+                      }
+                      className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                    >
+                      {eligibleInvitees.map((emp) => (
+                        <option key={emp.email} value={emp.email}>
+                          {emp.name} ({emp.role}) — {emp.email}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
-                      onClick={() => handleCopy(m.meetLink)}
+                      disabled={sendingCardInvite === m.meetingId}
+                      onClick={() => handleDirectCardInvite(m.meetingId)}
+                      className="px-3 py-1.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>{sendingCardInvite === m.meetingId ? 'Sending...' : 'Email Invite'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {cardInviteNotice[m.meetingId] && (
+                  <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    ✓ {cardInviteNotice[m.meetingId]}
+                  </p>
+                )}
+
+                <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-zinc-500">
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{m.attendees.join(', ')}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildGoogleCalendarUrl(m)}
+                      target="_blank"
+                      rel="noreferrer"
                       className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1"
                     >
-                      {copiedLink === m.meetLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedLink === m.meetLink ? 'Copied' : 'Copy'}</span>
+                      <Calendar className="w-3.5 h-3.5 text-cyan-500" />
+                      <span>Calendar</span>
+                    </a>
+
+                    <a
+                      href={`${ApiService.API_BASE_URL}/api/meetings/${encodeURIComponent(m.meetingId)}/ics`}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>.ics</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(m.meetingId, m.meetLink)}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedId === m.meetingId ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedId === m.meetingId ? 'Link Copied' : 'Copy Invite Link'}</span>
                     </button>
 
                     <a
@@ -148,7 +354,7 @@ export const MeetingsPage: React.FC = () => {
                       className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium flex items-center gap-1.5 transition-colors"
                     >
                       <Video className="w-3.5 h-3.5" />
-                      <span>Join Meet</span>
+                      <span>Join Call</span>
                     </a>
                   </div>
                 </div>
@@ -159,113 +365,224 @@ export const MeetingsPage: React.FC = () => {
 
         {/* Right Column: Meeting Scheduler Form (5 Cols) */}
         <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-zinc-100 dark:border-zinc-800">
-            <Video className="w-4 h-4 text-indigo-500" />
-            <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
-              Schedule Google Meet
-            </h3>
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-zinc-800">
+            <div className="flex items-center gap-2">
+              <Video className="w-4 h-4 text-indigo-500" />
+              <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                Schedule Meeting & Invite
+              </h3>
+            </div>
+            <Badge color={isExecutive ? 'purple' : 'zinc'}>
+              {user?.role || 'MEMBER'}
+            </Badge>
           </div>
 
-          <form onSubmit={handleSchedule} className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Title</label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Attendee Emails (comma separated)</label>
-              <input
-                type="text"
-                required
-                value={attendees}
-                onChange={(e) => setAttendees(e.target.value)}
-                placeholder="intern@company.com, cto@questo.app"
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Type</label>
-              <select
-                value={meetingType}
-                onChange={(e) => setMeetingType(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-              >
-                <option value="1-on-1 Mentorship">1-on-1 Mentorship & Blocker Triage</option>
-                <option value="Incident Triage">Incident Triage (P0 Alert)</option>
-                <option value="Sprint Planning">Sprint Planning</option>
-                <option value="Demo / Review">Milestone Demo & Review</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Date</label>
-                <DatePicker
-                  value={meetingDate}
-                  onChange={setMeetingDate}
-                  align="left"
-                />
+          {!canCreateMeeting ? (
+            <div className="p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-center space-y-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+                <Lock className="w-5 h-5" />
               </div>
+              <h4 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                CTO Hierarchy Lock Active
+              </h4>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                By default, only CTO / Executive leadership can create and host meetings.
+                Once your CTO enables <span className="font-semibold">Allow Member-to-Member Meetings</span>, you will be able to schedule peer sessions with fellow members and interns.
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSchedule} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Time</label>
+                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Title</label>
                 <input
-                  type="time"
+                  type="text"
                   required
-                  value={meetingTime}
-                  onChange={(e) => setMeetingTime(e.target.value)}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Duration</label>
-              <select
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold uppercase text-zinc-500">
+                    Invite Platform Members ({selectedEmails.length} selected)
+                  </label>
+                  <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
+                </div>
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Search workspace members..."
+                  className="w-full px-3 py-1.5 mb-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                />
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
+                  {filteredInvitees.length === 0 ? (
+                    <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
+                  ) : (
+                    filteredInvitees.map((member) => {
+                      const checked = selectedEmails.includes(member.email);
+                      return (
+                        <label
+                          key={member.email}
+                          className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleRecipient(member.email)}
+                              className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <div className="truncate">
+                              <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
+                              <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
+                            </div>
+                          </div>
+                          <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+                            {member.role}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+                {!isExecutive && (
+                  <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                    CTO / Executive leadership accounts are hidden from member invites.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Type</label>
+                <select
+                  value={meetingType}
+                  onChange={(e) => setMeetingType(e.target.value as any)}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                >
+                  <option value="1-on-1 Mentorship">1-on-1 Mentorship & Blocker Triage</option>
+                  <option value="Incident Triage">Incident Triage (P0 Alert)</option>
+                  <option value="Sprint Planning">Sprint Planning</option>
+                  <option value="Demo / Review">Milestone Demo & Review</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Date</label>
+                  <DatePicker
+                    value={meetingDate}
+                    onChange={setMeetingDate}
+                    align="left"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Time</label>
+                  <input
+                    type="time"
+                    required
+                    value={meetingTime}
+                    onChange={(e) => setMeetingTime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Duration</label>
+                <select
+                  value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                >
+                  <option value={15}>15 Minutes Quick Sync</option>
+                  <option value={30}>30 Minutes Standard 1-on-1</option>
+                  <option value={45}>45 Minutes Architecture Review</option>
+                  <option value={60}>60 Minutes Deep Dive</option>
+                </select>
+              </div>
+
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
+                <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-indigo-500" />
+                <span>
+                  {isExecutive
+                    ? 'CTO / Leadership invites send from bhargav@questo.sbs with the QuestO executive template. Use Copy Invite Link anytime to share manually.'
+                    : `Peer invites send using your verified email (${user?.email || 'member@questo.app'}) via QuestO Mail. Raw URLs stay hidden until copied or clicked.`}
+                </span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isScheduling || selectedEmails.length === 0}
+                className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-sm cursor-pointer"
               >
-                <option value={15}>15 Minutes Quick Sync</option>
-                <option value={30}>30 Minutes Standard 1-on-1</option>
-                <option value={45}>45 Minutes Architecture Review</option>
-                <option value={60}>60 Minutes Deep Dive</option>
-              </select>
-            </div>
-
-            <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 text-[11px] flex items-start gap-2">
-              <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-indigo-500" />
-              <span>Creates a local preview entry. A server-side Apps Script gateway is required to provision a real Meet link and send invitations.</span>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isScheduling}
-              className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-sm"
-            >
-              <Video className="w-3.5 h-3.5" />
-              <span>Create Meeting Preview</span>
-            </button>
-          </form>
+                <Video className="w-3.5 h-3.5" />
+                <span>{isScheduling ? 'Provisioning & Sending...' : 'Create Meeting & Send Email Invite'}</span>
+              </button>
+            </form>
+          )}
 
           {lastScheduled && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs space-y-1">
-              <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
-                ✓ Meeting preview created
-              </span>
-              <p className="font-mono text-zinc-700 dark:text-zinc-300">{lastScheduled.meetLink}</p>
+            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                  ✓ Meeting Ready — {lastScheduled.title}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white dark:bg-zinc-900 text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
+                  {lastScheduled.provider || 'jitsi'}
+                </span>
+              </div>
+
+              {lastScheduled.emailInvites && (
+                <p className={`text-[11px] font-medium ${lastScheduled.emailInvites.sent ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                  {lastScheduled.emailInvites.sent
+                    ? `✉ Direct email invite dispatched to ${lastScheduled.emailInvites.to?.join(', ')} (${lastScheduled.emailInvites.from})`
+                    : `Email notice: ${lastScheduled.emailInvites.error || 'Could not dispatch'}`}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(lastScheduled.meetingId + '-banner', lastScheduled.meetLink)}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedId === lastScheduled.meetingId + '-banner' ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>{copiedId === lastScheduled.meetingId + '-banner' ? 'Invite Link Copied' : 'Copy Invite Link'}</span>
+                </button>
+                <a
+                  href={lastScheduled.meetLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold"
+                >
+                  Join Call
+                </a>
+                <a
+                  href={buildGoogleCalendarUrl(lastScheduled)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200"
+                >
+                  + Google Calendar
+                </a>
+                <a
+                  href={`${ApiService.API_BASE_URL}/api/meetings/${encodeURIComponent(lastScheduled.meetingId)}/ics`}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200"
+                >
+                  .ics
+                </a>
+              </div>
             </div>
           )}
         </div>
-
       </div>
     </div>
   );
 };
-

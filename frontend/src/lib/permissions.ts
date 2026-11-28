@@ -35,4 +35,10 @@ export const PERMISSIONS = {
 
   canAwardBonusXP: (role?: UserRole): boolean => 
     role === 'SUPER_ADMIN' || role === 'CEO' || role === 'CTO' || role === 'TEAM_LEAD',
+
+  isExecutiveHierarchy: (role?: UserRole): boolean =>
+    role === 'SUPER_ADMIN' || role === 'CEO' || role === 'CTO',
+
+  canManageMeetingPolicy: (role?: UserRole): boolean =>
+    role === 'SUPER_ADMIN' || role === 'CEO' || role === 'CTO',
 };
