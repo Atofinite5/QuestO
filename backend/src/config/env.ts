@@ -26,4 +26,7 @@ export const env = {
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
   githubToken: process.env.GITHUB_TOKEN || '',
+  slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || '',
+  slackBotToken: process.env.SLACK_BOT_TOKEN || '',
+  slackChannel: process.env.SLACK_CHANNEL || '#questo-alerts',
 };

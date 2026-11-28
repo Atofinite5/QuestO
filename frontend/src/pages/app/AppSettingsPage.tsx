@@ -52,6 +52,19 @@ export const AppSettingsPage: React.FC = () => {
     setTestResult(res);
   };
 
+  const handleTestSlack = async () => {
+    setIsTesting(true);
+    setTestResult(null);
+    const res = await ApiService.testSlackAlert();
+    setIsTesting(false);
+    setTestResult({
+      success: Boolean(res?.slack?.sent),
+      message: res?.slack?.sent
+        ? `Test Slack alert sent via ${res.slack.via || 'webhook'} ✓`
+        : `Slack test failed: ${res?.slack?.reason || 'Set SLACK_WEBHOOK_URL in backend/.env'}`,
+    });
+  };
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-8">
       <PageHeader
@@ -109,15 +122,25 @@ export const AppSettingsPage: React.FC = () => {
               <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Backend Microservice Gateway (VITE_API_BASE_URL)
               </span>
-              <button
-                type="button"
-                onClick={handleTestConnection}
-                disabled={isTesting}
-                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
-                <span>Test Microservice Health</span>
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleTestSlack}
+                  disabled={isTesting}
+                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Test Slack Alert
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={isTesting}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+                  <span>Test Microservice Health</span>
+                </button>
+              </div>
             </div>
             <div className="text-xs font-mono text-zinc-800 dark:text-zinc-200">{ApiService.API_BASE_URL}</div>
             {health && (
@@ -133,6 +156,12 @@ export const AppSettingsPage: React.FC = () => {
                 </span>
                 <span className={`px-2 py-0.5 rounded-md ${health.integrations.audioConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
                   Audio STT: {health.integrations.audioConfigured ? `Groq (${health.integrations.audioModel || 'whisper-large-v3'})` : 'Add GROQ_API_KEY in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.githubWebhookConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  GitHub Webhook: {health.integrations.githubWebhookConfigured ? 'Configured ✓' : 'Unset in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.slackConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                  Slack Alerts: {health.integrations.slackConfigured ? 'Configured ✓' : 'Add SLACK_WEBHOOK_URL in backend/.env'}
                 </span>
               </div>
             )}

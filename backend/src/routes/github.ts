@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { DataService } from '../services/dataService.js';
+import { GitHubSlackNotification, SlackService } from '../services/slackService.js';
 import { PullRequestRecord, store } from '../store/memoryStore.js';
 
 export const githubWebhookRouter = Router();
@@ -83,12 +84,15 @@ githubWebhookRouter.post(
 
     if (deliveryId) store.processedDeliveries.add(deliveryId);
 
+    const repo = String(payload?.repository?.full_name || 'unknown/repo');
+
     if (event === 'ping') {
-      return res.json({ status: 'ok', event: 'ping', zen: payload?.zen || 'pong' });
+      const slack = await SlackService.notifyGitHubEvent({ event: 'ping', repo });
+      return res.json({ status: 'ok', event: 'ping', zen: payload?.zen || 'pong', slack });
     }
 
-    const repo = String(payload?.repository?.full_name || 'unknown/repo');
     let automationResult: Record<string, unknown> = { event, repo };
+    let slackPayload: GitHubSlackNotification = { event, repo };
 
     if (event === 'pull_request' && payload?.pull_request) {
       const pr = payload.pull_request;
@@ -143,6 +147,18 @@ githubWebhookRouter.post(
         ? await syncTaskFromPullRequest(linkedTaskId, targetTaskStatus)
         : { taskSynced: false };
       automationResult = { ...automationResult, action, prId, linkedTaskId, state: nextState, ...sync };
+      slackPayload = {
+        event,
+        repo,
+        action,
+        prNumber: record.prNumber,
+        prTitle: record.title,
+        prUrl: record.url,
+        author: record.authorLogin,
+        branch: record.branch,
+        linkedTaskId,
+        ...sync,
+      };
     } else if (event === 'pull_request_review' && payload?.pull_request && payload?.review) {
       const pr = payload.pull_request;
       const review = payload.review;
@@ -190,6 +206,38 @@ githubWebhookRouter.post(
       };
       upsertPullRequest(record);
       automationResult = { ...automationResult, prId, reviewState, reviewer, timeToFirstReviewHours: record.timeToFirstReviewHours };
+      slackPayload = {
+        event,
+        repo,
+        prNumber: record.prNumber,
+        prTitle: record.title,
+        prUrl: record.url,
+        reviewer,
+        reviewState,
+        linkedTaskId: record.linkedTaskId,
+      };
+    } else if (event === 'pull_request_review_comment' && payload?.comment) {
+      const pr = payload.pull_request;
+      const comment = payload.comment;
+      const action = String(payload.action || 'created');
+      const prNumber = pr?.number ? Number(pr.number) : undefined;
+      const prId = prNumber ? `${repo}#${prNumber}` : undefined;
+      const author = String(comment.user?.login || 'unknown');
+      const commentPath = String(comment.path || '');
+      const commentBody = String(comment.body || '');
+
+      automationResult = { ...automationResult, action, prId, author, commentPath };
+      slackPayload = {
+        event,
+        repo,
+        action,
+        prNumber,
+        prTitle: String(pr?.title || ''),
+        prUrl: String(comment.html_url || pr?.html_url || ''),
+        author,
+        commentPath,
+        commentBody,
+      };
     } else if (event === 'check_suite' && payload?.check_suite) {
       const suite = payload.check_suite;
       const prs = Array.isArray(suite.pull_requests) ? suite.pull_requests : [];
@@ -203,7 +251,10 @@ githubWebhookRouter.post(
         }
       }
       automationResult = { ...automationResult, conclusion, updatedPrs: prs.length };
+      slackPayload = { event, repo, conclusion };
     }
+
+    const slack = await SlackService.notifyGitHubEvent(slackPayload);
 
     if (env.n8nWebhookUrl) {
       fetch(env.n8nWebhookUrl, {
@@ -213,7 +264,7 @@ githubWebhookRouter.post(
       }).catch(() => {});
     }
 
-    return res.json({ status: 'ok', ...automationResult });
+    return res.json({ status: 'ok', ...automationResult, slack });
   }
 );
 

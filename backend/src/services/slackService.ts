@@ -1,0 +1,216 @@
+import { env } from '../config/env.js';
+
+export interface SlackSendResult {
+  sent: boolean;
+  via?: 'webhook' | 'bot';
+  reason?: string;
+}
+
+export interface GitHubSlackNotification {
+  event: string;
+  repo: string;
+  action?: string;
+  prNumber?: number;
+  prTitle?: string;
+  prUrl?: string;
+  author?: string;
+  branch?: string;
+  linkedTaskId?: string;
+  taskSynced?: boolean;
+  xpAwarded?: number;
+  reviewState?: string;
+  reviewer?: string;
+  commentPath?: string;
+  commentBody?: string;
+  conclusion?: string;
+}
+
+export type OperationalSlackEvent =
+  | { type: 'STANDUP_NUDGE'; name: string; email: string; channelHint?: string }
+  | { type: 'BLOCKER_ESCALATED'; internName: string; internEmail: string; blockers: string; updateId: string }
+  | { type: 'STANDUP_ACKNOWLEDGED'; internName: string; updateId: string; feedback?: string }
+  | { type: 'TASK_BLOCKED'; taskId: string; title: string; assignee: string; priority: string }
+  | { type: 'TASK_COMPLETED'; taskId: string; title: string; assignee: string; xpAwarded?: number }
+  | { type: 'LEAVE_REQUESTED'; leaveId: string; employeeName: string; leaveType: string; startDate: string; endDate: string; daysCount: number }
+  | { type: 'LEAVE_DECIDED'; leaveId: string; employeeName: string; status: string; approverEmail?: string }
+  | { type: 'MEETING_SCHEDULED'; meetingId: string; title: string; date: string; time?: string; attendees?: string[] }
+  | { type: 'APPLICANT_RECEIVED'; appId: string; name: string; role: string }
+  | { type: 'APPLICANT_DECIDED'; appId: string; name: string; decision: string }
+  | { type: 'TRIAL_STARTED'; appId: string; name: string; role: string; githubHandle?: string };
+
+function truncate(value: string, max = 180): string {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function forwardToN8n(source: string, payload: Record<string, unknown>): void {
+  if (!env.n8nWebhookUrl) return;
+  fetch(env.n8nWebhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source, timestamp: new Date().toISOString(), ...payload }),
+  }).catch(() => {});
+}
+
+export const SlackService = {
+  isConfigured(): boolean {
+    return Boolean(env.slackWebhookUrl || (env.slackBotToken && env.slackChannel));
+  },
+
+  async sendMessage(text: string, blocks?: unknown[]): Promise<SlackSendResult> {
+    if (env.slackWebhookUrl) {
+      try {
+        const res = await fetch(env.slackWebhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(blocks ? { text, blocks } : { text }),
+        });
+        if (!res.ok) {
+          const body = await res.text().catch(() => '');
+          return { sent: false, via: 'webhook', reason: `HTTP ${res.status}: ${body || res.statusText}` };
+        }
+        return { sent: true, via: 'webhook' };
+      } catch (err) {
+        return { sent: false, via: 'webhook', reason: err instanceof Error ? err.message : 'Webhook request failed' };
+      }
+    }
+
+    if (env.slackBotToken && env.slackChannel) {
+      try {
+        const res = await fetch('https://slack.com/api/chat.postMessage', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            Authorization: `Bearer ${env.slackBotToken}`,
+          },
+          body: JSON.stringify({
+            channel: env.slackChannel,
+            text,
+            ...(blocks ? { blocks } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          return { sent: false, via: 'bot', reason: data.error || `HTTP ${res.status}` };
+        }
+        return { sent: true, via: 'bot' };
+      } catch (err) {
+        return { sent: false, via: 'bot', reason: err instanceof Error ? err.message : 'Slack API request failed' };
+      }
+    }
+
+    return { sent: false, reason: 'SLACK_WEBHOOK_URL (or SLACK_BOT_TOKEN + SLACK_CHANNEL) is not configured' };
+  },
+
+  async notifySection(headline: string, detail?: string): Promise<SlackSendResult> {
+    if (!this.isConfigured()) {
+      return { sent: false, reason: 'Slack is not configured' };
+    }
+    const fallbackText = detail ? `${headline} — ${detail.replace(/\n+/g, ' ')}` : headline;
+    const blocks = [
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: detail ? `${headline}\n${detail}` : headline,
+        },
+      },
+    ];
+    return this.sendMessage(fallbackText, blocks);
+  },
+
+  async notifyGitHubEvent(info: GitHubSlackNotification): Promise<SlackSendResult> {
+    if (!this.isConfigured()) {
+      return { sent: false, reason: 'Slack is not configured' };
+    }
+
+    const prRef = info.prNumber ? `#${info.prNumber}` : '';
+    const prLink = info.prUrl ? `<${info.prUrl}|${info.repo}${prRef}>` : `*${info.repo}${prRef}*`;
+    const taskTag = info.linkedTaskId
+      ? ` • Task \`${info.linkedTaskId}\`${info.taskSynced ? ' (synced)' : ''}${
+          info.xpAwarded ? ` (+${info.xpAwarded} XP)` : ''
+        }`
+      : '';
+
+    let headline = `GitHub \`${info.event}\` on *${info.repo}*`;
+    let detail = '';
+
+    if (info.event === 'ping') {
+      headline = `✅ GitHub webhook connected for *${info.repo}*`;
+    } else if (info.event === 'pull_request') {
+      headline = `🔀 PR ${info.action || 'updated'}: ${prLink}`;
+      detail = `${info.prTitle ? `*${truncate(info.prTitle, 120)}*\n` : ''}Author: \`${
+        info.author || 'unknown'
+      }\` • Branch: \`${info.branch || '-'}\`${taskTag}`;
+    } else if (info.event === 'pull_request_review') {
+      headline = `👀 PR Review (${info.reviewState || 'submitted'}): ${prLink}`;
+      detail = `Reviewer: \`${info.reviewer || 'unknown'}\`${
+        info.prTitle ? ` • ${truncate(info.prTitle, 100)}` : ''
+      }${taskTag}`;
+    } else if (info.event === 'pull_request_review_comment') {
+      headline = `💬 PR Review Comment (${info.action || 'created'}): ${prLink}`;
+      const pathPart = info.commentPath ? ` on \`${info.commentPath}\`` : '';
+      const bodyPart = info.commentBody ? `\n> ${truncate(info.commentBody, 180)}` : '';
+      detail = `By: \`${info.author || 'unknown'}\`${pathPart}${bodyPart}`;
+    } else if (info.event === 'check_suite') {
+      headline = `🧪 Check suite \`${info.conclusion || 'completed'}\` on *${info.repo}*`;
+    }
+
+    return this.notifySection(headline, detail || undefined);
+  },
+
+  async notifyOperationalEvent(ev: OperationalSlackEvent): Promise<SlackSendResult> {
+    forwardToN8n('questo-ops-event', ev as unknown as Record<string, unknown>);
+
+    let headline = '';
+    let detail: string | undefined;
+
+    switch (ev.type) {
+      case 'STANDUP_NUDGE':
+        headline = `🔔 Standup Reminder for *${ev.name}*`;
+        detail = `Please submit today's EOD standup in QuestO (${ev.email}${ev.channelHint ? ` • ${ev.channelHint}` : ''}).`;
+        break;
+      case 'BLOCKER_ESCALATED':
+        headline = `🚨 *P0 Blocker Escalated* by ${ev.internName} (\`${ev.updateId}\`)`;
+        detail = `> ${truncate(ev.blockers, 220)}\nReporter: \`${ev.internEmail}\``;
+        break;
+      case 'STANDUP_ACKNOWLEDGED':
+        headline = `✅ Standup Acknowledged for *${ev.internName}* (\`${ev.updateId}\`)`;
+        detail = ev.feedback ? `CTO Feedback: ${truncate(ev.feedback, 180)}` : undefined;
+        break;
+      case 'TASK_BLOCKED':
+        headline = `🛑 *P0 Blocker Quest Flagged*: \`${ev.taskId}\` — ${truncate(ev.title, 100)}`;
+        detail = `Assignee: *${ev.assignee}* • Priority: \`${ev.priority}\``;
+        break;
+      case 'TASK_COMPLETED':
+        headline = `🏆 Quest Completed: \`${ev.taskId}\` — ${truncate(ev.title, 100)}`;
+        detail = `Assignee: *${ev.assignee}*${ev.xpAwarded ? ` • +${ev.xpAwarded} XP minted` : ''}`;
+        break;
+      case 'LEAVE_REQUESTED':
+        headline = `🗓️ Leave Requested by *${ev.employeeName}* (\`${ev.leaveId}\`)`;
+        detail = `${ev.leaveType} • ${ev.startDate} → ${ev.endDate} (${ev.daysCount}d)`;
+        break;
+      case 'LEAVE_DECIDED':
+        headline = `${ev.status === 'Approved' ? '✅' : '❌'} Leave ${ev.status}: *${ev.employeeName}* (\`${ev.leaveId}\`)`;
+        detail = ev.approverEmail ? `Reviewed by \`${ev.approverEmail}\`` : undefined;
+        break;
+      case 'MEETING_SCHEDULED':
+        headline = `📅 Meeting Scheduled: *${truncate(ev.title, 100)}* (\`${ev.meetingId}\`)`;
+        detail = `When: \`${ev.date}${ev.time ? ` ${ev.time}` : ''}\`${ev.attendees?.length ? ` • Attendees: ${ev.attendees.join(', ')}` : ''}`;
+        break;
+      case 'APPLICANT_RECEIVED':
+        headline = `👤 New Applicant: *${ev.name}* (\`${ev.appId}\`)`;
+        detail = `Role: ${ev.role}`;
+        break;
+      case 'APPLICANT_DECIDED':
+        headline = `📌 Talent Update: *${ev.name}* → *${ev.decision}* (\`${ev.appId}\`)`;
+        break;
+      case 'TRIAL_STARTED':
+        headline = `⚡ 3-Day Work-Sample Trial Started: *${ev.name}* (\`${ev.appId}\`)`;
+        detail = `Role: ${ev.role}${ev.githubHandle ? ` • GitHub: \`@${ev.githubHandle}\`` : ''}`;
+        break;
+    }
+
+    return this.notifySection(headline, detail || undefined);
+  },
+};

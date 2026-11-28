@@ -7,6 +7,7 @@ import { AiService } from './services/aiService.js';
 import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
+import { SlackService } from './services/slackService.js';
 
 const app = express();
 
@@ -28,6 +29,7 @@ app.use(
   })
 );
 app.use('/api/webhooks/github', githubWebhookRouter);
+app.use('/webhook/github', githubWebhookRouter);
 app.use(express.json({ limit: '15mb' }));
 
 /* ─── Root & Health Service Discovery ──────────────────────── */
@@ -62,6 +64,7 @@ app.get('/health', async (_req, res) => {
       audioModel: aiStatus.audioModel,
       n8nConfigured: Boolean(env.n8nWebhookUrl),
       githubWebhookConfigured: Boolean(env.githubWebhookSecret),
+      slackConfigured: SlackService.isConfigured(),
     },
     timestamp: new Date().toISOString(),
   });
@@ -143,6 +146,16 @@ app.post('/api/eods', async (req, res) => {
 
   await DataService.createEod(newItem, Boolean(replaceExisting));
 
+  if (hasBlocker) {
+    void SlackService.notifyOperationalEvent({
+      type: 'BLOCKER_ESCALATED',
+      internName: newItem.internName,
+      internEmail: newItem.internEmail,
+      blockers: resolvedBlockers,
+      updateId: newItem.updateId,
+    });
+  }
+
   res.status(201).json({
     status: 'success',
     result: {
@@ -162,6 +175,12 @@ app.patch('/api/eods/:id/acknowledge', async (req, res) => {
   if (!item) {
     return res.status(404).json({ status: 'error', message: 'Standup update not found' });
   }
+  void SlackService.notifyOperationalEvent({
+    type: 'STANDUP_ACKNOWLEDGED',
+    internName: item.internName,
+    updateId: item.updateId,
+    feedback: typeof feedback === 'string' ? feedback : undefined,
+  });
   res.json({ status: 'success', item });
 });
 
@@ -177,6 +196,15 @@ app.post('/api/tasks', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'taskId and title are required' });
   }
   await DataService.upsertTask(task);
+  if (task.priority === 'P0 - Blocker') {
+    void SlackService.notifyOperationalEvent({
+      type: 'TASK_BLOCKED',
+      taskId: task.taskId,
+      title: task.title,
+      assignee: task.assignee || task.assigneeEmail || 'Unassigned',
+      priority: task.priority,
+    });
+  }
   res.status(201).json({ status: 'success', task });
 });
 
@@ -216,6 +244,15 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   if (!result.task) {
     return res.status(404).json({ status: 'error', message: 'Task not found' });
   }
+  if (status === 'Done') {
+    void SlackService.notifyOperationalEvent({
+      type: 'TASK_COMPLETED',
+      taskId: result.task.taskId,
+      title: result.task.title,
+      assignee: result.task.assignee || result.task.assigneeEmail || 'Unassigned',
+      xpAwarded: result.xpAwarded,
+    });
+  }
   res.json({ status: 'success', ...result });
 });
 
@@ -237,6 +274,15 @@ app.post('/api/leaves', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'leaveId and employeeEmail are required' });
   }
   await DataService.createLeave(leave);
+  void SlackService.notifyOperationalEvent({
+    type: 'LEAVE_REQUESTED',
+    leaveId: String(leave.leaveId),
+    employeeName: String(leave.employeeName || leave.employeeEmail),
+    leaveType: String(leave.leaveType || 'PTO'),
+    startDate: String(leave.startDate || ''),
+    endDate: String(leave.endDate || ''),
+    daysCount: Number(leave.daysCount || 1),
+  });
   res.status(201).json({ status: 'success', leave });
 });
 
@@ -253,6 +299,13 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
   if (!item) {
     return res.status(404).json({ status: 'error', message: 'Leave request not found' });
   }
+  void SlackService.notifyOperationalEvent({
+    type: 'LEAVE_DECIDED',
+    leaveId: item.leaveId,
+    employeeName: item.employeeName,
+    status: item.status,
+    approverEmail: typeof approverEmail === 'string' ? approverEmail : undefined,
+  });
   res.json({ status: 'success', leave: item });
 });
 
@@ -268,6 +321,14 @@ app.post('/api/meetings', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
   await DataService.createMeeting(meeting);
+  void SlackService.notifyOperationalEvent({
+    type: 'MEETING_SCHEDULED',
+    meetingId: String(meeting.meetingId),
+    title: String(meeting.title),
+    date: String(meeting.date || ''),
+    time: meeting.time ? String(meeting.time) : undefined,
+    attendees: Array.isArray(meeting.attendees) ? meeting.attendees.map(String) : undefined,
+  });
   res.status(201).json({ status: 'success', meeting });
 });
 
@@ -297,6 +358,12 @@ app.post('/api/applicants', async (req, res) => {
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
   };
   await DataService.createApplicant(newApp);
+  void SlackService.notifyOperationalEvent({
+    type: 'APPLICANT_RECEIVED',
+    appId: newApp.appId,
+    name: newApp.name,
+    role: newApp.role,
+  });
   res.status(201).json({ status: 'success', applicant: newApp });
 });
 
@@ -324,6 +391,12 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
       });
     }
   }
+  void SlackService.notifyOperationalEvent({
+    type: 'APPLICANT_DECIDED',
+    appId: target.appId,
+    name: target.name,
+    decision: target.decision,
+  });
   res.json({ status: 'success', applicant: target });
 });
 
@@ -404,6 +477,14 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   const cleanedFeedback = (target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim();
   const updatedFeedback = `[Trial Active: 3-Day Work Sample${handleTag}] ${cleanedFeedback}`.trim();
   await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
+
+  void SlackService.notifyOperationalEvent({
+    type: 'TRIAL_STARTED',
+    appId: target.appId,
+    name: target.name,
+    role: target.role,
+    githubHandle: githubHandle || undefined,
+  });
 
   res.status(201).json({
     status: 'success',
@@ -701,6 +782,35 @@ app.use('/api/ai', aiRouter);
 
 /* ─── GitHub Engineering Flow & Standup Autofill ───────────── */
 app.use('/api/github', githubApiRouter);
+
+/* ─── Slack Operational Alerts & Standup Nudges ────────────── */
+app.post('/api/slack/nudge', async (req, res) => {
+  const { name, email, channelHint } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim();
+  if (!cleanName && !cleanEmail) {
+    return res.status(400).json({ status: 'error', message: 'name or email is required' });
+  }
+  const resolvedName = cleanName || cleanEmail.split('@')[0];
+  const resolvedChannel =
+    String(channelHint || '').trim() || `#${resolvedName.toLowerCase().split(/\s+/)[0]}-standup`;
+
+  const slack = await SlackService.notifyOperationalEvent({
+    type: 'STANDUP_NUDGE',
+    name: resolvedName,
+    email: cleanEmail,
+    channelHint: resolvedChannel,
+  });
+  res.json({ status: 'success', channelHint: resolvedChannel, slack });
+});
+
+app.post('/api/slack/test', async (_req, res) => {
+  const slack = await SlackService.notifySection(
+    '✅ QuestO Slack Integration Active',
+    'Test alert triggered from QuestO Settings & Cloud Gateway.'
+  );
+  res.json({ status: slack.sent ? 'success' : 'unconfigured', slack });
+});
 
 /* ─── Secure GAS Proxy Endpoint ────────────────────────────── */
 app.post('/api/gas/proxy', async (req, res) => {

@@ -242,6 +242,8 @@ export interface BackendHealth {
     audioProvider?: string;
     audioModel?: string;
     n8nConfigured: boolean;
+    githubWebhookConfigured?: boolean;
+    slackConfigured?: boolean;
   };
 }
 
@@ -1235,5 +1237,25 @@ export class ApiService {
         recommendation: trialTasks.length > 0 ? (score >= 75 ? 'Strong Hire' : 'Awaiting Trial Delivery') : 'Not Started',
       },
     };
+  }
+
+  public static async dispatchSlackNudge(member: {
+    name: string;
+    email: string;
+  }): Promise<{ status: string; channelHint?: string; slack?: { sent: boolean; via?: string; reason?: string } } | null> {
+    return this.requestBackend('/api/slack/nudge', {
+      method: 'POST',
+      body: JSON.stringify(member),
+    });
+  }
+
+  public static async testSlackAlert(): Promise<{
+    status: string;
+    slack?: { sent: boolean; via?: string; reason?: string };
+  } | null> {
+    return this.requestBackend('/api/slack/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   }
 }
