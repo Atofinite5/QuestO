@@ -494,6 +494,15 @@ export class DataService {
     return store.team;
   }
 
+  public static async upsertTeamMember(member: (typeof store.team)[number]): Promise<void> {
+    const idx = store.team.findIndex((m) => m.email.toLowerCase() === member.email.toLowerCase());
+    if (idx >= 0) store.team[idx] = { ...store.team[idx], ...member };
+    else store.team.push(member);
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-team-member', sb.from('team_members').upsert(mapTeamToDb(member)));
+  }
+
   // ── Leaves ──
   public static async getLeaves(): Promise<LeaveRecord[]> {
     const sb = getSupabaseClient();

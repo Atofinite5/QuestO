@@ -68,11 +68,10 @@ aiRouter.post('/agent', async (req, res) => {
   const topLeader = [...team].sort((a, b) => b.totalXp - a.totalXp)[0];
   const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
 
-  const isRestrictedRole = ['INTERN', 'ENGINEER'].includes(role);
+  const isRestrictedRole = ['INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase());
   const canResolveBlockers = ['SUPER_ADMIN', 'CTO'].includes(role);
   const canApproveLeaves = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
   const canManageTasks = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
-
   const validRoutes = isRestrictedRole
     ? ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings']
     : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings', '/app/talent', '/app/analytics'];

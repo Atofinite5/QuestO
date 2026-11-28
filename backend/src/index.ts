@@ -6,6 +6,7 @@ import { callGasGateway } from './services/gasGateway.js';
 import { AiService } from './services/aiService.js';
 import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
+import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 
 const app = express();
 
@@ -26,6 +27,7 @@ app.use(
     credentials: true,
   })
 );
+app.use('/api/webhooks/github', githubWebhookRouter);
 app.use(express.json({ limit: '15mb' }));
 
 /* ─── Root & Health Service Discovery ──────────────────────── */
@@ -59,6 +61,7 @@ app.get('/health', async (_req, res) => {
       audioProvider: aiStatus.audioProvider,
       audioModel: aiStatus.audioModel,
       n8nConfigured: Boolean(env.n8nWebhookUrl),
+      githubWebhookConfigured: Boolean(env.githubWebhookSecret),
     },
     timestamp: new Date().toISOString(),
   });
@@ -310,7 +313,103 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Applicant not found' });
   }
+  if (decision === 'Selected' && target.email) {
+    const team = await DataService.getTeam();
+    const existingMember = team.find((m) => m.email.toLowerCase() === target.email.toLowerCase());
+    if (existingMember && existingMember.role === 'TRIAL_CANDIDATE') {
+      await DataService.upsertTeamMember({
+        ...existingMember,
+        role: target.role.toLowerCase().includes('intern') ? 'INTERN' : 'ENGINEER',
+        title: target.role || existingMember.title,
+      });
+    }
+  }
   res.json({ status: 'success', applicant: target });
+});
+
+app.post('/api/applicants/:id/start-trial', async (req, res) => {
+  const { id } = req.params;
+  const githubHandle = String(req.body?.githubHandle || '')
+    .trim()
+    .replace(/^@/, '');
+
+  const applicants = await DataService.getApplicants();
+  const target = applicants.find((a) => a.appId === id);
+  if (!target) {
+    return res.status(404).json({ status: 'error', message: 'Applicant not found' });
+  }
+
+  const now = new Date();
+  const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
+  const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
+  const suffix = String(target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4) || Math.floor(100 + Math.random() * 900));
+
+  const trialTasks: TaskRecord[] = [
+    {
+      taskId: `QST-TRL-${suffix}1`,
+      title: `[Trial] Debug & ship fix + test for ${target.name}`,
+      description: `3-Day Work-Sample Quest for ${target.role}. Fix edge-case failure, add regression test, and open a PR referencing QST-TRL-${suffix}1.`,
+      assignee: target.name,
+      assigneeEmail: target.email,
+      priority: 'P1 - High',
+      status: 'Ready',
+      xpBounty: 60,
+      createdAt,
+      deadline,
+      tags: ['trial-quest', 'work-sample'],
+    },
+    {
+      taskId: `QST-TRL-${suffix}2`,
+      title: `[Trial] Audit AI-generated PR & review checklist`,
+      description: `Identify security/logic defects in sample PR, document findings in standup, and verify fixes with clean diff referencing QST-TRL-${suffix}2.`,
+      assignee: target.name,
+      assigneeEmail: target.email,
+      priority: 'P1 - High',
+      status: 'Backlog',
+      xpBounty: 60,
+      createdAt,
+      deadline,
+      tags: ['trial-quest', 'code-review'],
+    },
+  ];
+
+  await DataService.upsertTasksBatch(trialTasks);
+
+  const initials = target.name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  await DataService.upsertTeamMember({
+    email: target.email,
+    name: target.name,
+    role: 'TRIAL_CANDIDATE',
+    title: `${target.role} (3-Day Trial)`,
+    department: 'Talent Trial',
+    reportsTo: 'lead@questo.app',
+    totalXp: 0,
+    level: 1,
+    streakDays: 0,
+    tasksCompleted: 0,
+    deliveryReliability: 100,
+    avatarColor: 'from-amber-500 to-orange-600',
+    initials: initials || 'TC',
+    joinedAt: createdAt.split(' ')[0],
+    status: 'Active',
+  });
+
+  const handleTag = githubHandle ? ` · GitHub: @${githubHandle}` : '';
+  const cleanedFeedback = (target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim();
+  const updatedFeedback = `[Trial Active: 3-Day Work Sample${handleTag}] ${cleanedFeedback}`.trim();
+  await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
+
+  res.status(201).json({
+    status: 'success',
+    applicant: { ...target, feedback: updatedFeedback },
+    trialTasks,
+  });
 });
 
 /* ─── Platform Organizations & Audit (Super Admin) ─────────── */
@@ -337,7 +436,6 @@ const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) =
   });
   if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
 };
-
 app.get('/api/orgs', async (_req, res) => {
   const orgs = await DataService.getOrgs();
   res.json({ status: 'success', orgs });
@@ -600,6 +698,9 @@ app.get('/api/platform/audit', async (_req, res) => {
 
 /* ─── AI Agent & Intelligence Routes ───────────────────────── */
 app.use('/api/ai', aiRouter);
+
+/* ─── GitHub Engineering Flow & Standup Autofill ───────────── */
+app.use('/api/github', githubApiRouter);
 
 /* ─── Secure GAS Proxy Endpoint ────────────────────────────── */
 app.post('/api/gas/proxy', async (req, res) => {

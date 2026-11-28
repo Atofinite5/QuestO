@@ -192,8 +192,8 @@ export const DashboardHome: React.FC = () => {
     void load(false);
   }, [user?.role]);
 
-  const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER';
-  const isStrictIntern = user?.role === 'INTERN';
+  const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER' || user?.role === 'TRIAL_CANDIDATE';
+  const isStrictIntern = user?.role === 'INTERN' || user?.role === 'TRIAL_CANDIDATE';
   const canResolve = PERMISSIONS.canResolveBlockers(user?.role) || user?.role === 'CEO';
   const canApproveLeaves = PERMISSIONS.canApproveLeaves(user?.role);
 
