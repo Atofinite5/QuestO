@@ -8,6 +8,7 @@ import {
   MeetingRecord,
   ApplicantRecord,
   OrganizationRecord,
+  SecurityAuditRecord,
 } from '../store/memoryStore.js';
 
 let cachedClient: SupabaseClient | null = null;
@@ -146,6 +147,8 @@ const mapLeaveFromDb = (r: any): LeaveRecord => ({
   endDate: r.end_date,
   daysCount: r.days_count,
   reason: r.reason,
+  documentName: r.document_name ?? undefined,
+  documentUrl: r.document_url ?? undefined,
   status: r.status,
   approverEmail: r.approver_email ?? undefined,
   streakProtected: Boolean(r.streak_protected),
@@ -153,7 +156,7 @@ const mapLeaveFromDb = (r: any): LeaveRecord => ({
   submittedAt: r.submitted_at,
 });
 
-const mapLeaveToDb = (l: LeaveRecord) => ({
+const mapLeaveToDb = (l: LeaveRecord, includeDocumentCols = true) => ({
   leave_id: l.leaveId,
   employee_email: l.employeeEmail,
   employee_name: l.employeeName,
@@ -162,6 +165,12 @@ const mapLeaveToDb = (l: LeaveRecord) => ({
   end_date: l.endDate,
   days_count: l.daysCount,
   reason: l.reason,
+  ...(includeDocumentCols
+    ? {
+        document_name: l.documentName ?? null,
+        document_url: l.documentUrl ?? null,
+      }
+    : {}),
   status: l.status,
   approver_email: l.approverEmail ?? null,
   streak_protected: l.streakProtected,
@@ -243,6 +252,40 @@ const mapOrgToDb = (o: OrganizationRecord) => ({
   ai_tokens_used: o.aiTokensUsed,
   created_at: o.createdAt,
   region: o.region,
+});
+
+const mapSecurityFromDb = (r: any): SecurityAuditRecord => ({
+  id: r.id,
+  createdAt: r.created_at,
+  category: r.category === 'AUTH' ? 'AUTH' : 'SECURITY',
+  action: r.action,
+  severity: r.severity === 'CRITICAL' || r.severity === 'WARN' ? r.severity : 'INFO',
+  actorEmail: r.actor_email || '',
+  actorName: r.actor_name || '',
+  actorRole: r.actor_role || '',
+  companyId: r.company_id || '',
+  route: r.route || '',
+  method: r.method || '',
+  ipAddress: r.ip_address || '',
+  userAgent: r.user_agent || '',
+  metadata: r.metadata && typeof r.metadata === 'object' ? r.metadata : undefined,
+});
+
+const mapSecurityToDb = (s: SecurityAuditRecord) => ({
+  id: s.id,
+  created_at: s.createdAt,
+  category: s.category,
+  action: s.action,
+  severity: s.severity,
+  actor_email: s.actorEmail,
+  actor_name: s.actorName,
+  actor_role: s.actorRole,
+  company_id: s.companyId,
+  route: s.route,
+  method: s.method,
+  ip_address: s.ipAddress,
+  user_agent: s.userAgent,
+  metadata: s.metadata || {},
 });
 
 const seededTables = new Set<string>();
@@ -451,6 +494,15 @@ export class DataService {
     return store.team;
   }
 
+  public static async upsertTeamMember(member: (typeof store.team)[number]): Promise<void> {
+    const idx = store.team.findIndex((m) => m.email.toLowerCase() === member.email.toLowerCase());
+    if (idx >= 0) store.team[idx] = { ...store.team[idx], ...member };
+    else store.team.push(member);
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('upsert-team-member', sb.from('team_members').upsert(mapTeamToDb(member)));
+  }
+
   // ── Leaves ──
   public static async getLeaves(): Promise<LeaveRecord[]> {
     const sb = getSupabaseClient();
@@ -460,7 +512,7 @@ export class DataService {
         if (data.length > 0) return data.map(mapLeaveFromDb);
         if (!seededTables.has('leaves') && store.leaves.length > 0) {
           seededTables.add('leaves');
-          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map(mapLeaveToDb)));
+          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map((l) => mapLeaveToDb(l))));
         }
       }
     }
@@ -470,7 +522,12 @@ export class DataService {
   public static async createLeave(leave: LeaveRecord): Promise<void> {
     store.leaves.unshift(leave);
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-leave', sb.from('leaves').upsert(mapLeaveToDb(leave)));
+    if (sb) {
+      const { error } = await sb.from('leaves').upsert(mapLeaveToDb(leave, true));
+      if (error) {
+        await execDbWrite('upsert-leave-compat', sb.from('leaves').upsert(mapLeaveToDb(leave, false)));
+      }
+    }
   }
 
   public static async updateLeaveStatus(
@@ -575,5 +632,53 @@ export class DataService {
     store.orgs.unshift(org);
     const sb = getSupabaseClient();
     if (sb) await execDbWrite('upsert-org', sb.from('organizations').upsert(mapOrgToDb(org)));
+  }
+
+  public static async updateOrg(
+    orgId: string,
+    patch: Partial<Pick<OrganizationRecord, 'plan' | 'status' | 'memberCount'>>
+  ): Promise<OrganizationRecord | null> {
+    const orgs = await this.getOrgs();
+    const target = orgs.find((o) => o.id === orgId);
+    if (!target) return null;
+
+    if (patch.plan) target.plan = patch.plan;
+    if (patch.status) target.status = patch.status;
+    if (typeof patch.memberCount === 'number' && Number.isFinite(patch.memberCount)) {
+      target.memberCount = Math.max(1, Math.round(patch.memberCount));
+    }
+
+    const sb = getSupabaseClient();
+    if (sb) await execDbWrite('update-org', sb.from('organizations').upsert(mapOrgToDb(target)));
+    return target;
+  }
+
+  // ── Security & Login Audit Logs ──
+  public static async recordSecurityEvent(record: SecurityAuditRecord): Promise<void> {
+    store.securityLogs.unshift(record);
+    if (store.securityLogs.length > 250) store.securityLogs.pop();
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      await execDbWrite(
+        'insert-security-audit',
+        sb.from('security_audit_logs').upsert(mapSecurityToDb(record))
+      );
+    }
+  }
+
+  public static async getSecurityEvents(limit = 150): Promise<SecurityAuditRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('security_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (!error && data) {
+        return data.map(mapSecurityFromDb);
+      }
+    }
+    return store.securityLogs.slice(0, limit);
   }
 }

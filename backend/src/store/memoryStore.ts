@@ -34,11 +34,13 @@ export interface LeaveRecord {
   leaveId: string;
   employeeEmail: string;
   employeeName: string;
-  leaveType: 'Exam / Study' | 'Sick' | 'Personal' | 'Emergency' | 'Vacation';
+  leaveType: string;
   startDate: string;
   endDate: string;
   daysCount: number;
   reason: string;
+  documentName?: string;
+  documentUrl?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
   approverEmail?: string;
   streakProtected: boolean;
@@ -59,6 +61,16 @@ export interface MeetingRecord {
   status: 'Scheduled' | 'Completed';
 }
 
+export type ApplicantDecision =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived'
+  | 'Pending'
+  | 'Selected'
+  | 'Rejected';
+
 export interface ApplicantRecord {
   appId: string;
   name: string;
@@ -66,7 +78,7 @@ export interface ApplicantRecord {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }
@@ -82,6 +94,47 @@ export interface OrganizationRecord {
   aiTokensUsed: string;
   createdAt: string;
   region: string;
+}
+
+export interface SecurityAuditRecord {
+  id: string;
+  createdAt: string;
+  category: 'AUTH' | 'SECURITY';
+  action: string;
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  actorEmail: string;
+  actorName: string;
+  actorRole: string;
+  companyId: string;
+  route: string;
+  method: string;
+  ipAddress: string;
+  userAgent: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PullRequestRecord {
+  id: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  branch: string;
+  url: string;
+  authorLogin: string;
+  linkedTaskId?: string;
+  state: 'draft' | 'open' | 'in_review' | 'changes_requested' | 'approved' | 'merged' | 'closed';
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  createdAt: string;
+  firstReviewedAt?: string;
+  approvedAt?: string;
+  mergedAt?: string;
+  closedAt?: string;
+  timeToFirstReviewHours?: number;
+  cycleTimeHours?: number;
+  reviewers: string[];
+  checksConclusion?: 'success' | 'failure' | 'pending';
 }
 
 export const store = {
@@ -173,4 +226,8 @@ export const store = {
     { id: 'org-acme-corp', name: 'Acme Systems Corp', slug: 'acme-systems', status: 'ACTIVE', plan: 'Growth Scale', currency: 'USD', memberCount: 8, aiTokensUsed: '342,100', createdAt: '2026-10-02', region: 'us-east-1' },
     { id: 'org-vertex-labs', name: 'Vertex Robotics Labs', slug: 'vertex-robotics', status: 'PROVISIONING', plan: 'Enterprise 2.0', currency: 'USD', memberCount: 15, aiTokensUsed: '84,000', createdAt: '2026-11-20', region: 'eu-central-1' },
   ] as OrganizationRecord[],
+
+  securityLogs: [] as SecurityAuditRecord[],
+  pullRequests: [] as PullRequestRecord[],
+  processedDeliveries: new Set<string>(),
 };

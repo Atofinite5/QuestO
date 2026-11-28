@@ -1,34 +1,67 @@
 /**
  * Questo Enterprise 2.0 — Engineering Daily Standup & Sentinel Command Center
- * Design: Linear Asynchronous Standups × Geekbot × Salesforce Activity Stream
- * Complete daily team adherence, task auto-import, morale pulse, and CTO unblocking.
+ * Design: Apple × Airbnb × Linear Asynchronous Standup Workspace
  */
 import React, { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  Send, AlertOctagon, CheckCircle2, Clock, Search,
-  Filter, ChevronDown, ChevronUp, MessageSquare, Flame,
-  FileText, Circle, ArrowUpRight, Sparkles, User, Calendar,
-  Copy, Check, AlertTriangle, ShieldCheck, Zap, RefreshCw,
-  TrendingUp, Users, ArrowRight, BellRing, Sparkle, Mic, Square, Upload
+  Send, CheckCircle2, Clock, Search,
+  ChevronDown, ChevronUp, Flame,
+  FileText, Sparkles, Copy, Check,
+  AlertTriangle, ShieldCheck, Zap, RefreshCw,
+  TrendingUp, BellRing, Mic, Square, Upload, X,
+  Activity
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, InternEodItem } from '../../services/api';
 import { TaskItem, TeamMember } from '../../types';
-import { StandupsSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { StandupsSkeleton } from '../../components/ui/Loading';
+
+const AVATAR_TONES = [
+  'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
+  'bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/25',
+  'bg-sky-50 text-sky-700 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/25',
+  'bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/25',
+  'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25',
+];
+
+const getAvatarTone = (seed: string) => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+};
 
 /* ─── Health score badge ───────────────────────────────────── */
 const HealthBadge: React.FC<{ score: string }> = ({ score }) => {
   const s = score.toLowerCase();
-  if (s.includes('great') || s.includes('excellent') || s.includes('high'))
-    return <span className="px-2 py-0.5 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-200 dark:ring-emerald-500/20 rounded text-[10px] font-semibold uppercase tracking-wider">High Velocity</span>;
-  if (s.includes('critical') || s.includes('bottleneck') || s.includes('block'))
-    return <span className="px-2 py-0.5 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 ring-1 ring-rose-200 dark:ring-rose-500/20 rounded text-[10px] font-semibold uppercase tracking-wider">Blocked</span>;
-  return <span className="px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 ring-1 ring-amber-200 dark:ring-amber-500/20 rounded text-[10px] font-semibold uppercase tracking-wider">In Progress</span>;
+  if (s.includes('great') || s.includes('excellent') || s.includes('high')) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-full text-[10px] font-semibold">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+        High Velocity
+      </span>
+    );
+  }
+  if (s.includes('critical') || s.includes('bottleneck') || s.includes('block')) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 rounded-full text-[10px] font-semibold">
+        <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+        Blocked
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 rounded-full text-[10px] font-medium">
+      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+      In Progress
+    </span>
+  );
 };
 
-/* ─── Expandable Standup Row ───────────────────────────────── */
+/* ─── Expandable Standup Card ──────────────────────────────── */
 const StandupRow: React.FC<{
   eod: InternEodItem;
   isExpanded: boolean;
@@ -41,155 +74,171 @@ const StandupRow: React.FC<{
 }> = ({ eod, isExpanded, onToggle, feedbackValue, onFeedbackChange, onAcknowledge, isAcknowledging, isExec }) => {
   const timeStr = new Date(eod.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const dateStr = new Date(eod.timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  const isAcked = eod.reviewStatus?.includes('Acknowledged') || eod.reviewStatus?.includes('Cleared') || eod.reviewStatus?.includes('Checked In');
+  const isAcked =
+    eod.reviewStatus?.includes('Acknowledged') ||
+    eod.reviewStatus?.includes('Cleared') ||
+    eod.reviewStatus?.includes('Checked In');
   const initials = eod.internName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
+  const avatarTone = getAvatarTone(eod.internEmail || eod.internName);
 
   return (
-    <div className={`rounded-2xl border transition-all ${eod.hasBlocker
-      ? 'border-rose-300/80 dark:border-rose-500/30 bg-rose-50/20 dark:bg-rose-500/5'
-      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
-      }`}>
+    <div
+      className={`rounded-2xl border bg-white dark:bg-zinc-900 transition-all duration-200 ${
+        eod.hasBlocker && !isAcked
+          ? 'border-rose-300/90 dark:border-rose-500/35 shadow-[0_4px_20px_-8px_rgba(244,63,94,0.12)]'
+          : 'border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-zinc-300 dark:hover:border-zinc-700'
+      }`}
+    >
       {/* Row Header */}
-      <div
+      <button
+        type="button"
         onClick={onToggle}
-        className="p-4 flex items-center justify-between gap-4 cursor-pointer select-none"
+        className="w-full p-4 sm:px-5 flex items-center justify-between gap-4 text-left cursor-pointer select-none"
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-xs">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center text-xs font-semibold shrink-0 ${avatarTone}`}
+          >
             {initials}
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{eod.internName}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
+                {eod.internName}
+              </span>
               <HealthBadge score={eod.sentimentHealth} />
-              {eod.hasBlocker && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white shrink-0 animate-pulse">
+              {eod.hasBlocker && !isAcked && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-600 text-white shrink-0">
                   P0 Blocker
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5">
-              <span>{dateStr} • {timeStr}</span>
-              <span>•</span>
-              <span className="font-mono text-amber-500 font-semibold">+{eod.xpAwarded} XP</span>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5 tabular-nums">
+              <span>{dateStr} · {timeStr}</span>
+              <span>·</span>
+              <span className="font-mono text-zinc-500 dark:text-zinc-400 font-medium">
+                +{eod.xpAwarded} XP
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {isAcked ? (
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-full">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>Resolved</span>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {eod.hasBlocker && !isAcked ? (
+            <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-0.5 rounded-full">
+              CTO Review
             </span>
-          ) : eod.hasBlocker ? (
-            <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 px-2 py-0.5 rounded-full">
-              Needs CTO Review
+          ) : isAcked ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 px-2.5 py-0.5 rounded-full">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Cleared</span>
             </span>
           ) : null}
-          {isExpanded ? <ChevronUp className="w-4 h-4 text-zinc-400" /> : <ChevronDown className="w-4 h-4 text-zinc-400" />}
+          <span className="p-1 rounded-full text-zinc-400">
+            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
         </div>
-      </div>
+      </button>
 
       {/* Expanded Details */}
       {isExpanded && (
-        <div className="px-4 pb-4 pt-1 border-t border-zinc-100 dark:border-zinc-800/80 space-y-3.5 text-xs">
-
-          {/* Completed Today */}
-          <div>
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
-              Completed Today / Delivered
-            </span>
-            <p className="text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed bg-zinc-50 dark:bg-zinc-800/40 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
-              {eod.doneYesterday}
-            </p>
-          </div>
-
-          {/* Planned Tomorrow */}
-          <div>
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
-              Planned For Tomorrow
-            </span>
-            <p className="text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed bg-zinc-50 dark:bg-zinc-800/40 p-3 rounded-xl border border-zinc-100 dark:border-zinc-800">
-              {eod.plannedToday}
-            </p>
-          </div>
-
-          {/* Blocker alert if present */}
-          {eod.hasBlocker && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-800 dark:text-rose-300">
-              <div className="flex items-center gap-1.5 font-bold mb-1">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>Active Blocker Dependency</span>
-              </div>
-              <p className="leading-relaxed">{eod.blockers}</p>
-            </div>
-          )}
-
-          {/* CTO Feedback thread */}
-          {eod.ctoFeedback && (
-            <div className="p-3.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-500/20 space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                Leadership Technical Directive (CTO)
+        <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 space-y-4 text-xs">
+          <div className="grid grid-cols-1 gap-3.5 sm:pl-[50px]">
+            {/* Completed Today */}
+            <div>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1.5">
+                Shipped Today
               </span>
-              <p className="text-indigo-950 dark:text-indigo-200 leading-relaxed font-medium">
-                "{eod.ctoFeedback}"
+              <p className="text-[12.5px] text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed border-l-2 border-zinc-200 dark:border-zinc-700 pl-3">
+                {eod.doneYesterday}
               </p>
             </div>
-          )}
 
-          {/* CTO Resolution Trigger */}
-          {isExec && eod.hasBlocker && !isAcked && (
-            <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Provide Leadership Directive & Unblock Engineer
-                </label>
+            {/* Planned Tomorrow */}
+            <div>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1.5">
+                Next Priorities
+              </span>
+              <p className="text-[12.5px] text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed border-l-2 border-zinc-200 dark:border-zinc-700 pl-3">
+                {eod.plannedToday}
+              </p>
+            </div>
+
+            {/* Blocker alert if present */}
+            {eod.hasBlocker && (
+              <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-500/10 border border-rose-200/80 dark:border-rose-500/20 text-rose-900 dark:text-rose-200 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Active Blocker Dependency</span>
+                </div>
+                <p className="text-[12px] leading-relaxed">{eod.blockers}</p>
+              </div>
+            )}
+
+            {/* CTO Feedback thread */}
+            {eod.ctoFeedback && (
+              <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-700/70 space-y-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Leadership Directive
+                </span>
+                <p className="text-[12px] text-zinc-800 dark:text-zinc-200 leading-relaxed font-medium">
+                  &ldquo;{eod.ctoFeedback}&rdquo;
+                </p>
+              </div>
+            )}
+
+            {/* CTO Resolution Trigger */}
+            {isExec && eod.hasBlocker && !isAcked && (
+              <div className="p-3.5 rounded-xl bg-zinc-50/90 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
+                    Leadership Directive &amp; Unblock Action
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const triage = await ApiService.draftStandupDirective({
+                        internName: eod.internName,
+                        blockers: eod.blockers,
+                        doneYesterday: eod.doneYesterday,
+                        plannedToday: eod.plannedToday,
+                      });
+                      onFeedbackChange(triage.draftedDirective);
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 text-[10px] font-medium flex items-center gap-1 hover:border-zinc-400 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 text-indigo-500" />
+                    <span>Draft Directive</span>
+                  </button>
+                </div>
+                <textarea
+                  value={feedbackValue}
+                  onChange={e => onFeedbackChange(e.target.value)}
+                  placeholder="e.g. Granted temporary staging credentials; caching fallback harness committed to main branch."
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:ring-2 focus:ring-zinc-950/10 focus:border-zinc-400 resize-none"
+                />
                 <button
                   type="button"
-                  onClick={async () => {
-                    const triage = await ApiService.draftStandupDirective({
-                      internName: eod.internName,
-                      blockers: eod.blockers,
-                      doneYesterday: eod.doneYesterday,
-                      plannedToday: eod.plannedToday,
-                    });
-                    onFeedbackChange(triage.draftedDirective);
-                  }}
-                  className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 text-[10px] font-semibold flex items-center gap-1 hover:bg-indigo-100 transition-colors cursor-pointer"
+                  onClick={onAcknowledge}
+                  disabled={isAcknowledging}
+                  className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs inline-flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Draft Directive</span>
+                  {isAcknowledging ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Resolving Blocker...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
+                      <span>Post Directive &amp; Resolve</span>
+                    </>
+                  )}
                 </button>
               </div>
-              <textarea
-                value={feedbackValue}
-                onChange={e => onFeedbackChange(e.target.value)}
-                placeholder="e.g. Granted temporary staging credentials; caching fallback harness committed to main branch."
-                rows={2}
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-white placeholder-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-              <button
-                type="button"
-                onClick={onAcknowledge}
-                disabled={isAcknowledging}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
-              >
-                {isAcknowledging ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Resolving Blocker...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Post Directive & Resolve Blocker</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -335,8 +384,8 @@ export const StandupsPage: React.FC = () => {
     await transcribeBlob(file, file.name);
   };
 
-  // 1-Click Auto-Fill Toggle from Real Tasks
-  const handleAutoFillFromTasks = () => {
+  // 1-Click Auto-Fill Toggle from Real GitHub PRs + Assigned Tasks
+  const handleAutoFillFromTasks = async () => {
     setAudioError(null);
 
     if (isAutoFilled) {
@@ -353,6 +402,9 @@ export const StandupsPage: React.FC = () => {
       return;
     }
 
+    const ghAutofill = await ApiService.getGitHubStandupAutofill(user?.name || user?.email);
+    const ghDraft = ghAutofill.tasksCompletedDraft.trim();
+
     const myTasks = tasks.filter(t =>
       (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
       (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
@@ -360,8 +412,8 @@ export const StandupsPage: React.FC = () => {
     const isLeadOrExec = isExec || user?.role === 'TEAM_LEAD';
     const sourceTasks = myTasks.length > 0 ? myTasks : isLeadOrExec ? tasks : [];
 
-    if (sourceTasks.length === 0) {
-      setAudioError('No assigned quests found in the task board to auto-fill.');
+    if (sourceTasks.length === 0 && !ghDraft) {
+      setAudioError('No recent GitHub PRs or assigned quests found to auto-fill.');
       return;
     }
 
@@ -373,7 +425,8 @@ export const StandupsPage: React.FC = () => {
       t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
     );
 
-    const doneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const taskDoneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
+    const doneStr = [ghDraft, taskDoneStr].filter(Boolean).join('\n');
     const planStr = planned.map(t => `• ${t.title} (${t.taskId})`).join('\n');
     const blockStr = blocked
       .map(t => `• BLOCKED: ${t.title} - ${t.blockerDetails || 'Awaiting external dependency'}`)
@@ -545,501 +598,569 @@ export const StandupsPage: React.FC = () => {
   }
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-
-      {/* Header with Title & Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-200 dark:border-zinc-800">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
-            Operations & Sentinel › Daily Standups
-          </p>
-          <h1 className="text-xl font-bold text-zinc-950 dark:text-white mt-0.5">
-            Engineering Standup Feed & Blocker Desk
-          </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-            Asynchronous daily check-ins, automated risk triage, and executive blocker resolution directives.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCopyDigest}
-            className="px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            {copiedDigest ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedDigest ? 'Copied Digest!' : 'Copy Daily Digest'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Nudge notification banner */}
-      {nudgeNotice && (
-        <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-emerald-500/10 border border-indigo-500/20 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in duration-200">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-              <BellRing className="w-4 h-4" />
-            </div>
-            <div>
-              <p className="font-bold text-zinc-950 dark:text-white">
-                Slack Nudge Dispatched to {nudgeNotice.name}
-              </p>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                {nudgeNotice.message} Notification logged to top-right Notification Center.
+    <div className="flex-1 flex flex-col min-h-full bg-[#FAFAFB] dark:bg-zinc-950">
+      {/* ── Architectural Header & Unified Apple Telemetry Strip ── */}
+      <div className="bg-white dark:bg-zinc-900/95 border-b border-zinc-200/75 dark:border-zinc-800/80 px-6 sm:px-8 pt-7 pb-6">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-zinc-400">Execution</span>
+                <span className="text-zinc-300 dark:text-zinc-700 text-xs">/</span>
+                <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                  Daily Standups
+                </span>
+              </div>
+              <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-zinc-950 dark:text-white leading-tight">
+                Engineering Standup &amp; Blocker Desk
+              </h1>
+              <p className="text-[13px] text-zinc-500 dark:text-zinc-400 max-w-2xl">
+                Asynchronous daily check-ins, velocity sentiment tracking, and leadership blocker resolution directives.
               </p>
             </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+
             <button
               type="button"
-              onClick={() => {
-                const member = team.find(m => m.email.toLowerCase() === nudgeNotice.email.toLowerCase()) || { name: nudgeNotice.name, email: nudgeNotice.email };
-                handleSimulateCheckin(member as any);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+              onClick={handleCopyDigest}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition-all cursor-pointer shrink-0 self-start sm:self-auto shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
             >
-              <Zap className="w-3.5 h-3.5 text-amber-300" />
-              <span>Simulate {nudgeNotice.name.split(' ')[0]}'s Check-in (+20 XP)</span>
+              {copiedDigest ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-zinc-500" />}
+              <span>{copiedDigest ? 'Digest Copied' : 'Copy Daily Digest'}</span>
             </button>
-            <button onClick={() => setNudgeNotice(null)} className="text-zinc-400 hover:text-zinc-600 p-1 text-xs cursor-pointer">✕</button>
           </div>
-        </div>
-      )}
 
-      {/* Team Adherence & Morale Strip */}
-      <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-base shrink-0">
-              {adherenceRate}%
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
-                  Team Standup Adherence Today
-                </h3>
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  {submittedUsers.size} / {team.length} Submitted
+          {/* 4-Cell Apple Hairline Metric Strip */}
+          <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden">
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Check-In Adherence
                 </span>
-                {topStreak > 0 && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center gap-1">
-                    <Flame className="w-3 h-3 fill-current" />
-                    <span>{topStreak}-Day Top Streak</span>
-                  </span>
-                )}
+                <span className="text-[10px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                  {submittedUsers.size}/{team.length} submitted
+                </span>
               </div>
-              <p className="text-[11px] text-zinc-400 mt-1">
-                Standup window closes at 11:30 AM IST • Direct blocker alerts routed to CTO desk
-              </p>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {adherenceRate}%
+                </span>
+                <span className="text-[11px] text-zinc-400">window closes 11:30 IST</span>
+              </div>
+            </div>
+
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Active Blockers
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    activeBlockers.length > 0
+                      ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      activeBlockers.length > 0 ? 'bg-rose-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                  {activeBlockers.length > 0 ? 'CTO Review' : 'Clear'}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {activeBlockers.length}
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  {activeBlockers.length === 1 ? 'escalation active' : 'escalations active'}
+                </span>
+              </div>
+            </div>
+
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  High Velocity Pulse
+                </span>
+                <Activity className="w-3.5 h-3.5 text-emerald-500" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {highVelocityCount}
+                </span>
+                <span className="text-[11px] text-zinc-400">updates on track</span>
+              </div>
+            </div>
+
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Longest Streak
+                </span>
+                <Flame className="w-3.5 h-3.5 text-amber-500" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {topStreak}d
+                </span>
+                <span className="text-[11px] text-zinc-400">consecutive check-ins</span>
+              </div>
             </div>
           </div>
 
-          {/* Quick sentiment breakdown */}
-          <div className="flex items-center gap-3 text-xs bg-zinc-50 dark:bg-zinc-800/40 px-3.5 py-2 rounded-xl border border-zinc-100 dark:border-zinc-800">
-            <span className="text-zinc-400 font-medium">Team Pulse:</span>
-            <span className="flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> {highVelocityCount} High Velocity
-            </span>
-            <span className="flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400">
-              <span className="w-2 h-2 rounded-full bg-rose-500" /> {activeBlockers.length} Blocked
-            </span>
+          {/* Clean Member Check-In Pill Strip */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
+            <button
+              type="button"
+              onClick={() => setSelectedMemberFilter(null)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer shrink-0 ${
+                selectedMemberFilter === null
+                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
+                  : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300'
+              }`}
+            >
+              All ({eodList.length})
+            </button>
+
+            {team.map((member) => {
+              const hasCheckedIn = submittedUsers.has(member.email.toLowerCase());
+              const isSelected = selectedMemberFilter?.toLowerCase() === member.email.toLowerCase();
+              const isNudged = !!nudgedMembers[member.email.toLowerCase()];
+              const initials = member.name.split(' ').map(n => n[0]).join('').slice(0, 2);
+              const isReviewer = member.role === 'CTO' || member.role === 'CEO' || member.email.includes('cto@');
+
+              return (
+                <div
+                  key={member.email}
+                  className={`inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full border text-xs whitespace-nowrap transition-all shrink-0 ${
+                    isSelected
+                      ? 'bg-zinc-950/5 dark:bg-white/10 border-zinc-900 dark:border-white text-zinc-950 dark:text-white'
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberFilter(isSelected ? null : member.email)}
+                    className="inline-flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100 cursor-pointer"
+                    title={`Filter to ${member.name}'s standups`}
+                  >
+                    <span
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-semibold ${
+                        hasCheckedIn
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                      }`}
+                    >
+                      {initials}
+                    </span>
+                    <span>{member.name.split(' ')[0]}</span>
+                  </button>
+
+                  {hasCheckedIn ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  ) : isNudged ? (
+                    <span className="text-[10px] font-medium text-zinc-400 px-1">Nudged</span>
+                  ) : isReviewer ? (
+                    <span className="text-[10px] text-zinc-400 font-medium px-1">CTO</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNudgeMember(member);
+                      }}
+                      title={`Send automated Slack standup reminder to ${member.name}`}
+                      className="px-2 py-0.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[10px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer"
+                    >
+                      <BellRing className="w-2.5 h-2.5" />
+                      <span>Nudge</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
+      </div>
 
-        {/* Member Check-in Status Chips with Interactive Filter & Nudge Button */}
-        <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none">
-          <button
-            type="button"
-            onClick={() => setSelectedMemberFilter(null)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 ${selectedMemberFilter === null
-              ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-sm'
-              : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700/80 text-zinc-600 dark:text-zinc-400'
-              }`}
-          >
-            All Members ({eodList.length})
-          </button>
-
-          {team.map((member) => {
-            const hasCheckedIn = submittedUsers.has(member.email.toLowerCase());
-            const isSelected = selectedMemberFilter?.toLowerCase() === member.email.toLowerCase();
-            const isNudged = !!nudgedMembers[member.email.toLowerCase()];
-            const initials = member.name.split(' ').map(n => n[0]).join('').slice(0, 2);
-            const isReviewer = member.role === 'CTO' || member.role === 'CEO' || member.email.includes('cto@');
-
-            return (
-              <div
-                key={member.email}
-                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs whitespace-nowrap transition-all shrink-0 ${isSelected
-                  ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-500/80 text-indigo-950 dark:text-indigo-100 shadow-sm ring-1 ring-indigo-400/30'
-                  : hasCheckedIn
-                    ? 'bg-white dark:bg-zinc-900 border-emerald-200/80 dark:border-emerald-500/20 text-zinc-800 dark:text-zinc-200 hover:border-emerald-300'
-                    : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
-                  }`}
-              >
-                {/* Clicking member name filters the feed */}
+      {/* ── Main Content Canvas ── */}
+      <div className="flex-1 px-6 sm:px-8 py-7">
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Nudge confirmation banner */}
+          {nudgeNotice && (
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700 shadow-sm text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="font-semibold text-zinc-950 dark:text-white">
+                    Slack Nudge Dispatched to {nudgeNotice.name}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {nudgeNotice.message}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedMemberFilter(isSelected ? null : member.email)}
-                  className="flex items-center gap-2 font-semibold text-zinc-900 dark:text-zinc-100 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer text-left"
-                  title={`Filter to ${member.name}'s standups`}
+                  onClick={() => {
+                    const member =
+                      team.find(m => m.email.toLowerCase() === nudgeNotice.email.toLowerCase()) || {
+                        name: nudgeNotice.name,
+                        email: nudgeNotice.email,
+                      };
+                    handleSimulateCheckin(member as any);
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${hasCheckedIn
-                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40'
-                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
-                    }`}>
-                    {initials}
-                  </span>
-                  <span>{member.name.split(' ')[0]}</span>
-                  {isReviewer && (
-                    <span className="text-[10px] font-mono text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.2 rounded font-normal">
-                      CTO
-                    </span>
-                  )}
+                  <Zap className="w-3.5 h-3.5 text-amber-400 dark:text-amber-600" />
+                  <span>Simulate {nudgeNotice.name.split(' ')[0]}&apos;s Check-in (+20 XP)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setNudgeNotice(null)}
+                  className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  aria-label="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
-                {/* Status or Nudge action */}
-                {hasCheckedIn ? (
-                  <span className="flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-200/60 dark:border-emerald-500/20 font-bold">
-                    <Check className="w-2.5 h-2.5" /> Checked In
-                  </span>
-                ) : isNudged ? (
-                  <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold border border-indigo-200 dark:border-indigo-500/30">
-                    <Check className="w-2.5 h-2.5" /> Nudged
-                  </span>
-                ) : isReviewer ? (
-                  <span className="text-[10px] text-zinc-400 font-medium px-1">
-                    Reviewer
-                  </span>
-                ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left 7 Columns: Standup Feed Stream (No Heavy Double-Box Wrapper) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start">
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleNudgeMember(member);
-                    }}
-                    title={`Send automated Slack standup reminder to ${member.name}`}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+                    onClick={() => setFilter('all')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                      filter === 'all'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
                   >
-                    <BellRing className="w-2.5 h-2.5" />
-                    <span>Nudge</span>
+                    All Reports ({eodList.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('blockers')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                      filter === 'blockers'
+                        ? 'bg-rose-600 text-white shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
+                        : 'text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>Blockers ({activeBlockers.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('mine')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                      filter === 'mine'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    My Updates
+                  </button>
+                </div>
+
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search standups..."
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                    className="w-full h-9 pl-9 pr-8 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-zinc-950/10 dark:focus:ring-white/10 focus:border-zinc-400"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Feed Cards */}
+              <div className="space-y-3">
+                {filtered.length === 0 ? (
+                  selectedMemberFilter ? (
+                    <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 py-12 px-6 text-center text-xs space-y-4">
+                      <div className="w-11 h-11 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-600 flex items-center justify-center mx-auto">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                          {(team.find(m => m.email.toLowerCase() === selectedMemberFilter.toLowerCase())?.name || 'This team member')} hasn&apos;t checked in yet
+                        </h3>
+                        <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
+                          Standups are due by 11:30 AM IST. Dispatch a Slack reminder or simulate a test check-in.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const m = team.find(x => x.email.toLowerCase() === selectedMemberFilter.toLowerCase()) || { name: 'Engineer', email: selectedMemberFilter };
+                            handleNudgeMember(m as any);
+                          }}
+                          className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <BellRing className="w-3.5 h-3.5" />
+                          <span>Dispatch Slack Nudge</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const m = team.find(x => x.email.toLowerCase() === selectedMemberFilter.toLowerCase()) || { name: 'Engineer', email: selectedMemberFilter };
+                            handleSimulateCheckin(m as any);
+                          }}
+                          className="px-4 py-2 rounded-full bg-white hover:bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Simulate Check-in (+20 XP)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMemberFilter(null)}
+                          className="px-3.5 py-2 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 text-xs font-medium cursor-pointer"
+                        >
+                          Show All
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-200 dark:border-zinc-800 py-14 text-center text-xs text-zinc-400 flex flex-col items-center gap-2">
+                      <FileText className="w-7 h-7 text-zinc-300 dark:text-zinc-700" />
+                      <p className="font-semibold text-zinc-700 dark:text-zinc-300">
+                        No standup reports match this filter
+                      </p>
+                      <p>Try switching filter tabs or clearing your search query.</p>
+                    </div>
+                  )
+                ) : (
+                  filtered.map(eod => (
+                    <StandupRow
+                      key={eod.updateId}
+                      eod={eod}
+                      isExpanded={expandedId === eod.updateId}
+                      onToggle={() => setExpandedId(expandedId === eod.updateId ? null : eod.updateId)}
+                      feedbackValue={feedbackMap[eod.updateId] || ''}
+                      onFeedbackChange={v => setFeedbackMap(m => ({ ...m, [eod.updateId]: v }))}
+                      onAcknowledge={() => handleAck(eod.updateId)}
+                      isAcknowledging={ackLoading === eod.updateId}
+                      isExec={isExec}
+                    />
+                  ))
                 )}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Main Grid: Feed (Left) & Submission Form (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-
-        {/* Left Column: Timeline Feed (7 Cols) */}
-        <div className="lg:col-span-7 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden shadow-xs flex flex-col">
-
-          {/* Feed Filter Toolbar */}
-          <div className="p-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50/50 dark:bg-zinc-800/20">
-            <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setFilter('all')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${filter === 'all'
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-              >
-                All Reports ({eodList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilter('blockers')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1 ${filter === 'blockers'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-rose-600 hover:text-rose-700 dark:text-rose-400'
-                  }`}
-              >
-                <AlertTriangle className="w-3 h-3" />
-                <span>Blockers ({activeBlockers.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilter('mine')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${filter === 'mine'
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-              >
-                My Updates
-              </button>
             </div>
 
-            <div className="relative w-full sm:w-48">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search updates..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
+            {/* Right 5 Columns: Sticky Apple / Airbnb Standup Composer */}
+            <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-5 lg:sticky lg:top-6">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800">
+                <div>
+                  <h2 className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Submit Daily EOD Standup
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Evaluated automatically by Sentinel for blocker routing.
+                  </p>
+                </div>
 
-          {/* Feed Scroll */}
-          <div className="p-4 space-y-3 max-h-[750px] overflow-y-auto">
-            {filtered.length === 0 ? (
-              selectedMemberFilter ? (
-                <div className="py-14 px-6 text-center text-xs space-y-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-600 flex items-center justify-center mx-auto">
-                    <Clock className="w-6 h-6" />
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
+                  <input
+                    ref={audioInputRef}
+                    type="file"
+                    accept="audio/*"
+                    onChange={handleAudioFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleToggleVoiceRecord}
+                    disabled={isTranscribingAudio}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 ${
+                      isRecordingAudio
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'text-zinc-700 dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700'
+                    }`}
+                    title="Record voice standup (Whisper Large v3)"
+                  >
+                    {isRecordingAudio ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-rose-500" />}
+                    <span>{isRecordingAudio ? 'Stop' : isTranscribingAudio ? 'Transcribing...' : 'Voice'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => audioInputRef.current?.click()}
+                    disabled={isTranscribingAudio || isRecordingAudio}
+                    className="p-1.5 rounded-full text-zinc-500 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Upload audio file for transcription"
+                  >
+                    <Upload className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAutoFillFromTasks}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer ${
+                      isAutoFilled
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                        : 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 shadow-2xs hover:text-indigo-600'
+                    }`}
+                    title={isAutoFilled ? 'Click again to clear auto-filled content' : 'Auto-draft from live quests'}
+                  >
+                    <Sparkles className="w-3 h-3 text-indigo-500" />
+                    <span>{isAutoFilled ? 'Clear' : 'Auto-Fill'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {audioError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300">
+                  {audioError}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    Shipped Today <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={form.tasks}
+                    onChange={e => setForm(f => ({ ...f, tasks: e.target.value }))}
+                    placeholder="List tasks, PRs shipped, or benchmarks completed..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50/75 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs leading-relaxed outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400 transition-colors resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    Planned For Tomorrow <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={form.tomorrow}
+                    onChange={e => setForm(f => ({ ...f, tomorrow: e.target.value }))}
+                    placeholder="List top engineering priorities for tomorrow..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50/75 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs leading-relaxed outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400 transition-colors resize-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Blockers &amp; Dependencies
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-400 font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.isHardBlocker}
+                        onChange={e => setForm(f => ({ ...f, isHardBlocker: e.target.checked }))}
+                        className="rounded border-zinc-300 text-rose-600"
+                      />
+                      <span>Hard Blocker</span>
+                    </label>
                   </div>
+                  <textarea
+                    rows={2}
+                    value={form.blockers}
+                    onChange={e => setForm(f => ({ ...f, blockers: e.target.value }))}
+                    placeholder="Describe any dependency requiring CTO unblocking..."
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed outline-none transition-colors resize-none ${
+                      form.isHardBlocker
+                        ? 'bg-rose-50/40 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40 focus:border-rose-500'
+                        : 'bg-zinc-50/75 dark:bg-zinc-950 border-zinc-200/80 dark:border-zinc-800 focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400'
+                    }`}
+                  />
+                </div>
+
+                {/* Clean Velocity Sentiment Selector */}
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
+                    Velocity Sentiment
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {[
+                      { id: 'High Velocity', label: 'High Velocity', icon: TrendingUp, tone: 'text-emerald-500' },
+                      { id: 'On Track', label: 'Solid Progress', icon: CheckCircle2, tone: 'text-indigo-500' },
+                      { id: 'Blocked', label: 'Blocked / Stalled', icon: AlertTriangle, tone: 'text-rose-500' },
+                      { id: 'Overloaded', label: 'High Friction', icon: Flame, tone: 'text-amber-500' },
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      const active = form.sentiment === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setForm(f => ({ ...f, sentiment: opt.id }))}
+                          className={`py-2 px-3 rounded-xl text-left text-[11px] font-medium border flex items-center gap-2 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-xs'
+                              : 'bg-zinc-50/75 dark:bg-zinc-950 border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300'
+                          }`}
+                        >
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-current' : opt.tone}`} />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Synthesizing Check-In...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Submit EOD Standup</span>
+                      <span className="px-2 py-0.5 rounded-full bg-white/15 dark:bg-zinc-900/15 text-[10px] font-mono">
+                        +20 XP
+                      </span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {lastResult && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
-                      {(team.find(m => m.email.toLowerCase() === selectedMemberFilter.toLowerCase())?.name || 'This team member')} has not submitted today's standup
-                    </h3>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm mx-auto">
-                      Daily standups are due by 11:30 AM IST. You can dispatch an automated reminder via Slack webhook or simulate a submission for testing.
+                    <span className="font-semibold">Standup Logged (+20 XP)</span>
+                    <p className="text-[11px] mt-0.5 opacity-90">
+                      {lastResult.message || 'Sentinel evaluated report and updated delivery radar.'}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const m = team.find(x => x.email.toLowerCase() === selectedMemberFilter.toLowerCase()) || { name: 'Engineer', email: selectedMemberFilter };
-                        handleNudgeMember(m as any);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
-                    >
-                      <BellRing className="w-3.5 h-3.5" />
-                      <span>Dispatch Slack Nudge</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const m = team.find(x => x.email.toLowerCase() === selectedMemberFilter.toLowerCase()) || { name: 'Engineer', email: selectedMemberFilter };
-                        handleSimulateCheckin(m as any);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Zap className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Simulate Check-in (+20 XP)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMemberFilter(null)}
-                      className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-400 text-xs font-medium cursor-pointer"
-                    >
-                      View All Reports
-                    </button>
-                  </div>
                 </div>
-              ) : (
-                <div className="py-16 text-center text-xs text-zinc-400 flex flex-col items-center gap-2">
-                  <FileText className="w-8 h-8 opacity-30" />
-                  <p className="font-semibold text-zinc-700 dark:text-zinc-300">No standup reports match this filter</p>
-                  <p>Try switching filter tabs or check back once updates are submitted.</p>
-                </div>
-              )
-            ) : (
-              filtered.map(eod => (
-                <StandupRow
-                  key={eod.updateId}
-                  eod={eod}
-                  isExpanded={expandedId === eod.updateId}
-                  onToggle={() => setExpandedId(expandedId === eod.updateId ? null : eod.updateId)}
-                  feedbackValue={feedbackMap[eod.updateId] || ''}
-                  onFeedbackChange={v => setFeedbackMap(m => ({ ...m, [eod.updateId]: v }))}
-                  onAcknowledge={() => handleAck(eod.updateId)}
-                  isAcknowledging={ackLoading === eod.updateId}
-                  isExec={isExec}
-                />
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Submission Form (5 Cols) */}
-        <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 shadow-xs space-y-4">
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-zinc-800">
-            <div>
-              <h2 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-1.5">
-                <Send className="w-4 h-4 text-indigo-600" />
-                <span>Submit Daily EOD Standup</span>
-              </h2>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                Our Sentinel Agent analyzes sentiment & unblocks dependencies.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <input
-                ref={audioInputRef}
-                type="file"
-                accept="audio/*"
-                onChange={handleAudioFileUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={handleToggleVoiceRecord}
-                disabled={isTranscribingAudio}
-                className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
-                  isRecordingAudio
-                    ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-                    : 'bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-indigo-400'
-                }`}
-                title="Record voice standup (Groq Whisper Large v3)"
-              >
-                {isRecordingAudio ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-rose-500" />}
-                <span>{isRecordingAudio ? 'Stop' : isTranscribingAudio ? 'Transcribing...' : 'Voice'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => audioInputRef.current?.click()}
-                disabled={isTranscribingAudio || isRecordingAudio}
-                className="px-2 py-1 rounded-lg bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 hover:border-indigo-400 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-                title="Upload audio file for Whisper Large v3 transcription"
-              >
-                <Upload className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={handleAutoFillFromTasks}
-                className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
-                  isAutoFilled
-                    ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700'
-                    : 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/20 hover:bg-indigo-100'
-                }`}
-                title={isAutoFilled ? 'Click again to clear auto-filled content' : 'Automatically draft standup from live tasks'}
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>{isAutoFilled ? 'Clear Auto-Fill' : 'Auto-Fill'}</span>
-              </button>
-            </div>
-          </div>
-
-          {audioError && (
-            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300">
-              {audioError}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                Completed Today / Shipped <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                required
-                rows={3}
-                value={form.tasks}
-                onChange={e => setForm(f => ({ ...f, tasks: e.target.value }))}
-                placeholder="List tasks, PRs, or fixes completed today..."
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                Planned For Tomorrow <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                required
-                rows={2}
-                value={form.tomorrow}
-                onChange={e => setForm(f => ({ ...f, tomorrow: e.target.value }))}
-                placeholder="List key priorities planned for tomorrow..."
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Blockers & Technical Hurdles
-                </label>
-                <label className="flex items-center gap-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.isHardBlocker}
-                    onChange={e => setForm(f => ({ ...f, isHardBlocker: e.target.checked }))}
-                    className="rounded text-rose-600"
-                  />
-                  <span>Hard Blocker</span>
-                </label>
-              </div>
-              <textarea
-                rows={2}
-                value={form.blockers}
-                onChange={e => setForm(f => ({ ...f, blockers: e.target.value }))}
-                placeholder="Describe any external blockers requiring CTO unblocking..."
-                className={`w-full px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 resize-none ${form.isHardBlocker
-                  ? 'bg-rose-50/50 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40 focus:ring-rose-500'
-                  : 'bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-indigo-500'
-                  }`}
-              />
-            </div>
-
-            {/* Velocity / Morale Selector */}
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1.5">
-                Daily Velocity Sentiment
-              </label>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {[
-                  { id: 'High Velocity', label: '🚀 High Velocity' },
-                  { id: 'On Track', label: '⚡ Solid Progress' },
-                  { id: 'Blocked', label: '⚠️ Blocked / Stalled' },
-                  { id: 'Overloaded', label: '🔥 High Friction' },
-                ].map(opt => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setForm(f => ({ ...f, sentiment: opt.id }))}
-                    className={`py-1.5 px-2.5 rounded-lg text-left text-[11px] font-medium border transition-all cursor-pointer ${form.sentiment === opt.id
-                      ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500 text-indigo-700 dark:text-indigo-300 font-bold'
-                      : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
-                      }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 cursor-pointer"
-            >
-              {isSubmitting ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Synthesizing with Sentinel Agent...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Submit EOD & Claim +20 XP</span>
-                </>
               )}
-            </button>
-          </form>
-
-          {lastResult && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Standup Logged Successfully (+20 XP)!</span>
-                <p className="text-[11px] mt-0.5">{lastResult.message || 'Sentinel evaluated report and updated delivery radar.'}</p>
-              </div>
             </div>
-          )}
-
+          </div>
         </div>
-
       </div>
-
     </div>
   );
 };

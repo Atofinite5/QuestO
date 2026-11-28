@@ -24,6 +24,7 @@ import { AppSettingsPage } from './pages/app/AppSettingsPage';
 import { PlatformAdminPage } from './pages/app/PlatformAdminPage';
 import { AccessDenied } from './pages/app/AccessDenied';
 import { LoadingScreen } from './components/ui/Loading';
+import { SecurityWatcher } from './components/SecurityWatcher';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -64,7 +65,9 @@ function RequireRole({
 
 export const RootRouter: React.FC = () => {
   return (
-    <Routes>
+    <>
+      <SecurityWatcher />
+      <Routes>
       {/* Public Pages */}
       <Route path="/" element={<App />} />
       <Route path="/login" element={<LoginPage />} />
@@ -131,5 +134,6 @@ export const RootRouter: React.FC = () => {
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 };

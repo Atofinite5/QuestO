@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, ShieldCheck, Sparkles, Flame, Users, RefreshCw,
-  Video, Award, Activity, Zap, Download, TrendingUp, Layers, CheckCircle2
+  Video, Award, Activity, Zap, Download, TrendingUp, Layers, CheckCircle2, GitPullRequest
 } from 'lucide-react';
-import { ApiService, InternEodItem } from '../../services/api';
+import { ApiService, GitHubMetricsResponse, InternEodItem } from '../../services/api';
 import { TaskItem, TeamMember } from '../../types';
 
 interface MemberDeepDive {
@@ -66,19 +66,22 @@ export const AnalyticsPage: React.FC = () => {
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [eods, setEods] = useState<InternEodItem[]>([]);
+  const [githubMetrics, setGithubMetrics] = useState<GitHubMetricsResponse | null>(null);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [praiseSent, setPraiseSent] = useState<string | null>(null);
   const [exported, setExported] = useState(false);
 
   const loadAnalytics = async () => {
-    const [tm, tk, ed] = await Promise.all([
+    const [tm, tk, ed, gh] = await Promise.all([
       ApiService.getTeam(),
       ApiService.getTasks(),
       ApiService.getRecentEods(),
+      ApiService.getGitHubMetrics(),
     ]);
     setTeam(tm);
     setTasks(tk);
     setEods(ed);
+    setGithubMetrics(gh);
   };
 
   useEffect(() => {
@@ -340,6 +343,77 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
           ))}
+        </div>
+
+        {/* Live GitHub PR & DORA Flow Telemetry */}
+        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GitPullRequest className="w-4 h-4 text-indigo-500" />
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                  GitHub Engineering Flow (DORA & PR Telemetry)
+                </p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Synced automatically from <code className="font-mono">POST /api/webhooks/github</code>
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+              {githubMetrics?.summary.totalPrs ?? 0} tracked PRs · {githubMetrics?.summary.mergedPrs ?? 0} merged
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {[
+              { label: 'Avg PR Cycle Time', value: `${githubMetrics?.summary.avgCycleTimeHours ?? 0}h` },
+              { label: 'Time to 1st Review', value: `${githubMetrics?.summary.avgTimeToFirstReviewHours ?? 0}h` },
+              { label: 'Small-Batch Rate (≤300 LOC)', value: `${githubMetrics?.summary.smallBatchRate ?? 0}%` },
+              {
+                label: 'Stale PRs (>24h unreviewed)',
+                value: `${githubMetrics?.summary.stalePrsCount ?? 0}`,
+                alert: (githubMetrics?.summary.stalePrsCount ?? 0) > 0,
+              },
+            ].map((m) => (
+              <div
+                key={m.label}
+                className="rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 p-3"
+              >
+                <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">{m.label}</p>
+                <p
+                  className={`text-xl font-bold tabular-nums mt-0.5 ${
+                    m.alert ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-950 dark:text-white'
+                  }`}
+                >
+                  {m.value}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {githubMetrics && githubMetrics.pullRequests.length > 0 && (
+            <div className="divide-y divide-zinc-100 dark:divide-zinc-800 border-t border-zinc-100 dark:border-zinc-800 pt-2">
+              {githubMetrics.pullRequests.slice(0, 4).map((pr) => (
+                <div key={pr.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="font-mono text-zinc-400">#{pr.prNumber}</span>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{pr.title}</span>
+                    {pr.linkedTaskId && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-medium shrink-0">
+                        {pr.linkedTaskId}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-zinc-500 dark:text-zinc-400">
+                    <span>@{pr.authorLogin}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 capitalize">
+                      {pr.state.replace('_', ' ')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Visual Charts Row: 1) Pipeline Breakdown + 2) Priority Donut + 3) Team Workload Balance */}

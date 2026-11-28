@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { User, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { ApiService } from '../services/api';
 
 export interface DevAccount {
   id: string;
@@ -97,6 +98,19 @@ export const DEV_ACCOUNTS: DevAccount[] = [
     avatarColor: 'from-blue-500 to-indigo-600',
   },
   {
+    id: 'dev-trial',
+    email: 'maya.sen@cmu.edu',
+    password: 'demo',
+    name: 'Maya Sen',
+    role: 'TRIAL_CANDIDATE',
+    roleTitle: '3-Day Work-Sample Trial Candidate',
+    category: 'Engineering',
+    companyId: 'questo-technologies',
+    companyName: 'Questo Technologies (Primary Tenant)',
+    description: 'Scoped 3-day paid trial quests, GitHub PR delivery & daily standup evaluation',
+    avatarColor: 'from-amber-500 to-orange-600',
+  },
+  {
     id: 'dev-tenant-acme',
     email: 'sarah.chen@acme-systems.com',
     password: 'demo',
@@ -131,6 +145,7 @@ const ROLE_STYLE: Record<UserRole, string> = {
   TEAM_LEAD: 'from-cyan-500 to-blue-600',
   ENGINEER: 'from-purple-500 to-pink-600',
   INTERN: 'from-blue-500 to-indigo-600',
+  TRIAL_CANDIDATE: 'from-amber-500 to-orange-600',
 };
 
 function makeUserFromDevAccount(account: DevAccount): User {
@@ -267,12 +282,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  const recordAuthAudit = (u: User, action: string, method: string, previousEmail?: string) => {
+    void ApiService.recordSecurityEvent({
+      category: 'AUTH',
+      action,
+      severity: 'INFO',
+      actorEmail: u.email,
+      actorName: u.name,
+      actorRole: u.role,
+      companyId: u.companyId,
+      method,
+      metadata: previousEmail ? { switchedFrom: previousEmail } : { companyName: u.companyName },
+    });
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    if (typeof window === 'undefined') return;
+    const sessionKey = `questo_session_logged_${user.email}_${user.role}`;
+    if (!sessionStorage.getItem(sessionKey)) {
+      sessionStorage.setItem(sessionKey, '1');
+      recordAuthAudit(user, 'SESSION_ACTIVE', 'session-restore');
+    }
+  }, [user?.email, user?.role]);
+
   const loginAsDevUser = async (account: DevAccount) => {
+    const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
     setUser(devUser);
     if (typeof window !== 'undefined') {
       localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
+      sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
     }
+    recordAuthAudit(
+      devUser,
+      prevUser ? 'ROLE_SWITCH' : 'USER_LOGIN',
+      prevUser ? 'role-switcher' : 'dev-persona',
+      prevUser?.email
+    );
     return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
   };
 
@@ -309,7 +356,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(loaded);
         if (typeof window !== 'undefined') {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+          sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
         }
+        recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
         return { success: true, message: 'Signed in successfully.' };
       } catch (provisioningError) {
         await supabase.auth.signOut();
@@ -327,6 +376,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    if (user) {
+      recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
+    }
     if (typeof window !== 'undefined') {
       localStorage.removeItem(DEMO_USER_STORAGE_KEY);
     }

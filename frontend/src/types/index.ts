@@ -2,7 +2,7 @@
  * Questo Enterprise 2.0 — Shared Type Definitions
  */
 
-export type UserRole = 'SUPER_ADMIN' | 'CEO' | 'CTO' | 'TEAM_LEAD' | 'ENGINEER' | 'INTERN';
+export type UserRole = 'SUPER_ADMIN' | 'CEO' | 'CTO' | 'TEAM_LEAD' | 'ENGINEER' | 'INTERN' | 'TRIAL_CANDIDATE';
 
 export interface User {
   id: string;
@@ -73,6 +73,15 @@ export interface TeamMember {
   status: 'Active' | 'On Leave' | 'Offline';
 }
 
+export type ApplicantStage =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived';
+
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+
 export interface ApplicantItem {
   appId: string;
   name: string;
@@ -80,7 +89,7 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }
@@ -89,11 +98,13 @@ export interface LeaveRequest {
   leaveId: string;
   employeeEmail: string;
   employeeName: string;
-  leaveType: 'Vacation' | 'Sick' | 'Exam / Study' | 'Personal' | 'Conference';
+  leaveType: 'Vacation' | 'Sick' | 'Exam / Study' | 'Personal' | 'Conference' | 'Emergency' | 'Other' | string;
   startDate: string;
   endDate: string;
   daysCount: number;
   reason: string;
+  documentName?: string;
+  documentUrl?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
   approverEmail?: string;
   streakProtected: boolean;

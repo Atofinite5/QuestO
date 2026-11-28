@@ -8,3 +8,9 @@
 - [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
 - [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
 - [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)
+
+- [2026-11-28] Added HMAC-SHA256 GitHub webhook engine (`POST /api/webhooks/github`), PR->Task/XP auto-sync, `/api/github/metrics`, `/api/github/standup-autofill`, and Supabase telemetry migration.
+
+- [2026-11-28] Wired GitHub PR autofill into StandupsPage and live DORA/PR flow telemetry card into AnalyticsPage (`api.ts`, `StandupsPage.tsx`, `AnalyticsPage.tsx`).
+
+- [2026-11-28] Phase 3: Added `TRIAL_CANDIDATE` role, `POST /api/applicants/:id/start-trial`, `GET /api/github/trial-scorecard`, and 3-Day Work-Sample Trial panel in TalentPage.

@@ -1,216 +1,516 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Users, Award, Flame, CheckCircle2, TrendingUp, 
-  Crown, ShieldCheck, Mail, ArrowUpRight 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Users, Flame, Crown, Search, X, ShieldCheck,
+  Award, CheckCircle2, ArrowUpDown
 } from 'lucide-react';
 import { TeamMember } from '../../types';
 import { ApiService } from '../../services/api';
-import { PageHeader } from '../../components/ui/PageHeader';
-import { Badge } from '../../components/ui/Badge';
+
+const AVATAR_TONES = [
+  'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
+  'bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/25',
+  'bg-sky-50 text-sky-700 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/25',
+  'bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/25',
+  'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25',
+];
+
+const getAvatarTone = (seed: string) => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+};
+
+const getRoleGroup = (role: string): 'Leadership' | 'Engineering' | 'Interns' => {
+  if (role === 'CEO' || role === 'CTO' || role === 'TEAM_LEAD' || role === 'SUPER_ADMIN') {
+    return 'Leadership';
+  }
+  if (role === 'INTERN') return 'Interns';
+  return 'Engineering';
+};
 
 export const TeamPage: React.FC = () => {
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'xp' | 'reliability' | 'streak'>('xp');
 
   useEffect(() => {
     ApiService.getTeam().then(setTeam);
   }, []);
 
-  const top3 = [...team].sort((a, b) => b.totalXp - a.totalXp).slice(0, 3);
-  const podiumOrder = top3.length >= 3 ? [top3[1], top3[0], top3[2]] : [];
+  const rankedByXp = useMemo(
+    () => [...team].sort((a, b) => b.totalXp - a.totalXp),
+    [team]
+  );
+
+  const top3 = rankedByXp.slice(0, 3);
+  const totalOrgXp = team.reduce((sum, m) => sum + (Number(m.totalXp) || 0), 0);
+  const totalQuestsDone = team.reduce((sum, m) => sum + (Number(m.tasksCompleted) || 0), 0);
+  const avgReliability =
+    team.length > 0
+      ? Math.round(team.reduce((sum, m) => sum + (Number(m.deliveryReliability) || 0), 0) / team.length)
+      : 0;
+  const topStreakMember = [...team].sort((a, b) => b.streakDays - a.streakDays)[0];
+
+  const rankLookup = useMemo(() => {
+    const map = new Map<string, number>();
+    rankedByXp.forEach((m, idx) => map.set(m.email, idx + 1));
+    return map;
+  }, [rankedByXp]);
+
+  const filteredTeam = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...team]
+      .filter((member) => {
+        const matchRole = roleFilter === 'All' || getRoleGroup(member.role) === roleFilter;
+        const matchSearch =
+          !q ||
+          member.name.toLowerCase().includes(q) ||
+          member.email.toLowerCase().includes(q) ||
+          member.title.toLowerCase().includes(q) ||
+          member.role.toLowerCase().includes(q);
+        return matchRole && matchSearch;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'reliability') return b.deliveryReliability - a.deliveryReliability;
+        if (sortBy === 'streak') return b.streakDays - a.streakDays;
+        return b.totalXp - a.totalXp;
+      });
+  }, [team, roleFilter, searchQuery, sortBy]);
+
+  const roleCounts = useMemo(() => ({
+    All: team.length,
+    Leadership: team.filter((m) => getRoleGroup(m.role) === 'Leadership').length,
+    Engineering: team.filter((m) => getRoleGroup(m.role) === 'Engineering').length,
+    Interns: team.filter((m) => getRoleGroup(m.role) === 'Interns').length,
+  }), [team]);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
-      <PageHeader
-        title="Team & Org Hierarchy"
-        subtitle="Track engineer streaks, XP progression, and delivery reliability."
-      />
+    <div className="flex-1 flex flex-col min-h-full bg-[#FAFAFB] dark:bg-zinc-950">
+      {/* ── Architectural Header & Unified Apple Telemetry Strip ── */}
+      <div className="bg-white dark:bg-zinc-900/95 border-b border-zinc-200/75 dark:border-zinc-800/80 px-6 sm:px-8 pt-7 pb-6">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-zinc-400">People</span>
+                <span className="text-zinc-300 dark:text-zinc-700 text-xs">/</span>
+                <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                  Team &amp; Org Hierarchy
+                </span>
+              </div>
+              <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-zinc-950 dark:text-white leading-tight">
+                Team &amp; Performance Directory
+              </h1>
+              <p className="text-[13px] text-zinc-500 dark:text-zinc-400 max-w-2xl">
+                Track engineering velocity, active check-in streaks, XP progression, and delivery reliability across your organization.
+              </p>
+            </div>
 
-      {team.length === 0 ? (
-        <div className="p-10 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-2">
-          <Users className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
-          <p className="text-sm font-semibold text-zinc-900 dark:text-white">No team members found</p>
-          <p className="text-xs text-zinc-400">Connect the backend microservice / Supabase database to load your organization roster.</p>
-        </div>
-      ) : (
-        <>
-          {/* Leaderboard Podium (Top 3) */}
-          {podiumOrder.length === 3 && (
-            <div>
-        <div className="flex items-center gap-2 mb-4">
-          <Award className="w-4 h-4 text-amber-500" />
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
-            Current Sprint Leaderboard Podium
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          {/* #2 Rank */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm text-center space-y-3 order-2 md:order-1">
-            <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-bold text-xs mb-1">
-              🥈 2nd
-            </div>
-            <div className={`w-14 h-14 mx-auto rounded-full bg-gradient-to-br ${podiumOrder[0].avatarColor} text-white flex items-center justify-center font-bold text-lg shadow-md`}>
-              {podiumOrder[0].initials}
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-zinc-950 dark:text-white">{podiumOrder[0].name}</h4>
-              <p className="text-xs text-zinc-400">{podiumOrder[0].title}</p>
-            </div>
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex justify-around text-xs">
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Total XP</span>
-                <span className="font-mono font-bold text-amber-500">{podiumOrder[0].totalXp.toLocaleString()}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Level</span>
-                <span className="font-bold text-zinc-700 dark:text-zinc-300">{podiumOrder[0].level}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Streak</span>
-                <span className="font-bold text-rose-500">{podiumOrder[0].streakDays}d 🔥</span>
-              </div>
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100/80 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 shrink-0 self-start sm:self-auto">
+              <Users className="w-3.5 h-3.5 text-zinc-500" />
+              <span className="tabular-nums font-semibold">{team.length}</span>
+              <span className="text-zinc-400">active members</span>
             </div>
           </div>
 
-          {/* #1 Rank (Champion, taller card) */}
-          <div className="p-7 rounded-3xl bg-gradient-to-b from-indigo-50/50 via-white to-white dark:from-indigo-950/20 dark:via-zinc-900 dark:to-zinc-900 border-2 border-indigo-500/30 dark:border-indigo-500/30 shadow-lg text-center space-y-3 order-1 md:order-2 scale-105">
-            <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 font-bold text-sm mb-1">
-              👑 1st
-            </div>
-            <div className={`w-18 h-18 mx-auto rounded-full bg-gradient-to-br ${podiumOrder[1].avatarColor} text-white flex items-center justify-center font-bold text-xl shadow-lg ring-4 ring-indigo-500/20`}>
-              {podiumOrder[1].initials}
-            </div>
-            <div>
-              <h4 className="text-base font-bold text-zinc-950 dark:text-white">{podiumOrder[1].name}</h4>
-              <p className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">{podiumOrder[1].title}</p>
-            </div>
-            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-around text-xs">
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Total XP</span>
-                <span className="font-mono font-bold text-amber-500 text-sm">{podiumOrder[1].totalXp.toLocaleString()}</span>
+          {/* 4-Cell Apple Hairline Metric Strip */}
+          <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden">
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Total Sprint XP
+                </span>
+                <Award className="w-3.5 h-3.5 text-zinc-400" />
               </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Level</span>
-                <span className="font-bold text-zinc-900 dark:text-white text-sm">{podiumOrder[1].level}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Streak</span>
-                <span className="font-bold text-rose-500 text-sm">{podiumOrder[1].streakDays}d 🔥</span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {totalOrgXp.toLocaleString()}
+                </span>
+                <span className="text-[11px] text-zinc-400">org points</span>
               </div>
             </div>
-          </div>
 
-          {/* #3 Rank */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm text-center space-y-3 order-3">
-            <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-bold text-xs mb-1">
-              🥉 3rd
-            </div>
-            <div className={`w-14 h-14 mx-auto rounded-full bg-gradient-to-br ${podiumOrder[2].avatarColor} text-white flex items-center justify-center font-bold text-lg shadow-md`}>
-              {podiumOrder[2].initials}
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-zinc-950 dark:text-white">{podiumOrder[2].name}</h4>
-              <p className="text-xs text-zinc-400">{podiumOrder[2].title}</p>
-            </div>
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex justify-around text-xs">
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Total XP</span>
-                <span className="font-mono font-bold text-amber-500">{podiumOrder[2].totalXp.toLocaleString()}</span>
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Avg. Delivery Reliability
+                </span>
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
               </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Level</span>
-                <span className="font-bold text-zinc-700 dark:text-zinc-300">{podiumOrder[2].level}</span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {avgReliability}%
+                </span>
+                <span className="text-[11px] text-zinc-400">on-time execution</span>
               </div>
-              <div>
-                <span className="text-[10px] text-zinc-400 block">Streak</span>
-                <span className="font-bold text-rose-500">{podiumOrder[2].streakDays}d 🔥</span>
+            </div>
+
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Quests Shipped
+                </span>
+                <CheckCircle2 className="w-3.5 h-3.5 text-zinc-400" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {totalQuestsDone}
+                </span>
+                <span className="text-[11px] text-zinc-400">completed tasks</span>
+              </div>
+            </div>
+
+            <div className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Longest Active Streak
+                </span>
+                <Flame className="w-3.5 h-3.5 text-amber-500" />
+              </div>
+              <div className="flex items-baseline gap-2 truncate">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                  {topStreakMember ? `${topStreakMember.streakDays}d` : '0d'}
+                </span>
+                <span className="text-[11px] text-zinc-400 truncate">
+                  {topStreakMember ? topStreakMember.name.split(' ')[0] : '—'}
+                </span>
               </div>
             </div>
           </div>
         </div>
       </div>
-          )}
 
-      {/* Full Leaderboard Table */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800">
-          <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
-            Engineering Roster & RPG Rankings
-          </h3>
-          <p className="text-xs text-zinc-400">Level formula: ⌊√(XP / 50)⌋ + 1</p>
-        </div>
+      {/* ── Main Content ── */}
+      <div className="flex-1 px-6 sm:px-8 py-7">
+        <div className="max-w-7xl mx-auto space-y-6">
+          {team.length === 0 ? (
+            <div className="p-12 rounded-2xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-200 dark:border-zinc-800 text-center space-y-2">
+              <Users className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
+              <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                No team members found
+              </p>
+              <p className="text-xs text-zinc-400">
+                Connect the backend microservice / Supabase database to load your organization roster.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Top 3 Contributors Podium (Refined Apple / Airbnb Cards) */}
+              {top3.length >= 3 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Top Sprint Contributors
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Ranked by verified XP earned
+                    </span>
+                  </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-zinc-50 dark:bg-zinc-950/50 text-zinc-400 uppercase text-[10px] font-semibold border-b border-zinc-100 dark:border-zinc-800">
-              <tr>
-                <th className="px-6 py-3">Rank</th>
-                <th className="px-6 py-3">Team Member</th>
-                <th className="px-6 py-3">Role</th>
-                <th className="px-6 py-3">Level</th>
-                <th className="px-6 py-3">Total XP</th>
-                <th className="px-6 py-3">Daily Streak</th>
-                <th className="px-6 py-3">Quests Done</th>
-                <th className="px-6 py-3">Reliability %</th>
-                <th className="px-6 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 text-zinc-700 dark:text-zinc-300">
-              {team.map((member, idx) => (
-                <tr key={member.email} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors">
-                  <td className="px-6 py-4 font-mono font-bold text-zinc-400">
-                    #{idx + 1}
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${member.avatarColor} text-white flex items-center justify-center font-bold text-xs`}>
-                        {member.initials}
-                      </div>
-                      <div>
-                        <span className="font-semibold text-zinc-950 dark:text-white block">{member.name}</span>
-                        <span className="text-[10px] text-zinc-400">{member.email}</span>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <span className="font-medium">{member.role.replace('_', ' ')}</span>
-                  </td>
-                  <td className="px-6 py-4 font-bold text-zinc-900 dark:text-white">
-                    Lvl {member.level}
-                  </td>
-                  <td className="px-6 py-4 font-mono font-bold text-amber-500">
-                    {member.totalXp.toLocaleString()} XP
-                  </td>
-                  <td className="px-6 py-4 font-bold text-rose-500">
-                    {member.streakDays} days 🔥
-                  </td>
-                  <td className="px-6 py-4">
-                    {member.tasksCompleted}
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">{member.deliveryReliability}%</span>
-                      <div className="w-12 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                    {[
+                      { member: top3[1], rank: 2, orderClass: 'order-2 md:order-1' },
+                      { member: top3[0], rank: 1, orderClass: 'order-1 md:order-2' },
+                      { member: top3[2], rank: 3, orderClass: 'order-3' },
+                    ].map(({ member, rank, orderClass }) => {
+                      const isFirst = rank === 1;
+                      const tone = getAvatarTone(member.email || member.name);
+                      return (
                         <div
-                          className="h-full bg-emerald-500 rounded-full"
-                          style={{ width: `${member.deliveryReliability}%` }}
-                        />
-                      </div>
+                          key={member.email}
+                          className={`rounded-2xl p-5 flex flex-col justify-between transition-all duration-200 ${orderClass} ${
+                            isFirst
+                              ? 'bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.12)]'
+                              : 'bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-zinc-300 dark:hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="space-y-4">
+                            <div className="flex items-center justify-between">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums ${
+                                  isFirst
+                                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                                    : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                                }`}
+                              >
+                                {isFirst && <Crown className="w-3 h-3 text-amber-400 dark:text-amber-500" />}
+                                <span>#{rank}</span>
+                                <span className="font-normal opacity-75">
+                                  {isFirst ? 'Lead' : 'Rank'}
+                                </span>
+                              </span>
+
+                              <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                {member.deliveryReliability}% reliable
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3.5">
+                              <div
+                                className={`w-12 h-12 rounded-full ring-1 flex items-center justify-center font-semibold text-sm shrink-0 ${tone}`}
+                              >
+                                {member.initials}
+                              </div>
+                              <div className="min-w-0">
+                                <h4 className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
+                                  {member.name}
+                                </h4>
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                  {member.title}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-5 pt-3.5 border-t border-zinc-100 dark:border-zinc-800 grid grid-cols-3 gap-2">
+                            <div>
+                              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-400 block">
+                                Total XP
+                              </span>
+                              <span className="text-sm font-semibold tabular-nums text-zinc-950 dark:text-white">
+                                {member.totalXp.toLocaleString()}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-400 block">
+                                Level
+                              </span>
+                              <span className="text-sm font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
+                                Lvl {member.level}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-400 block">
+                                Streak
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-sm font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
+                                <Flame className="w-3.5 h-3.5 text-amber-500" />
+                                {member.streakDays}d
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Roster Controls + Directory Table */}
+              <div className="space-y-3.5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start overflow-x-auto max-w-full">
+                    {(['All', 'Leadership', 'Engineering', 'Interns'] as const).map((group) => {
+                      const active = roleFilter === group;
+                      return (
+                        <button
+                          key={group}
+                          type="button"
+                          onClick={() => setRoleFilter(group)}
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <span>{group}</span>
+                          <span
+                            className={`text-[10px] font-semibold tabular-nums px-1.5 rounded-full ${
+                              active
+                                ? 'bg-zinc-100 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
+                                : 'text-zinc-400'
+                            }`}
+                          >
+                            {roleCounts[group]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-1 px-3 h-9 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-300">
+                      <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400" />
+                      <select
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as 'xp' | 'reliability' | 'streak')}
+                        className="bg-transparent text-xs font-medium outline-none cursor-pointer pr-1"
+                        aria-label="Sort roster"
+                      >
+                        <option value="xp">Sort: Highest XP</option>
+                        <option value="reliability">Sort: Reliability</option>
+                        <option value="streak">Sort: Longest Streak</option>
+                      </select>
                     </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <Badge color={member.status === 'Active' ? 'emerald' : 'zinc'}>
-                      {member.status}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search member or title..."
+                        className="w-full h-9 pl-9 pr-8 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-zinc-950/10 dark:focus:ring-white/10 focus:border-zinc-400"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                          aria-label="Clear search"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Hairline Enterprise Roster Card */}
+                <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
+                  <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-[14px] font-semibold tracking-tight text-zinc-950 dark:text-white">
+                        Engineering Roster &amp; Progression
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Level scales with verified sprint XP · {filteredTeam.length} shown
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Lvl = ⌊√(XP / 50)⌋ + 1
+                    </span>
+                  </div>
+
+                  {filteredTeam.length === 0 ? (
+                    <div className="p-10 text-center text-xs text-zinc-400">
+                      No team members match your filter or search query.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-zinc-50/80 dark:bg-zinc-950/50 text-zinc-400 uppercase text-[10px] font-semibold tracking-wider border-b border-zinc-100 dark:border-zinc-800">
+                          <tr>
+                            <th className="px-6 py-3">Rank</th>
+                            <th className="px-6 py-3">Member</th>
+                            <th className="px-6 py-3">Title &amp; Role</th>
+                            <th className="px-6 py-3">Level</th>
+                            <th className="px-6 py-3">Total XP</th>
+                            <th className="px-6 py-3">Streak</th>
+                            <th className="px-6 py-3">Quests</th>
+                            <th className="px-6 py-3">Reliability</th>
+                            <th className="px-6 py-3">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 text-zinc-700 dark:text-zinc-300">
+                          {filteredTeam.map((member) => {
+                            const rank = rankLookup.get(member.email) || 1;
+                            const tone = getAvatarTone(member.email || member.name);
+                            const isActive = member.status === 'Active';
+
+                            return (
+                              <tr
+                                key={member.email}
+                                className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/35 transition-colors"
+                              >
+                                <td className="px-6 py-3.5 font-mono text-[11px] font-semibold text-zinc-400 tabular-nums">
+                                  #{String(rank).padStart(2, '0')}
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <div className="flex items-center gap-3 min-w-[180px]">
+                                    <div
+                                      className={`w-8 h-8 rounded-full ring-1 flex items-center justify-center font-semibold text-[11px] shrink-0 ${tone}`}
+                                    >
+                                      {member.initials}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <span className="font-semibold text-zinc-950 dark:text-white block truncate">
+                                        {member.name}
+                                      </span>
+                                      <span className="text-[11px] text-zinc-400 block truncate">
+                                        {member.email}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <div className="flex flex-col">
+                                    <span className="font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                      {member.title}
+                                    </span>
+                                    <span className="text-[10px] font-mono uppercase text-zinc-400">
+                                      {member.role.replace('_', ' ')}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums">
+                                    Lvl {member.level}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-3.5 font-mono font-semibold text-zinc-950 dark:text-white tabular-nums">
+                                  {member.totalXp.toLocaleString()}
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <span className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 tabular-nums">
+                                    <Flame className="w-3.5 h-3.5 text-amber-500" />
+                                    {member.streakDays}d
+                                  </span>
+                                </td>
+                                <td className="px-6 py-3.5 font-medium tabular-nums">
+                                  {member.tasksCompleted}
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <div className="flex items-center gap-2.5 min-w-[96px]">
+                                    <span className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums w-8">
+                                      {member.deliveryReliability}%
+                                    </span>
+                                    <div className="flex-1 h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${
+                                          member.deliveryReliability >= 90
+                                            ? 'bg-emerald-500'
+                                            : member.deliveryReliability >= 80
+                                              ? 'bg-indigo-500'
+                                              : 'bg-amber-500'
+                                        }`}
+                                        style={{ width: `${member.deliveryReliability}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                                      isActive
+                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                        : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        isActive ? 'bg-emerald-500' : 'bg-zinc-400'
+                                      }`}
+                                    />
+                                    {member.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
-        </>
-      )}
     </div>
   );
 };

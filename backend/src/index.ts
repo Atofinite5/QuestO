@@ -6,18 +6,40 @@ import { callGasGateway } from './services/gasGateway.js';
 import { AiService } from './services/aiService.js';
 import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
+import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 
 const app = express();
 
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      ...env.frontendUrl.split(',').map((u) => u.trim().replace(/\/$/, '')),
+      env.frontendUrl.includes('://questo.sbs') ? 'https://www.questo.sbs' : '',
+      'http://localhost:5173',
+      'http://localhost:4173',
+    ].filter(Boolean)
+  )
+);
+
 app.use(
   cors({
-    origin: [env.frontendUrl, 'http://localhost:5173', 'http://localhost:4173'],
+    origin: allowedOrigins,
     credentials: true,
   })
 );
+app.use('/api/webhooks/github', githubWebhookRouter);
 app.use(express.json({ limit: '15mb' }));
 
-/* ─── Health & Service Discovery ───────────────────────────── */
+/* ─── Root & Health Service Discovery ──────────────────────── */
+app.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'questo-backend',
+    environment: env.nodeEnv,
+    health: '/health',
+  });
+});
+
 app.get('/health', async (_req, res) => {
   const dbHealth = await DataService.checkHealth();
   const aiStatus = AiService.getStatus();
@@ -39,6 +61,7 @@ app.get('/health', async (_req, res) => {
       audioProvider: aiStatus.audioProvider,
       audioModel: aiStatus.audioModel,
       n8nConfigured: Boolean(env.n8nWebhookUrl),
+      githubWebhookConfigured: Boolean(env.githubWebhookSecret),
     },
     timestamp: new Date().toISOString(),
   });
@@ -169,7 +192,16 @@ app.post('/api/tasks/batch', async (req, res) => {
 
 const VALID_TASK_STATUSES: TaskRecord['status'][] = ['Backlog', 'In Progress', 'Ready', 'In Review', 'Done'];
 const VALID_LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
-const VALID_APPLICANT_DECISIONS = ['Pending', 'Selected', 'Rejected'] as const;
+const VALID_APPLICANT_DECISIONS = [
+  'Application Received',
+  'Application Reviewed',
+  'Under Review',
+  'Offer Extended',
+  'Archived',
+  'Pending',
+  'Selected',
+  'Rejected',
+] as const;
 
 app.patch('/api/tasks/:id/status', async (req, res) => {
   const { id } = req.params;
@@ -250,6 +282,9 @@ app.post('/api/applicants', async (req, res) => {
   if (!appItem?.name) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
   }
+  const initialDecision = VALID_APPLICANT_DECISIONS.includes(appItem.decision)
+    ? appItem.decision
+    : ('Application Received' as const);
   const newApp = {
     appId: appItem.appId || 'APP-' + Math.floor(1004 + Math.random() * 8000),
     name: String(appItem.name).trim(),
@@ -257,7 +292,7 @@ app.post('/api/applicants', async (req, res) => {
     role: String(appItem.role || 'Software Engineering Intern').trim(),
     skills: String(appItem.skills || '').trim(),
     resumeUrl: String(appItem.resumeUrl || '').trim(),
-    decision: 'Pending' as const,
+    decision: initialDecision,
     feedback: String(appItem.feedback || '').trim(),
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
   };
@@ -278,17 +313,136 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Applicant not found' });
   }
+  if (decision === 'Selected' && target.email) {
+    const team = await DataService.getTeam();
+    const existingMember = team.find((m) => m.email.toLowerCase() === target.email.toLowerCase());
+    if (existingMember && existingMember.role === 'TRIAL_CANDIDATE') {
+      await DataService.upsertTeamMember({
+        ...existingMember,
+        role: target.role.toLowerCase().includes('intern') ? 'INTERN' : 'ENGINEER',
+        title: target.role || existingMember.title,
+      });
+    }
+  }
   res.json({ status: 'success', applicant: target });
 });
 
-/* ─── Platform Organizations (Super Admin) ─────────────────── */
+app.post('/api/applicants/:id/start-trial', async (req, res) => {
+  const { id } = req.params;
+  const githubHandle = String(req.body?.githubHandle || '')
+    .trim()
+    .replace(/^@/, '');
+
+  const applicants = await DataService.getApplicants();
+  const target = applicants.find((a) => a.appId === id);
+  if (!target) {
+    return res.status(404).json({ status: 'error', message: 'Applicant not found' });
+  }
+
+  const now = new Date();
+  const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
+  const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
+  const suffix = String(target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4) || Math.floor(100 + Math.random() * 900));
+
+  const trialTasks: TaskRecord[] = [
+    {
+      taskId: `QST-TRL-${suffix}1`,
+      title: `[Trial] Debug & ship fix + test for ${target.name}`,
+      description: `3-Day Work-Sample Quest for ${target.role}. Fix edge-case failure, add regression test, and open a PR referencing QST-TRL-${suffix}1.`,
+      assignee: target.name,
+      assigneeEmail: target.email,
+      priority: 'P1 - High',
+      status: 'Ready',
+      xpBounty: 60,
+      createdAt,
+      deadline,
+      tags: ['trial-quest', 'work-sample'],
+    },
+    {
+      taskId: `QST-TRL-${suffix}2`,
+      title: `[Trial] Audit AI-generated PR & review checklist`,
+      description: `Identify security/logic defects in sample PR, document findings in standup, and verify fixes with clean diff referencing QST-TRL-${suffix}2.`,
+      assignee: target.name,
+      assigneeEmail: target.email,
+      priority: 'P1 - High',
+      status: 'Backlog',
+      xpBounty: 60,
+      createdAt,
+      deadline,
+      tags: ['trial-quest', 'code-review'],
+    },
+  ];
+
+  await DataService.upsertTasksBatch(trialTasks);
+
+  const initials = target.name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  await DataService.upsertTeamMember({
+    email: target.email,
+    name: target.name,
+    role: 'TRIAL_CANDIDATE',
+    title: `${target.role} (3-Day Trial)`,
+    department: 'Talent Trial',
+    reportsTo: 'lead@questo.app',
+    totalXp: 0,
+    level: 1,
+    streakDays: 0,
+    tasksCompleted: 0,
+    deliveryReliability: 100,
+    avatarColor: 'from-amber-500 to-orange-600',
+    initials: initials || 'TC',
+    joinedAt: createdAt.split(' ')[0],
+    status: 'Active',
+  });
+
+  const handleTag = githubHandle ? ` · GitHub: @${githubHandle}` : '';
+  const cleanedFeedback = (target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim();
+  const updatedFeedback = `[Trial Active: 3-Day Work Sample${handleTag}] ${cleanedFeedback}`.trim();
+  await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
+
+  res.status(201).json({
+    status: 'success',
+    applicant: { ...target, feedback: updatedFeedback },
+    trialTasks,
+  });
+});
+
+/* ─── Platform Organizations & Audit (Super Admin) ─────────── */
+interface PlatformAuditEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  category: 'AUTH' | 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  action: string;
+  target: string;
+  region: string;
+  outcome: string;
+  metadata?: Record<string, unknown>;
+}
+
+const runtimeAuditEvents: PlatformAuditEntry[] = [];
+
+const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) => {
+  runtimeAuditEvents.unshift({
+    id: `aud-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    ...entry,
+  });
+  if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
+};
 app.get('/api/orgs', async (_req, res) => {
   const orgs = await DataService.getOrgs();
   res.json({ status: 'success', orgs });
 });
 
 app.post('/api/orgs', async (req, res) => {
-  const { name, plan } = req.body || {};
+  const { name, plan, region } = req.body || {};
   const trimmedName = String(name || '').trim();
   if (!trimmedName) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
@@ -302,24 +456,251 @@ app.post('/api/orgs', async (req, res) => {
   const slugTaken = existingOrgs.some((o) => o.slug === baseSlug);
   const uniqueSlug = slugTaken ? `${baseSlug}-${String(Date.now()).slice(-4)}` : baseSlug;
 
+  const allowedPlans = ['Enterprise 2.0', 'Growth Scale', 'Starter'] as const;
+  const resolvedPlan = allowedPlans.includes(plan) ? plan : 'Enterprise 2.0';
+  const allowedRegions = ['us-east-1', 'eu-central-1', 'ap-south-1', 'ap-southeast-1'];
+  const resolvedRegion = allowedRegions.includes(String(region)) ? String(region) : 'us-east-1';
+
   const newOrg = {
     id: `org-${Date.now()}`,
     name: trimmedName,
     slug: uniqueSlug,
     status: 'ACTIVE' as const,
-    plan: (plan || 'Enterprise 2.0') as 'Enterprise 2.0' | 'Growth Scale' | 'Starter',
+    plan: resolvedPlan as 'Enterprise 2.0' | 'Growth Scale' | 'Starter',
     currency: 'USD' as const,
     memberCount: 1,
     aiTokensUsed: '0',
     createdAt: new Date().toISOString().split('T')[0],
-    region: 'us-east-1',
+    region: resolvedRegion,
   };
   await DataService.createOrg(newOrg);
+  pushRuntimeAudit({
+    actor: 'super-admin@questo.app',
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TENANT_PROVISIONED',
+    target: `${newOrg.name} (${newOrg.slug})`,
+    region: newOrg.region,
+    outcome: '201 CREATED',
+    metadata: { orgId: newOrg.id, plan: newOrg.plan, region: newOrg.region },
+  });
   res.status(201).json({ status: 'success', org: newOrg });
+});
+
+app.patch('/api/orgs/:id', async (req, res) => {
+  const { id } = req.params;
+  const { plan, status, memberCount } = req.body || {};
+  const allowedPlans = ['Enterprise 2.0', 'Growth Scale', 'Starter'];
+  const allowedStatuses = ['ACTIVE', 'PROVISIONING', 'SUSPENDED'];
+
+  if (plan !== undefined && !allowedPlans.includes(plan)) {
+    return res.status(400).json({ status: 'error', message: 'Invalid tenant plan tier' });
+  }
+  if (status !== undefined && !allowedStatuses.includes(status)) {
+    return res.status(400).json({ status: 'error', message: 'Invalid tenant status' });
+  }
+
+  const updated = await DataService.updateOrg(id, {
+    ...(plan !== undefined ? { plan } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(memberCount !== undefined ? { memberCount: Number(memberCount) } : {}),
+  });
+  if (!updated) {
+    return res.status(404).json({ status: 'error', message: 'Organization not found' });
+  }
+
+  pushRuntimeAudit({
+    actor: 'super-admin@questo.app',
+    category: status === 'SUSPENDED' ? 'SECURITY' : 'TENANT',
+    severity: status === 'SUSPENDED' ? 'WARN' : 'INFO',
+    action: plan ? 'TENANT_PLAN_UPDATED' : 'TENANT_STATUS_UPDATED',
+    target: `${updated.name} (${updated.slug})`,
+    region: updated.region,
+    outcome: '200 OK',
+    metadata: { orgId: updated.id, plan: updated.plan, status: updated.status },
+  });
+
+  res.json({ status: 'success', org: updated });
+});
+
+app.post('/api/security/events', express.text({ type: 'text/plain', limit: '64kb' }), async (req, res) => {
+  let body: Record<string, any> = {};
+  if (typeof req.body === 'string') {
+    try {
+      body = JSON.parse(req.body);
+    } catch {
+      body = {};
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    body = req.body;
+  }
+
+  const action = String(body.action || '').trim();
+  if (!action) {
+    return res.status(400).json({ status: 'error', message: 'action is required' });
+  }
+
+  const forwarded = req.headers['x-forwarded-for'];
+  const rawIp = Array.isArray(forwarded)
+    ? forwarded[0]
+    : typeof forwarded === 'string'
+    ? forwarded.split(',')[0]
+    : req.socket.remoteAddress || '';
+
+  const category = body.category === 'AUTH' ? 'AUTH' : 'SECURITY';
+  const severity =
+    body.severity === 'CRITICAL' || body.severity === 'WARN' ? body.severity : 'INFO';
+
+  const record = {
+    id: `sec-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    createdAt: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    category: category as 'AUTH' | 'SECURITY',
+    action,
+    severity: severity as 'INFO' | 'WARN' | 'CRITICAL',
+    actorEmail: String(body.actorEmail || 'anonymous@visitor'),
+    actorName: String(body.actorName || 'Visitor'),
+    actorRole: String(body.actorRole || 'ANON'),
+    companyId: String(body.companyId || ''),
+    route: String(body.route || '/'),
+    method: String(body.method || 'client-event'),
+    ipAddress: String(rawIp).replace('::ffff:', '').trim(),
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+    metadata:
+      body.metadata && typeof body.metadata === 'object'
+        ? (body.metadata as Record<string, unknown>)
+        : {},
+  };
+
+  await DataService.recordSecurityEvent(record);
+  res.status(201).json({ status: 'success', event: record });
+});
+
+app.get('/api/security/events', async (_req, res) => {
+  const events = await DataService.getSecurityEvents(150);
+  res.json({ status: 'success', events });
+});
+
+app.get('/api/platform/audit', async (_req, res) => {
+  const [orgs, eods, leaves, applicants, tasks, securityEvents] = await Promise.all([
+    DataService.getOrgs(),
+    DataService.getEods(),
+    DataService.getLeaves(),
+    DataService.getApplicants(),
+    DataService.getTasks(),
+    DataService.getSecurityEvents(150),
+  ]);
+
+  const mappedSecurity: PlatformAuditEntry[] = securityEvents.map((ev) => ({
+    id: ev.id,
+    timestamp: ev.createdAt,
+    actor: ev.actorEmail || ev.actorName || 'anonymous@visitor',
+    category: ev.category,
+    severity: ev.severity,
+    action: ev.action,
+    target: `${ev.actorName || 'Visitor'} (${ev.actorRole || 'ANON'}) · ${ev.route}`,
+    region: ev.ipAddress || 'client',
+    outcome: ev.category === 'AUTH' ? 'RECORDED' : 'FLAGGED',
+    metadata: {
+      method: ev.method,
+      companyId: ev.companyId,
+      route: ev.route,
+      ipAddress: ev.ipAddress,
+      userAgent: ev.userAgent,
+      ...(ev.metadata || {}),
+    },
+  }));
+
+  const dbEvents: PlatformAuditEntry[] = [
+    ...orgs.map((o) => ({
+      id: `org-sync-${o.id}`,
+      timestamp: `${o.createdAt} 09:00:00`,
+      actor: 'control-plane@questo.app',
+      category: 'TENANT' as const,
+      severity: o.status === 'SUSPENDED' ? ('WARN' as const) : ('INFO' as const),
+      action: o.status === 'PROVISIONING' ? 'TENANT_PROVISIONING' : 'TENANT_BOUNDARY_VERIFIED',
+      target: `${o.name} (${o.plan})`,
+      region: o.region,
+      outcome: o.status,
+      metadata: { orgId: o.id, seats: o.memberCount, aiTokensUsed: o.aiTokensUsed },
+    })),
+    ...eods
+      .filter((e) => e.hasBlocker)
+      .slice(0, 6)
+      .map((e) => ({
+        id: `eod-${e.updateId}`,
+        timestamp: e.timestamp,
+        actor: e.internEmail,
+        category: 'STANDUP' as const,
+        severity: e.reviewStatus.includes('Acknowledged') ? ('INFO' as const) : ('CRITICAL' as const),
+        action: e.reviewStatus.includes('Acknowledged') ? 'BLOCKER_ACKNOWLEDGED' : 'P0_BLOCKER_ESCALATED',
+        target: `${e.updateId} · ${e.internName}`,
+        region: 'ap-south-1',
+        outcome: e.reviewStatus.includes('Acknowledged') ? 'RESOLVED' : 'OPEN',
+        metadata: { blocker: e.blockers, ctoFeedback: e.ctoFeedback || null },
+      })),
+    ...leaves.slice(0, 6).map((l) => ({
+      id: `lve-${l.leaveId}`,
+      timestamp: l.submittedAt,
+      actor: l.employeeEmail,
+      category: 'LEAVE' as const,
+      severity: 'INFO' as const,
+      action:
+        l.status === 'Approved'
+          ? 'LEAVE_APPROVED_STREAK_FROZEN'
+          : l.status === 'Rejected'
+          ? 'LEAVE_DECLINED'
+          : 'LEAVE_SUBMITTED',
+      target: `${l.leaveId} · ${l.employeeName} (${l.daysCount}d)`,
+      region: 'ap-south-1',
+      outcome: l.status.toUpperCase(),
+      metadata: { leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate },
+    })),
+    ...applicants.slice(0, 5).map((a) => ({
+      id: `app-${a.appId}`,
+      timestamp: a.timestamp,
+      actor: 'hiring-committee@questo.app',
+      category: 'HIRING' as const,
+      severity: 'INFO' as const,
+      action:
+        a.decision === 'Selected'
+          ? 'OFFER_EXTENDED'
+          : a.decision === 'Rejected'
+          ? 'CANDIDATE_ARCHIVED'
+          : 'CANDIDATE_IN_REVIEW',
+      target: `${a.appId} · ${a.name} (${a.role})`,
+      region: 'us-east-1',
+      outcome: a.decision.toUpperCase(),
+      metadata: { skills: a.skills },
+    })),
+    ...tasks
+      .filter((t) => t.priority === 'P0 - Blocker' || t.status === 'Done')
+      .slice(0, 6)
+      .map((t) => ({
+        id: `tsk-${t.taskId}`,
+        timestamp: t.completedAt || t.createdAt,
+        actor: t.assigneeEmail,
+        category: 'TASK' as const,
+        severity: t.priority === 'P0 - Blocker' && t.status !== 'Done' ? ('CRITICAL' as const) : ('INFO' as const),
+        action: t.status === 'Done' ? 'QUEST_COMPLETED_XP_MINTED' : 'P0_QUEST_FLAGGED',
+        target: `${t.taskId} · ${t.title}`,
+        region: 'ap-south-1',
+        outcome: t.status.toUpperCase(),
+        metadata: { priority: t.priority, xpBounty: t.xpBounty },
+      })),
+  ];
+
+  const events = [...runtimeAuditEvents, ...mappedSecurity, ...dbEvents].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp)
+  );
+
+  res.json({ status: 'success', events });
 });
 
 /* ─── AI Agent & Intelligence Routes ───────────────────────── */
 app.use('/api/ai', aiRouter);
+
+/* ─── GitHub Engineering Flow & Standup Autofill ───────────── */
+app.use('/api/github', githubApiRouter);
 
 /* ─── Secure GAS Proxy Endpoint ────────────────────────────── */
 app.post('/api/gas/proxy', async (req, res) => {
@@ -344,12 +725,14 @@ app.post('/api/gas/proxy', async (req, res) => {
   }
 });
 
-app.listen(env.port, async () => {
+app.listen(env.port, env.host, async () => {
   const dbHealth = await DataService.checkHealth();
-  console.log(`\n🚀 Questo Backend Microservice running on http://localhost:${env.port}`);
-  console.log(`   ├─ Allowed Frontend Origin: ${env.frontendUrl}`);
-  console.log(`   ├─ Health Check:           http://localhost:${env.port}/health`);
+  const aiStatus = AiService.getStatus();
+  console.log(`\n🚀 Questo Backend Microservice running at ${env.publicUrl} (bound ${env.host}:${env.port})`);
+  console.log(`   ├─ Allowed Origins:        ${allowedOrigins.join(', ')}`);
+  console.log(`   ├─ Health Check:           ${env.publicUrl}/health`);
   console.log(`   ├─ Supabase Postgres:      ${dbHealth.connected ? 'Connected ✓' : `Fallback mode (${dbHealth.message})`}`);
-  console.log(`   ├─ AI Provider:            ${AiService.getStatus().provider} (${AiService.getStatus().model})`);
+  console.log(`   ├─ AI Primary LLM:         ${aiStatus.provider} (${aiStatus.model})`);
+  console.log(`   ├─ AI Audio STT:           ${aiStatus.audioProvider} (${aiStatus.audioModel})`);
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
 });

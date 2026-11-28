@@ -6,6 +6,8 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
+import type { TaskItem } from '../types';
+
 export interface InternEodPayload {
   internName: string;
   internEmail: string;
@@ -33,6 +35,15 @@ export interface InternEodItem {
   ctoFeedback: string;
 }
 
+export type ApplicantStage =
+  | 'Application Received'
+  | 'Application Reviewed'
+  | 'Under Review'
+  | 'Offer Extended'
+  | 'Archived';
+
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+
 export interface ApplicantItem {
   appId: string;
   name: string;
@@ -40,7 +51,7 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
-  decision: 'Pending' | 'Selected' | 'Rejected';
+  decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
 }
@@ -71,11 +82,62 @@ export interface TenantOrgItem {
   region: string;
 }
 
+export interface PlatformAuditEvent {
+  id: string;
+  timestamp: string;
+  actor: string;
+  category: 'AUTH' | 'TENANT' | 'SECURITY' | 'STANDUP' | 'LEAVE' | 'HIRING' | 'TASK';
+  severity: 'INFO' | 'WARN' | 'CRITICAL';
+  action: string;
+  target: string;
+  region: string;
+  outcome: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SecurityEventInput {
+  category: 'AUTH' | 'SECURITY';
+  action: string;
+  severity?: 'INFO' | 'WARN' | 'CRITICAL';
+  actorEmail?: string;
+  actorName?: string;
+  actorRole?: string;
+  companyId?: string;
+  route?: string;
+  method?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentMetric {
+  label: string;
+  value: string;
+  tone: 'neutral' | 'emerald' | 'amber' | 'rose' | 'indigo';
+}
+
+export interface AgentInsight {
+  tag: 'BLOCKER' | 'VELOCITY' | 'CAPACITY' | 'HIRING' | 'MEETING' | 'STREAK';
+  text: string;
+}
+
+export interface AgentProposedAction {
+  id: string;
+  type: 'acknowledge_blocker' | 'approve_leave' | 'reassign_task' | 'move_task';
+  label: string;
+  description: string;
+  impactNote: string;
+  payload: Record<string, string>;
+}
+
 export interface AgentResponse {
   provider?: string;
+  severity?: 'critical' | 'attention' | 'healthy';
   title: string;
   summary: string;
+  metrics?: AgentMetric[];
+  insights?: AgentInsight[];
   highlights: string[];
+  proposedActions?: AgentProposedAction[];
+  followUps?: string[];
   recommendedRoute: string;
   recommendedLabel: string;
 }
@@ -145,6 +207,9 @@ export interface CandidateScreeningResult {
   hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
   recommendation: string;
   summary: string;
+  keyPoints?: string[];
+  critique?: string[];
+  conclusion?: string;
   competencies?: CompetencyScore[];
   strengths: string[];
   risks?: string[];
@@ -185,6 +250,65 @@ export interface BackendSettings {
   n8nWebhookUrl: string;
   aiModel?: string;
   useLiveBackend: boolean;
+}
+
+export interface GitHubPrItem {
+  id: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  branch: string;
+  url: string;
+  authorLogin: string;
+  linkedTaskId?: string;
+  state: 'draft' | 'open' | 'in_review' | 'changes_requested' | 'approved' | 'merged' | 'closed';
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  createdAt: string;
+  firstReviewedAt?: string;
+  mergedAt?: string;
+  timeToFirstReviewHours?: number;
+  cycleTimeHours?: number;
+  reviewers: string[];
+  checksConclusion?: 'success' | 'failure' | 'pending';
+}
+
+export interface GitHubMetricsResponse {
+  status: string;
+  summary: {
+    totalPrs: number;
+    openPrs: number;
+    mergedPrs: number;
+    stalePrsCount: number;
+    avgCycleTimeHours: number;
+    avgTimeToFirstReviewHours: number;
+    smallBatchRate: number;
+  };
+  stalePrs: GitHubPrItem[];
+  pullRequests: GitHubPrItem[];
+}
+
+export interface GitHubStandupAutofillResponse {
+  status: string;
+  count: number;
+  tasksCompletedDraft: string;
+  pullRequests: GitHubPrItem[];
+}
+
+export interface TrialScorecardResponse {
+  status: string;
+  scorecard: {
+    trialActive: boolean;
+    trialTasksTotal: number;
+    trialTasksDone: number;
+    prsTracked: number;
+    prsMerged: number;
+    avgCycleTimeHours: number;
+    standupsCount: number;
+    readinessScore: number;
+    recommendation: string;
+  };
 }
 
 const SETTINGS_KEY = 'questo_backend_settings';
@@ -429,7 +553,7 @@ export class ApiService {
     return this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
   }
 
-  public static async decideApplicant(appId: string, decision: 'Selected' | 'Rejected' | 'Pending', feedback: string): Promise<boolean> {
+  public static async decideApplicant(appId: string, decision: ApplicantDecision, feedback: string): Promise<boolean> {
     await this.requestBackend(`/api/applicants/${encodeURIComponent(appId)}/decision`, {
       method: 'PATCH',
       body: JSON.stringify({ decision, feedback }),
@@ -458,7 +582,7 @@ export class ApiService {
       role: app.role || 'Software Engineering Intern',
       skills: app.skills || '',
       resumeUrl: app.resumeUrl || '',
-      decision: 'Pending',
+      decision: app.decision || 'Application Received',
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     };
@@ -669,10 +793,14 @@ export class ApiService {
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
   }
 
-  public static async createOrganization(name: string, plan: TenantOrgItem['plan']): Promise<TenantOrgItem> {
+  public static async createOrganization(
+    name: string,
+    plan: TenantOrgItem['plan'],
+    region = 'us-east-1'
+  ): Promise<TenantOrgItem> {
     const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>('/api/orgs', {
       method: 'POST',
-      body: JSON.stringify({ name, plan }),
+      body: JSON.stringify({ name, plan, region }),
     });
     const newOrg: TenantOrgItem = remote?.org || {
       id: `org-${Date.now()}`,
@@ -684,11 +812,71 @@ export class ApiService {
       memberCount: 1,
       aiTokensUsed: '0',
       createdAt: new Date().toISOString().split('T')[0],
-      region: 'us-east-1',
+      region,
     };
     const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
     localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify([newOrg, ...list]));
     return newOrg;
+  }
+
+  public static async updateOrganization(
+    orgId: string,
+    patch: Partial<Pick<TenantOrgItem, 'plan' | 'status' | 'memberCount'>>
+  ): Promise<TenantOrgItem | null> {
+    const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>(
+      `/api/orgs/${encodeURIComponent(orgId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
+    const updatedList = list.map((o) =>
+      o.id === orgId ? { ...o, ...(remote?.org || patch) } : o
+    );
+    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(updatedList));
+    return remote?.org || updatedList.find((o) => o.id === orgId) || null;
+  }
+
+  public static async recordSecurityEvent(event: SecurityEventInput): Promise<void> {
+    try {
+      const payload = JSON.stringify({
+        ...event,
+        route: event.route || (typeof window !== 'undefined' ? window.location.pathname : '/'),
+        metadata: {
+          ...(event.metadata || {}),
+          platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+          viewport:
+            typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown',
+        },
+      });
+      await fetch(`${this.API_BASE_URL}/api/security/events`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      });
+    } catch {
+      // Security telemetry must never block UI flows if offline
+    }
+  }
+
+  public static async getPlatformAuditLogs(): Promise<PlatformAuditEvent[]> {
+    const first = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
+      '/api/platform/audit'
+    );
+    if (first?.status === 'success' && Array.isArray(first.events)) {
+      return first.events;
+    }
+    // Retry once cleanly in case backend hot-reload was briefly mid-restart
+    await new Promise((r) => setTimeout(r, 600));
+    const retry = await this.requestBackend<{ status: string; events?: PlatformAuditEvent[] }>(
+      '/api/platform/audit'
+    );
+    if (retry?.status === 'success' && Array.isArray(retry.events)) {
+      return retry.events;
+    }
+    return [];
   }
 
   // ── Sentinel Agent & AI Provisions ────────────────────────────────────────
@@ -697,10 +885,26 @@ export class ApiService {
     return this.requestBackend<AiStatus>('/api/ai/status');
   }
 
-  public static async runAgentPrompt(prompt: string, role?: string): Promise<AgentResponse> {
+  public static async runAgentPrompt(
+    prompt: string,
+    context?:
+      | string
+      | {
+          role?: string;
+          userName?: string;
+          userEmail?: string;
+          currentRoute?: string;
+          history?: Array<{ prompt: string; title: string; summary: string }>;
+        }
+  ): Promise<AgentResponse> {
+    const bodyPayload =
+      typeof context === 'string'
+        ? { prompt, role: context }
+        : { prompt, ...(context || {}) };
+
     const remote = await this.requestBackend<AgentResponse & { status: string }>('/api/ai/agent', {
       method: 'POST',
-      body: JSON.stringify({ prompt, role }),
+      body: JSON.stringify(bodyPayload),
       signal: AbortSignal.timeout(35000),
     });
     if (remote && remote.summary) {
@@ -708,11 +912,39 @@ export class ApiService {
     }
     return {
       provider: 'local-fallback',
+      severity: 'attention',
       title: 'Questo Sentinel Local Brief',
-      summary: 'Backend microservice is offline; showing local summary. Start `backend` on port 4000 for live workspace aggregation.',
-      highlights: ['Run `cd backend && bun run dev` to connect live telemetry.'],
+      summary: 'Backend microservice is unreachable; verify backend health before running automated operations.',
+      highlights: ['Ensure the backend microservice is running to inspect live telemetry & execute actions.'],
       recommendedRoute: '/app/standups',
       recommendedLabel: 'Open Daily Standups',
+    };
+  }
+
+  public static async executeAgentAction(payload: {
+    actionType: AgentProposedAction['type'];
+    role?: string;
+    actorEmail?: string;
+    payload: Record<string, string>;
+  }): Promise<{ status: string; message: string; executedAt?: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/agent/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      message?: string;
+      executedAt?: string;
+    };
+    if (!res.ok || json.status !== 'success') {
+      throw new Error(json.message || `Action failed (HTTP ${res.status})`);
+    }
+    return {
+      status: json.status,
+      message: json.message || 'Action completed',
+      executedAt: json.executedAt,
     };
   }
 
@@ -754,7 +986,18 @@ export class ApiService {
       fitScore: 84,
       hireBar: 'Hire',
       recommendation: 'Proceed to Technical Screen',
-      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. Validate architecture depth under production load.`,
+      summary: `${applicant.name} aligns well with ${applicant.role} requirements based on ${applicant.skills}. While stated stack breadth is encouraging, production reliability ownership and scale trade-offs remain unproven on paper.`,
+      keyPoints: [
+        `Primary alignment anchored in ${primarySkill} and adjacent tooling.`,
+        `Stack maps well to day-one velocity for ${applicant.role}.`,
+        'Requires live verification of debugging rigor and operational ownership.',
+      ],
+      critique: [
+        `No quantified scale metrics or production SLA evidence tied to ${primarySkill}.`,
+        'Depth of independent architecture ownership vs guided team delivery is unclear.',
+        'End-to-end observability, testing, and failure recovery discipline must be probed.',
+      ],
+      conclusion: `Lean Hire / Advance to Screen: Proceed with a targeted 45-minute systems & debugging loop. Clear for committee only if candidate shows concrete root-cause analysis and production trade-off clarity.`,
       competencies: [
         { dimension: 'Technical Depth', score: 86, rationale: `Strong foundation in ${primarySkill}.` },
         { dimension: 'Systems & Scale', score: 80, rationale: 'Verify latency & fault-tolerance patterns.' },
@@ -844,5 +1087,153 @@ export class ApiService {
       throw new Error(data?.message || `Resume parsing failed (HTTP ${res.status})`);
     }
     return data as ParsedResumeResult;
+  }
+
+  public static async getGitHubMetrics(): Promise<GitHubMetricsResponse> {
+    const remote = await this.requestBackend<GitHubMetricsResponse>('/api/github/metrics', {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (remote?.summary) return remote;
+    return {
+      status: 'offline',
+      summary: {
+        totalPrs: 0,
+        openPrs: 0,
+        mergedPrs: 0,
+        stalePrsCount: 0,
+        avgCycleTimeHours: 0,
+        avgTimeToFirstReviewHours: 0,
+        smallBatchRate: 0,
+      },
+      stalePrs: [],
+      pullRequests: [],
+    };
+  }
+
+  public static async getGitHubStandupAutofill(author?: string): Promise<GitHubStandupAutofillResponse> {
+    const query = author ? `?author=${encodeURIComponent(author)}` : '';
+    const remote = await this.requestBackend<GitHubStandupAutofillResponse>(
+      `/api/github/standup-autofill${query}`,
+      { method: 'GET', signal: AbortSignal.timeout(8000) }
+    );
+    if (remote?.status === 'success') return remote;
+    return { status: 'offline', count: 0, tasksCompletedDraft: '', pullRequests: [] };
+  }
+
+  public static async startCandidateTrial(
+    appId: string,
+    githubHandle?: string
+  ): Promise<{ success: boolean; updatedFeedback?: string }> {
+    const remote = await this.requestBackend<{ status: string; applicant?: ApplicantItem; trialTasks?: TaskItem[] }>(
+      `/api/applicants/${encodeURIComponent(appId)}/start-trial`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ githubHandle: githubHandle || '' }),
+      }
+    );
+
+    const apps = this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
+    const target = apps.find((a) => a.appId === appId);
+    const cleanHandle = (githubHandle || '').trim().replace(/^@/, '');
+    const handleTag = cleanHandle ? ` · GitHub: @${cleanHandle}` : '';
+    const updatedFeedback =
+      remote?.applicant?.feedback ||
+      (target
+        ? `[Trial Active: 3-Day Work Sample${handleTag}] ${(target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim()}`.trim()
+        : undefined);
+
+    if (target && updatedFeedback) {
+      target.feedback = updatedFeedback;
+      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(apps));
+    }
+
+    if (remote?.trialTasks?.length) {
+      const existingTasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
+      const merged = [...remote.trialTasks, ...existingTasks.filter((t) => !remote.trialTasks!.some((rt) => rt.taskId === t.taskId))];
+      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(merged));
+    } else if (target) {
+      const now = new Date();
+      const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
+      const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
+      const suffix = target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4) || '100';
+      const localTrialTasks: TaskItem[] = [
+        {
+          taskId: `QST-TRL-${suffix}1`,
+          title: `[Trial] Debug & ship fix + test for ${target.name}`,
+          description: `3-Day Work-Sample Quest for ${target.role}. Fix edge-case failure and open a PR referencing QST-TRL-${suffix}1.`,
+          assignee: target.name,
+          assigneeEmail: target.email,
+          priority: 'P1 - High',
+          status: 'Ready',
+          xpBounty: 60,
+          createdAt,
+          deadline,
+          tags: ['trial-quest', 'work-sample'],
+        },
+        {
+          taskId: `QST-TRL-${suffix}2`,
+          title: `[Trial] Audit AI-generated PR & review checklist`,
+          description: `Identify security/logic defects in sample PR and verify fixes referencing QST-TRL-${suffix}2.`,
+          assignee: target.name,
+          assigneeEmail: target.email,
+          priority: 'P1 - High',
+          status: 'Backlog',
+          xpBounty: 60,
+          createdAt,
+          deadline,
+          tags: ['trial-quest', 'code-review'],
+        },
+      ];
+      await this.saveTasksBatch(localTrialTasks);
+    }
+
+    return { success: Boolean(remote?.status === 'success' || target), updatedFeedback };
+  }
+
+  public static async getTrialScorecard(params: {
+    email?: string;
+    name?: string;
+    githubLogin?: string;
+  }): Promise<TrialScorecardResponse> {
+    const qs = new URLSearchParams();
+    if (params.email) qs.set('email', params.email);
+    if (params.name) qs.set('name', params.name);
+    if (params.githubLogin) qs.set('githubLogin', params.githubLogin);
+
+    const remote = await this.requestBackend<TrialScorecardResponse>(
+      `/api/github/trial-scorecard?${qs.toString()}`,
+      { method: 'GET', signal: AbortSignal.timeout(8000) }
+    );
+    if (remote?.scorecard) return remote;
+
+    const tasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
+    const eods = this.readLocal<InternEodItem>(STORAGE_EOD_KEY, []);
+    const email = (params.email || '').toLowerCase();
+    const name = (params.name || '').toLowerCase();
+    const trialTasks = tasks.filter(
+      (t) =>
+        (t.tags?.includes('trial-quest') || t.taskId.startsWith('QST-TRL-')) &&
+        ((email && t.assigneeEmail.toLowerCase() === email) || (name && t.assignee.toLowerCase() === name))
+    );
+    const done = trialTasks.filter((t) => t.status === 'Done').length;
+    const standupsCount = eods.filter(
+      (e) => (email && e.internEmail.toLowerCase() === email) || (name && e.internName.toLowerCase() === name)
+    ).length;
+    const score = Math.min(100, (trialTasks.length ? Math.round((done / trialTasks.length) * 50) : 0) + Math.min(15, standupsCount * 5));
+    return {
+      status: 'offline',
+      scorecard: {
+        trialActive: trialTasks.length > 0,
+        trialTasksTotal: trialTasks.length,
+        trialTasksDone: done,
+        prsTracked: 0,
+        prsMerged: 0,
+        avgCycleTimeHours: 0,
+        standupsCount,
+        readinessScore: score,
+        recommendation: trialTasks.length > 0 ? (score >= 75 ? 'Strong Hire' : 'Awaiting Trial Delivery') : 'Not Started',
+      },
+    };
   }
 }

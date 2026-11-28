@@ -1,591 +1,981 @@
 /**
  * Questo Enterprise 2.0 — Executive Operations Command Center
- * Design system: Bloomberg Terminal × Stripe Atlas × McKinsey internal dashboards
- * Full accounting/finance-grade layout with KPI ledger, variance indicators, activity log
+ * Real-time sprint telemetry, priority-sorted work queue, blocker triage & pending approvals.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  TrendingUp, TrendingDown, AlertTriangle, Users, CheckSquare,
-  Flame, ArrowUpRight, ArrowDownRight, ChevronRight, Zap,
-  Shield, Clock, BarChart3, Circle, Activity, Target,
-  FileText, AlertOctagon, CalendarCheck, Layers
+  AlertTriangle, Users, CheckSquare, Flame, ArrowUpRight,
+  ChevronRight, Shield, Clock, BarChart3, Circle, Activity,
+  Target, FileText, AlertOctagon, CalendarCheck, Layers,
+  RefreshCw, Sparkles, Loader2, Video, UserCheck, Calendar
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { ApiService, InternEodItem } from '../../services/api';
-import { TaskItem, TeamMember } from '../../types';
-import { LoadingCard, DashboardSkeleton } from '../../components/ui/Loading';
+import { useNotifications } from '../../contexts/NotificationContext';
+import { ApiService, InternEodItem, ApplicantItem } from '../../services/api';
+import { TaskItem, TeamMember, LeaveRequest, MeetingItem } from '../../types';
+import { DashboardSkeleton } from '../../components/ui/Loading';
 import { PERMISSIONS } from '../../lib/permissions';
 
-/* ─── Micro Components ─────────────────────────────────────── */
-const Delta: React.FC<{ value: number; suffix?: string; inverse?: boolean }> = ({ value, suffix = '%', inverse = false }) => {
-  const isPositive = inverse ? value < 0 : value > 0;
-  return (
-    <span className={`inline-flex items-center gap-0.5 text-xs font-semibold tabular-nums ${isPositive ? 'text-emerald-500' : 'text-rose-500'}`}>
-      {isPositive ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-      {Math.abs(value)}{suffix}
-    </span>
-  );
+const PRIORITY_RANK: Record<string, number> = {
+  'P0 - Blocker': 0,
+  'P1 - High': 1,
+  'P2 - Medium': 2,
+  'P3 - Low': 3,
 };
 
-const Pill: React.FC<{ label: string; color: 'emerald' | 'rose' | 'amber' | 'blue' | 'violet' }> = ({ label, color }) => {
-  const cls = {
-    emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:ring-emerald-500/20',
-    rose: 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:ring-rose-500/20',
-    amber: 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:ring-amber-500/20',
-    blue: 'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:ring-blue-500/20',
-    violet: 'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-400 dark:ring-violet-500/20',
-  }[color];
-  return <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ${cls}`}>{label}</span>;
+const STAGE_RANK: Record<TaskItem['status'], number> = {
+  'In Progress': 0,
+  'In Review': 1,
+  Ready: 2,
+  Backlog: 3,
+  Done: 4,
 };
 
-/* ─── KPI Ledger Card (Accounting P&L style) ───────────────── */
-interface KpiProps {
+const AVATAR_TONES = [
+  'bg-indigo-50 text-indigo-700 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
+  'bg-rose-50 text-rose-700 ring-rose-200/70 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/25',
+  'bg-amber-50 text-amber-800 ring-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/25',
+  'bg-emerald-50 text-emerald-700 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/25',
+  'bg-sky-50 text-sky-700 ring-sky-200/70 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/25',
+];
+
+const getAvatarTone = (seed: string) => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+};
+
+const STAGE_STYLE: Array<{
+  status: TaskItem['status'];
+  label: string;
+  barColor: string;
+  dotColor: string;
+  pillCls: string;
+}> = [
+  {
+    status: 'Backlog',
+    label: 'Backlog',
+    barColor: 'bg-zinc-300 dark:bg-zinc-600',
+    dotColor: 'bg-zinc-400',
+    pillCls: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+  },
+  {
+    status: 'Ready',
+    label: 'Ready',
+    barColor: 'bg-amber-400',
+    dotColor: 'bg-amber-400',
+    pillCls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
+  },
+  {
+    status: 'In Progress',
+    label: 'In Progress',
+    barColor: 'bg-indigo-500',
+    dotColor: 'bg-indigo-500',
+    pillCls: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
+  },
+  {
+    status: 'In Review',
+    label: 'In Review',
+    barColor: 'bg-violet-500',
+    dotColor: 'bg-violet-500',
+    pillCls: 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300',
+  },
+  {
+    status: 'Done',
+    label: 'Done',
+    barColor: 'bg-emerald-500',
+    dotColor: 'bg-emerald-500',
+    pillCls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+  },
+];
+
+const NEXT_STAGE_MAP: Partial<Record<TaskItem['status'], { next: TaskItem['status']; label: string }>> = {
+  Backlog: { next: 'Ready', label: 'Ready' },
+  Ready: { next: 'In Progress', label: 'Start' },
+  'In Progress': { next: 'In Review', label: 'Review' },
+  'In Review': { next: 'Done', label: 'Complete' },
+};
+
+const formatShortTime = (raw: string): string => {
+  if (!raw) return '—';
+  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10);
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+};
+
+/* ─── Apple Bento KPI Card ────────────────────────────────── */
+const KpiCard: React.FC<{
   label: string;
   value: string | number;
   sub: string;
-  delta?: number;
-  deltaLabel?: string;
-  inverse?: boolean;
+  dotColor: string;
   icon: React.ReactNode;
-  accentColor: string;
   onClick?: () => void;
-}
-const KpiCard: React.FC<KpiProps> = ({ label, value, sub, delta, deltaLabel, inverse, icon, accentColor, onClick }) => (
+}> = ({ label, value, sub, dotColor, icon, onClick }) => (
   <button
     type="button"
     onClick={onClick}
-    className="group relative flex flex-col p-5 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 transition-all text-left w-full overflow-hidden"
+    className="group relative flex flex-col justify-between p-4 sm:p-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:shadow-[0_10px_24px_-12px_rgba(0,0,0,0.1)] transition-all duration-200 text-left w-full cursor-pointer"
   >
-    {/* left accent bar */}
-    <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${accentColor}`} />
-    <div className="flex items-start justify-between mb-3">
-      <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400 dark:text-zinc-500">{label}</span>
-      <span className={`p-1.5 rounded-lg ${accentColor.replace('bg-', 'bg-').replace('-500', '-50')} dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400`}>{icon}</span>
+    <div className="flex items-center justify-between gap-2 mb-3">
+      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+        <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+        {label}
+      </span>
+      <span className="p-1.5 rounded-lg bg-zinc-100/80 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+        {icon}
+      </span>
     </div>
-    <div className="text-3xl font-bold tabular-nums tracking-tight text-zinc-900 dark:text-white leading-none mb-1">{value}</div>
-    <div className="text-xs text-zinc-400 dark:text-zinc-500 mb-3">{sub}</div>
-    {delta !== undefined && (
-      <div className="flex items-center gap-1.5">
-        <Delta value={delta} inverse={inverse} />
-        {deltaLabel && <span className="text-[11px] text-zinc-400">{deltaLabel}</span>}
+    <div className="flex items-baseline justify-between gap-2">
+      <div>
+        <div className="text-2xl sm:text-[28px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white leading-none">
+          {value}
+        </div>
+        <div className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-1.5">{sub}</div>
       </div>
-    )}
-    <ChevronRight className="absolute right-4 bottom-4 w-4 h-4 text-zinc-200 dark:text-zinc-700 group-hover:text-zinc-400 dark:group-hover:text-zinc-500 transition-colors" />
+      <ChevronRight className="w-4 h-4 text-zinc-300 dark:text-zinc-700 group-hover:text-zinc-600 dark:group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all shrink-0" />
+    </div>
   </button>
 );
 
-/* ─── Activity Row ─────────────────────────────────────────── */
-const ActivityRow: React.FC<{
-  icon: React.ReactNode;
-  iconBg: string;
-  title: string;
-  meta: string;
-  time: string;
-  badge?: { label: string; color: 'emerald' | 'rose' | 'amber' | 'blue' | 'violet' };
-}> = ({ icon, iconBg, title, meta, time, badge }) => (
-  <div className="flex items-start gap-3 py-3 border-b border-zinc-100 dark:border-zinc-800/60 last:border-0">
-    <div className={`mt-0.5 flex-shrink-0 w-8 h-8 rounded-lg ${iconBg} flex items-center justify-center`}>{icon}</div>
-    <div className="flex-1 min-w-0">
-      <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 leading-tight">{title}</p>
-      <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5 truncate">{meta}</p>
-    </div>
-    <div className="flex flex-col items-end gap-1 flex-shrink-0">
-      {badge && <Pill label={badge.label} color={badge.color} />}
-      <span className="text-[10px] text-zinc-400 tabular-nums">{time}</span>
-    </div>
-  </div>
-);
-
-/* ─── Sparkline SVG ────────────────────────────────────────── */
-const Sparkline: React.FC<{ data: number[]; color: string }> = ({ data, color }) => {
-  const max = Math.max(...data);
-  const min = Math.min(...data);
-  const range = max - min || 1;
-  const h = 32;
-  const w = 80;
-  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / range) * h}`).join(' ');
-  return (
-    <svg width={w} height={h} className="overflow-visible">
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
-    </svg>
-  );
-};
-
-/* ─── Main Component ───────────────────────────────────────── */
 export const DashboardHome: React.FC = () => {
   const { user } = useAuth();
+  const { addNotification } = useNotifications();
   const navigate = useNavigate();
 
   const [eods, setEods] = useState<InternEodItem[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [meetings, setMeetings] = useState<MeetingItem[]>([]);
+  const [applicants, setApplicants] = useState<ApplicantItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [stageFilter, setStageFilter] = useState<'ALL_OPEN' | TaskItem['status']>('ALL_OPEN');
+  const [advancingTaskId, setAdvancingTaskId] = useState<string | null>(null);
+
   const [ctoReply, setCtoReply] = useState('');
   const [selectedEod, setSelectedEod] = useState<InternEodItem | null>(null);
   const [isAcknowledging, setIsAcknowledging] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
 
-  useEffect(() => { load(); }, []);
-
-  const load = async () => {
-    setLoading(true);
-    const [e, t, tm] = await Promise.all([
-      ApiService.getRecentEods(), ApiService.getTasks(), ApiService.getTeam()
-    ]);
-    setEods(e); setTasks(t); setTeam(tm); setLoading(false);
+  const load = async (silent = false) => {
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const [e, t, tm, lv, mtg, app] = await Promise.all([
+        ApiService.getRecentEods(),
+        ApiService.getTasks(),
+        ApiService.getTeam(),
+        ApiService.getLeaves(),
+        ApiService.getMeetings(),
+        PERMISSIONS.canAccessTalent(user?.role) ? ApiService.getApplicants() : Promise.resolve([]),
+      ]);
+      setEods(e);
+      setTasks(t);
+      setTeam(tm);
+      setLeaves(lv);
+      setMeetings(mtg);
+      setApplicants(app);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
+
+  useEffect(() => {
+    void load(false);
+  }, [user?.role]);
+
+  const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER' || user?.role === 'TRIAL_CANDIDATE';
+  const isStrictIntern = user?.role === 'INTERN' || user?.role === 'TRIAL_CANDIDATE';
+  const canResolve = PERMISSIONS.canResolveBlockers(user?.role) || user?.role === 'CEO';
+  const canApproveLeaves = PERMISSIONS.canApproveLeaves(user?.role);
 
   const handleAcknowledge = async (eodId: string) => {
     setIsAcknowledging(true);
-    await ApiService.acknowledgeEod(eodId, ctoReply || 'Reviewed and cleared by leadership.');
-    setCtoReply(''); setSelectedEod(null); await load();
+    const reply = ctoReply.trim() || 'Reviewed and cleared by leadership.';
+    await ApiService.acknowledgeEod(eodId, reply);
+    if (selectedEod) {
+      addNotification({
+        title: `✅ Blocker Unblocked (${selectedEod.internName})`,
+        message: reply,
+        type: 'blocker',
+        actionUrl: '/app/standups',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: [selectedEod.internEmail],
+        targetNames: [selectedEod.internName],
+      });
+    }
+    setCtoReply('');
+    setSelectedEod(null);
+    await load(true);
     setIsAcknowledging(false);
   };
 
-  const isIntern = user?.role === 'INTERN';
-  const isExec = user?.role === 'CEO' || user?.role === 'CTO' || user?.role === 'SUPER_ADMIN';
+  const handleDraftDirective = async () => {
+    if (!selectedEod) return;
+    setDraftingAi(true);
+    try {
+      const draft = await ApiService.draftStandupDirective({
+        internName: selectedEod.internName,
+        blockers: selectedEod.blockers,
+        doneYesterday: selectedEod.doneYesterday,
+        plannedToday: selectedEod.plannedToday,
+      });
+      setCtoReply(draft.draftedDirective);
+    } finally {
+      setDraftingAi(false);
+    }
+  };
 
-  // ── Derived KPIs ─────────────────────────────────────────
-  const activeTasks = tasks.filter(t => t.status !== 'Done');
-  const doneTasks = tasks.filter(t => t.status === 'Done');
-  const blockedTasks = tasks.filter(t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker'));
+  const handleAdvanceTask = async (e: React.MouseEvent, task: TaskItem) => {
+    e.stopPropagation();
+    const transition = NEXT_STAGE_MAP[task.status];
+    if (!transition) return;
+    setAdvancingTaskId(task.taskId);
+    try {
+      await ApiService.updateTaskStatus(task.taskId, transition.next);
+      setTasks((prev) =>
+        prev.map((item) =>
+          item.taskId === task.taskId
+            ? {
+                ...item,
+                status: transition.next,
+                completedAt:
+                  transition.next === 'Done'
+                    ? new Date().toISOString().replace('T', ' ').substring(0, 19)
+                    : item.completedAt,
+              }
+            : item
+        )
+      );
+      if (transition.next === 'Done') {
+        addNotification({
+          title: `⚡ Quest Completed: ${task.taskId}`,
+          message: `${task.title} moved to Done (+${task.xpBounty} XP).`,
+          type: 'quest',
+          actionUrl: '/app/tasks',
+          targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+          targetEmails: [task.assigneeEmail],
+          targetNames: [task.assignee],
+        });
+      }
+    } finally {
+      setAdvancingTaskId(null);
+    }
+  };
+
+  // ── Derived Metrics ───────────────────────────────────────
+  const doneTasks = tasks.filter((t) => t.status === 'Done');
+  const blockedTasks = tasks.filter(
+    (t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
+  );
   const completionRate = tasks.length ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
   const totalXp = team.reduce((a, m) => a + (m.totalXp || 0), 0);
-  const topMember = [...team].sort((a, b) => (b.totalXp || 0) - (a.totalXp || 0))[0];
-  const standupRate = team.length ? Math.min(100, Math.round((new Set(eods.map(e => e.internEmail.toLowerCase())).size / team.length) * 100)) : 0;
-  const activeBlockers = eods.filter(e => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
-  const sprintVelocity = [
-    tasks.filter(t => t.status === 'Backlog').length,
-    tasks.filter(t => t.status === 'Ready').length,
-    tasks.filter(t => t.status === 'In Progress').length,
-    tasks.filter(t => t.status === 'In Review').length,
-    doneTasks.length,
-  ];
-  const avgReliability = team.length ? Math.round(team.reduce((a, m) => a + (m.deliveryReliability || 0), 0) / team.length) : 0;
-  const reliabilityTrend = team.length ? team.map(m => m.deliveryReliability || 0) : [0, 0];
+  const standupRate = team.length
+    ? Math.min(100, Math.round((new Set(eods.map((e) => e.internEmail.toLowerCase())).size / team.length) * 100))
+    : 0;
+  const activeBlockers = eods.filter((e) => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
+  const pendingLeaves = leaves.filter((l) => l.status === 'Pending');
+  const pendingCandidates = applicants.filter((a) => a.decision === 'Pending');
+  const scheduledMeetings = meetings.filter((m) => m.status === 'Scheduled');
+  const remainingBountyXp = tasks
+    .filter((t) => t.status !== 'Done')
+    .reduce((sum, t) => sum + (t.xpBounty || 0), 0);
 
-  // My tasks if intern
-  const myTasks = tasks.filter(t =>
-    (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
-    (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+  const myTasks = useMemo(
+    () =>
+      tasks.filter(
+        (t) =>
+          (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
+          (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+      ),
+    [tasks, user?.email, user?.name]
   );
+
+  // Priority-sorted work queue so P0/P1 & In-Progress surface first
+  const visibleWorkItems = useMemo(() => {
+    const source = isStrictIntern ? myTasks : tasks;
+    const filtered =
+      stageFilter === 'ALL_OPEN'
+        ? source.filter((t) => t.status !== 'Done')
+        : source.filter((t) => t.status === stageFilter);
+
+    return [...filtered]
+      .sort((a, b) => {
+        const pDiff = (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+        if (pDiff !== 0) return pDiff;
+        const sDiff = (STAGE_RANK[a.status] ?? 9) - (STAGE_RANK[b.status] ?? 9);
+        if (sDiff !== 0) return sDiff;
+        return (a.deadline || '9999').localeCompare(b.deadline || '9999');
+      })
+      .slice(0, 7);
+  }, [tasks, myTasks, isStrictIntern, stageFilter]);
 
   if (loading) {
     return <DashboardSkeleton />;
   }
 
   return (
-    <div className="flex-1 p-6 space-y-6 bg-zinc-50/50 dark:bg-zinc-950 min-h-0 overflow-auto">
+    <div className="flex-1 bg-[#F7F7F8] dark:bg-zinc-950 min-h-0 overflow-auto">
+      {/* ── Header & Top KPI Bento ── */}
+      <div className="bg-white dark:bg-zinc-900/95 border-b border-zinc-200/75 dark:border-zinc-800/80 px-6 sm:px-8 pt-7 pb-6">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <Circle className="w-2 h-2 text-emerald-500 fill-emerald-500" />
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  {user?.companyName || 'Questo Workspace'}
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700 text-xs">·</span>
+                <span className="text-[11px] font-medium text-zinc-400">
+                  {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                </span>
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                {isStrictIntern ? 'My Execution Workspace' : 'Operations Command Center'}
+              </h1>
+            </div>
 
-      {/* ── Header: Company Name + Period ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 mb-0.5">
-            <Circle className="w-2.5 h-2.5 text-emerald-500 fill-emerald-500 animate-pulse" />
-            <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400 dark:text-zinc-500">
-              {user?.companyName || 'Questo Demo Co.'}
-            </span>
-            <span className="text-xs text-zinc-300 dark:text-zinc-700">•</span>
-            <span className="text-xs text-zinc-400 dark:text-zinc-500">Sprint Week {new Date().getDate() < 15 ? 1 : 2}</span>
-          </div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">
-            {isIntern ? `My Work Overview` : 'Operations Command Center'}
-          </h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-            {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-          </p>
-        </div>
-        {!isIntern && (
-          <div className="flex items-center gap-2">
-            {activeBlockers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
-                onClick={() => navigate('/app/standups')}
-                className="flex items-center gap-2 px-4 py-2 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 rounded-lg border border-rose-200 dark:border-rose-500/20 text-sm font-semibold hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors"
+                type="button"
+                onClick={() => void load(true)}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
               >
-                <AlertOctagon className="w-4 h-4" />
-                {activeBlockers.length} Blocker{activeBlockers.length > 1 ? 's' : ''} Needs Review
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
               </button>
-            )}
-            <button
-              onClick={() => navigate('/app/analytics')}
-              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors"
-            >
-              <BarChart3 className="w-4 h-4" />
-              View Intelligence
-            </button>
+
+              {!isStrictIntern && activeBlockers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/standups')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <AlertOctagon className="w-3.5 h-3.5" />
+                  <span>
+                    {activeBlockers.length} Blocker{activeBlockers.length > 1 ? 's' : ''} Escalated
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => navigate(isIntern ? '/app/standups' : '/app/analytics')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold shadow-xs transition-all cursor-pointer"
+              >
+                {isIntern ? <FileText className="w-3.5 h-3.5" /> : <BarChart3 className="w-3.5 h-3.5" />}
+                <span>{isIntern ? 'Submit EOD Standup' : 'Delivery Intelligence'}</span>
+              </button>
+            </div>
           </div>
-        )}
+
+          {/* 4-Card Bento Metrics */}
+          {!isStrictIntern ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <KpiCard
+                label="Sprint Completion"
+                value={`${completionRate}%`}
+                sub={`${doneTasks.length} of ${tasks.length} quests closed`}
+                dotColor="bg-indigo-500"
+                icon={<Target className="w-4 h-4" />}
+                onClick={() => navigate('/app/tasks')}
+              />
+              <KpiCard
+                label="Active Blockers"
+                value={activeBlockers.length}
+                sub={`${blockedTasks.length} priority quest${blockedTasks.length === 1 ? '' : 's'} stalled`}
+                dotColor={activeBlockers.length > 0 ? 'bg-rose-500' : 'bg-emerald-500'}
+                icon={<AlertTriangle className="w-4 h-4" />}
+                onClick={() => navigate('/app/standups')}
+              />
+              <KpiCard
+                label="Standup Check-Ins"
+                value={`${standupRate}%`}
+                sub={`${eods.length} report${eods.length === 1 ? '' : 's'} in feed`}
+                dotColor="bg-emerald-500"
+                icon={<CalendarCheck className="w-4 h-4" />}
+                onClick={() => navigate('/app/standups')}
+              />
+              <KpiCard
+                label="Pending Approvals"
+                value={pendingLeaves.length + pendingCandidates.length}
+                sub={`${pendingLeaves.length} PTO · ${pendingCandidates.length} candidate${pendingCandidates.length === 1 ? '' : 's'}`}
+                dotColor={pendingLeaves.length + pendingCandidates.length > 0 ? 'bg-amber-400' : 'bg-zinc-400'}
+                icon={<UserCheck className="w-4 h-4" />}
+                onClick={() => navigate(pendingLeaves.length >= pendingCandidates.length ? '/app/leaves' : '/app/talent')}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <KpiCard
+                label="My Open Quests"
+                value={myTasks.filter((t) => t.status !== 'Done').length}
+                sub="assigned to you"
+                dotColor="bg-indigo-500"
+                icon={<CheckSquare className="w-4 h-4" />}
+                onClick={() => navigate('/app/tasks')}
+              />
+              <KpiCard
+                label="Completed"
+                value={myTasks.filter((t) => t.status === 'Done').length}
+                sub="quests shipped"
+                dotColor="bg-emerald-500"
+                icon={<Target className="w-4 h-4" />}
+                onClick={() => navigate('/app/tasks')}
+              />
+              <KpiCard
+                label="Team Streak"
+                value={`${team.find((m) => m.email.toLowerCase() === (user?.email || '').toLowerCase())?.streakDays || eods.length}d`}
+                sub="active check-in streak"
+                dotColor="bg-amber-400"
+                icon={<Flame className="w-4 h-4" />}
+                onClick={() => navigate('/app/standups')}
+              />
+              <KpiCard
+                label="My Blockers"
+                value={eods.filter((e) => e.hasBlocker && !e.reviewStatus.includes('Acknowledged') && e.internEmail === user?.email).length}
+                sub="awaiting unblock"
+                dotColor="bg-rose-500"
+                icon={<AlertOctagon className="w-4 h-4" />}
+                onClick={() => navigate('/app/standups')}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* ── KPI Ledger Grid ── */}
-      {!isIntern ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="Task Completion Rate"
-            value={`${completionRate}%`}
-            sub={`${doneTasks.length} of ${tasks.length} tasks closed`}
-            delta={+3.2}
-            deltaLabel="vs last sprint"
-            icon={<Target className="w-4 h-4" />}
-            accentColor="bg-indigo-500"
-            onClick={() => navigate('/app/tasks')}
-          />
-          <KpiCard
-            label="Active Blockers"
-            value={activeBlockers.length}
-            sub={`${blockedTasks.length} tasks stalled`}
-            delta={activeBlockers.length > 0 ? activeBlockers.length : -1}
-            deltaLabel="open escalations"
-            inverse
-            icon={<AlertTriangle className="w-4 h-4" />}
-            accentColor="bg-rose-500"
-            onClick={() => navigate('/app/standups')}
-          />
-          <KpiCard
-            label="Standup Coverage"
-            value={`${standupRate}%`}
-            sub={`${eods.length} reports submitted`}
-            delta={+5}
-            deltaLabel="vs last week"
-            icon={<CalendarCheck className="w-4 h-4" />}
-            accentColor="bg-emerald-500"
-            onClick={() => navigate('/app/standups')}
-          />
-          <KpiCard
-            label="Team Velocity"
-            value={`${avgReliability}%`}
-            sub="avg delivery reliability"
-            delta={+2.1}
-            deltaLabel="this sprint"
-            icon={<Zap className="w-4 h-4" />}
-            accentColor="bg-amber-500"
-            onClick={() => navigate('/app/analytics')}
-          />
-        </div>
-      ) : (
-        /* Intern personal KPIs */
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="My Active Tasks"
-            value={myTasks.filter(t => t.status !== 'Done').length}
-            sub="in progress this sprint"
-            icon={<CheckSquare className="w-4 h-4" />}
-            accentColor="bg-indigo-500"
-            onClick={() => navigate('/app/tasks')}
-          />
-          <KpiCard
-            label="Completed"
-            value={myTasks.filter(t => t.status === 'Done').length}
-            sub="tasks closed"
-            delta={+2}
-            deltaLabel="this sprint"
-            icon={<Target className="w-4 h-4" />}
-            accentColor="bg-emerald-500"
-            onClick={() => navigate('/app/tasks')}
-          />
-          <KpiCard
-            label="Streak"
-            value={`${eods.length}d`}
-            sub="consecutive standups"
-            icon={<Flame className="w-4 h-4" />}
-            accentColor="bg-orange-500"
-          />
-          <KpiCard
-            label="Open Blockers"
-            value={eods.filter(e => e.hasBlocker && !e.reviewStatus.includes('Acknowledged') && e.internEmail === user?.email).length}
-            sub="needs CTO attention"
-            icon={<AlertOctagon className="w-4 h-4" />}
-            accentColor="bg-rose-500"
-            inverse
-          />
-        </div>
-      )}
-
-      {/* ── Main Two-Column Layout ── */}
-      <div className="grid lg:grid-cols-3 gap-6">
-
-        {/* ─ Left col: Velocity Trend + Task Breakdown ─ */}
-        <div className="lg:col-span-2 space-y-4">
-
-          {/* Velocity sparklines strip */}
-          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-              <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Sprint Velocity Trend</span>
-              <span className="text-xs text-zinc-400 font-mono">Last 5 sprints</span>
+      {/* ── Main Two-Column Command Canvas ── */}
+      <div className="max-w-7xl mx-auto p-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Main Workspace (8 cols) */}
+        <div className="lg:col-span-8 space-y-5">
+          {/* Live Pipeline Stage Bar (Replaces fake 5-sprint sparkline) */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                  Live Delivery Pipeline
+                </h2>
+                <p className="text-[11px] text-zinc-400">
+                  Click any stage to filter the priority work queue below
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold tabular-nums">
+                {remainingBountyXp.toLocaleString()} XP open bounty
+              </span>
             </div>
-            <div className="grid grid-cols-2 divide-x divide-zinc-100 dark:divide-zinc-800">
-              <div className="p-5 flex items-end justify-between">
-                <div>
-                  <p className="text-xs text-zinc-400 uppercase tracking-wider mb-1">Tasks Completed</p>
-                  <p className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-white">{doneTasks.length}</p>
-                  <Delta value={completionRate} suffix="% Done" />
-                </div>
-                <Sparkline data={sprintVelocity} color="#6366f1" />
-              </div>
-              <div className="p-5 flex items-end justify-between">
-                <div>
-                  <p className="text-xs text-zinc-400 uppercase tracking-wider mb-1">Delivery Reliability</p>
-                  <p className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-white">{avgReliability}%</p>
-                  <Delta value={+2.1} suffix="% WoW" />
-                </div>
-                <Sparkline data={reliabilityTrend} color="#10b981" />
-              </div>
+
+            {/* Unified Proportional Composition Bar */}
+            <div className="h-2.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden flex gap-0.5">
+              {STAGE_STYLE.map((s) => {
+                const count = tasks.filter((t) => t.status === s.status).length;
+                if (count === 0 || tasks.length === 0) return null;
+                return (
+                  <button
+                    key={s.status}
+                    type="button"
+                    onClick={() => setStageFilter((prev) => (prev === s.status ? 'ALL_OPEN' : s.status))}
+                    style={{ width: `${(count / tasks.length) * 100}%` }}
+                    className={`h-full ${s.barColor} hover:opacity-85 transition-opacity cursor-pointer`}
+                    title={`${s.label}: ${count} quests`}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Interactive Stage Chips */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {STAGE_STYLE.map((s) => {
+                const count = tasks.filter((t) => t.status === s.status).length;
+                const active = stageFilter === s.status;
+                return (
+                  <button
+                    key={s.status}
+                    type="button"
+                    onClick={() => setStageFilter(active ? 'ALL_OPEN' : s.status)}
+                    className={`px-3 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white'
+                        : 'bg-zinc-50/80 dark:bg-zinc-950/50 border-zinc-200/70 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={`text-[11px] font-medium ${active ? 'opacity-85' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                        {s.label}
+                      </span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-current' : s.dotColor}`} />
+                    </div>
+                    <p className="text-lg font-semibold tabular-nums mt-0.5">{count}</p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Task Portfolio Table */}
-          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-              <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-                {isIntern ? 'My Task Portfolio' : 'Open Work Items — Priority View'}
-              </span>
-              <button
-                onClick={() => navigate('/app/tasks')}
-                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-              >
-                Full Board <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
+          {/* Priority-Sorted Work Queue */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                  {isStrictIntern ? 'My Priority Quests' : 'Priority Work Queue'}
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
+                  {stageFilter === 'ALL_OPEN' ? 'All Open · P0 first' : stageFilter}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                {stageFilter !== 'ALL_OPEN' && (
+                  <button
+                    type="button"
+                    onClick={() => setStageFilter('ALL_OPEN')}
+                    className="text-[11px] font-medium text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                  >
+                    Show All Open
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/tasks')}
+                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Full Board</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
+
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-xs">
                 <thead>
-                  <tr className="border-b border-zinc-100 dark:border-zinc-800">
-                    <th className="text-left px-5 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Item</th>
-                    <th className="text-left px-3 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Assignee</th>
-                    <th className="text-left px-3 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Priority</th>
-                    <th className="text-left px-3 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Status</th>
-                    <th className="text-right px-5 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Due</th>
+                  <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900 text-zinc-400 font-semibold">
+                    <th className="text-left px-5 py-3">Quest</th>
+                    <th className="text-left px-3 py-3">Owner</th>
+                    <th className="text-left px-3 py-3">Priority</th>
+                    <th className="text-left px-3 py-3">Stage</th>
+                    <th className="text-left px-3 py-3">Due</th>
+                    <th className="text-right px-5 py-3">Quick Move</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {(isIntern ? myTasks : tasks).filter(t => t.status !== 'Done').slice(0, 6).map(task => (
-                    <tr
-                      key={task.taskId}
-                      onClick={() => navigate('/app/tasks')}
-                      className="border-b border-zinc-50 dark:border-zinc-800/50 hover:bg-zinc-50 dark:hover:bg-zinc-800/30 cursor-pointer transition-colors"
-                    >
-                      <td className="px-5 py-3">
-                        <div className="flex items-start gap-2">
-                          {Boolean(task.blockerDetails) && <AlertOctagon className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />}
-                          <div>
-                            <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 leading-tight line-clamp-1">{task.title}</p>
-                            <p className="text-[11px] text-zinc-400 font-mono">{task.taskId}</p>
+                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                  {visibleWorkItems.map((task) => {
+                    const transition = NEXT_STAGE_MAP[task.status];
+                    const stageMeta = STAGE_STYLE.find((s) => s.status === task.status);
+                    const avatarTone = getAvatarTone(task.assigneeEmail || task.assignee);
+                    return (
+                      <tr
+                        key={task.taskId}
+                        onClick={() => navigate('/app/tasks')}
+                        className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors group"
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="flex items-start gap-2">
+                            {Boolean(task.blockerDetails) && (
+                              <AlertOctagon className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 line-clamp-1">
+                                {task.title}
+                              </p>
+                              <p className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                                {task.taskId} · +{task.xpBounty} XP
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className={`w-5 h-5 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-[9px] font-bold`}>
-                            {task.assignee.split(' ').map(n => n[0]).join('')}
+                        </td>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span className={`w-6 h-6 rounded-full ring-1 flex items-center justify-center text-[10px] font-semibold shrink-0 ${avatarTone}`}>
+                              {task.assignee.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
+                            </span>
+                            <span className="text-xs text-zinc-600 dark:text-zinc-300 hidden sm:inline">
+                              {task.assignee.split(' ')[0]}
+                            </span>
                           </span>
-                          <span className="text-xs text-zinc-500 dark:text-zinc-400 hidden sm:block">{task.assignee.split(' ')[0]}</span>
-                        </span>
-                      </td>
-                      <td className="px-3 py-3">
-                        <Pill
-                          label={task.priority.split(' - ')[1] || task.priority}
-                          color={task.priority === 'P0 - Blocker' ? 'rose' : task.priority === 'P1 - High' ? 'amber' : task.priority === 'P2 - Medium' ? 'blue' : 'violet'}
-                        />
-                      </td>
-                      <td className="px-3 py-3">
-                        <Pill
-                          label={task.status}
-                          color={task.status === 'In Progress' ? 'blue' : task.status === 'Ready' ? 'emerald' : task.status === 'In Review' ? 'violet' : 'amber'}
-                        />
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <span className="text-xs text-zinc-400 tabular-nums">{task.deadline.split(' ')[0]}</span>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              task.priority === 'P0 - Blocker'
+                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                                : task.priority === 'P1 - High'
+                                ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                                : task.priority === 'P2 - Medium'
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                            }`}
+                          >
+                            {task.priority.split(' - ')[0]}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-medium ${stageMeta?.pillCls || ''}`}>
+                            {task.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 text-[11px] text-zinc-400 tabular-nums whitespace-nowrap">
+                          {task.deadline ? task.deadline.split(' ')[0] : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          {transition ? (
+                            <button
+                              type="button"
+                              disabled={advancingTaskId === task.taskId}
+                              onClick={(e) => void handleAdvanceTask(e, task)}
+                              className="inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-indigo-600 hover:text-white dark:bg-zinc-800 dark:hover:bg-indigo-500 text-zinc-700 dark:text-zinc-200 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {advancingTaskId === task.taskId ? '...' : `→ ${transition.label}`}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">Shipped</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
-              {activeTasks.length === 0 && (
-                <div className="py-10 text-center text-sm text-zinc-400">
+              {visibleWorkItems.length === 0 && (
+                <div className="py-10 text-center text-xs text-zinc-400">
                   <Layers className="w-6 h-6 mx-auto mb-2 opacity-30" />
-                  All tasks completed. Create new work items.
+                  No quests match this stage filter.
                 </div>
               )}
             </div>
           </div>
 
-          {/* Blocker Escalation Queue (exec only) */}
-          {!isIntern && activeBlockers.length > 0 && (
-            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-rose-200 dark:border-rose-500/20 overflow-hidden">
-              <div className="px-5 py-3 border-b border-rose-100 dark:border-rose-500/10 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-500" />
-                <span className="text-sm font-semibold text-rose-700 dark:text-rose-400">Blocker Escalation Queue</span>
-                <span className="ml-auto text-xs font-mono text-rose-400">{activeBlockers.length} open</span>
+          {/* Blocker Escalation Queue */}
+          {!isStrictIntern && activeBlockers.length > 0 && (
+            <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-rose-200/80 dark:border-rose-500/25 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+              <div className="px-5 py-3.5 border-b border-rose-100 dark:border-rose-500/15 bg-rose-50/40 dark:bg-rose-500/5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-500" />
+                  <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                    Blocker Escalation Queue
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] font-semibold tabular-nums">
+                  {activeBlockers.length} open
+                </span>
               </div>
               <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                {activeBlockers.map(e => (
-                  <div key={e.updateId} className="px-5 py-4 flex items-start gap-4">
-                    <div className="flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold">
-                      {e.internName.split(' ').map((n: string) => n[0]).join('')}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{e.internName}</span>
-                        <Pill label="Blocked" color="rose" />
+                {activeBlockers.map((e) => {
+                  const avatarTone = getAvatarTone(e.internEmail || e.internName);
+                  return (
+                    <div key={e.updateId} className="px-5 py-4 flex items-start gap-3.5">
+                      <div className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center text-xs font-semibold shrink-0 ${avatarTone}`}>
+                        {e.internName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()}
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-2">{e.extractedRisks || e.blockers || 'Blocker details in standup log'}</p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                          <span className="text-xs font-semibold text-zinc-950 dark:text-white">{e.internName}</span>
+                          <span className="text-[10px] font-mono text-zinc-400">{e.updateId}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
+                            Needs Unblock
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                          {e.extractedRisks || e.blockers || 'Blocker details in standup log'}
+                        </p>
+                      </div>
+                      {canResolve && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEod(e);
+                            setCtoReply('');
+                          }}
+                          className="shrink-0 px-3.5 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          Resolve
+                        </button>
+                      )}
                     </div>
-                    <button
-                      onClick={() => setSelectedEod(e)}
-                      className="shrink-0 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors"
-                    >
-                      Resolve
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
 
-        {/* ─ Right col: Org roster + Activity Feed ─ */}
-        <div className="space-y-4">
-
-          {/* Team Roster Panel */}
-          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-zinc-400" />
-                <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Organisation Roster</span>
-              </div>
-              <button onClick={() => navigate('/app/team')} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline">View all</button>
+        {/* Right Command Rail (4 cols) */}
+        <div className="lg:col-span-4 space-y-5">
+          {/* Action Queue: Leaves, Meetings & Quick Shortcuts */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Up Next & Approvals
+              </h2>
+              <span className="text-[11px] font-medium text-zinc-400">
+                {pendingLeaves.length + scheduledMeetings.length} items
+              </span>
             </div>
-            <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {team.slice(0, 5).map(m => (
-                <div key={m.email} className="px-5 py-3 flex items-center gap-3">
-                  <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${m.avatarColor} flex items-center justify-center text-white text-xs font-bold shrink-0`}>
-                    {m.initials}
+
+            <div className="space-y-2.5">
+              {canApproveLeaves &&
+                pendingLeaves.slice(0, 2).map((l) => (
+                  <button
+                    key={l.leaveId}
+                    type="button"
+                    onClick={() => navigate('/app/leaves')}
+                    className="w-full p-3 rounded-xl bg-amber-50/70 hover:bg-amber-50 dark:bg-amber-500/10 dark:hover:bg-amber-500/15 border border-amber-200/70 dark:border-amber-500/20 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                        PTO Request · {l.employeeName}
+                      </p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 truncate">
+                        {l.leaveType} · {l.daysCount}d ({l.startDate})
+                      </p>
+                    </div>
+                    <ChevronRight className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  </button>
+                ))}
+
+              {scheduledMeetings.slice(0, 2).map((m) => (
+                <button
+                  key={m.meetingId}
+                  type="button"
+                  onClick={() => navigate('/app/meetings')}
+                  className="w-full p-3 rounded-xl bg-zinc-50 hover:bg-zinc-100/80 dark:bg-zinc-950/60 dark:hover:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                      <Video className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                        {m.title}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 truncate">
+                        {m.scheduledAt} · {m.duration}m
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200 leading-tight truncate">{m.name}</p>
-                    <p className="text-[11px] text-zinc-400 truncate">{m.title}</p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs font-semibold tabular-nums text-zinc-700 dark:text-zinc-300">{(m.deliveryReliability || 88)}%</p>
-                    <p className="text-[10px] text-zinc-400">reliability</p>
-                  </div>
-                </div>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                </button>
               ))}
+
+              {pendingLeaves.length === 0 && scheduledMeetings.length === 0 && (
+                <p className="text-xs text-zinc-400 py-2 text-center">
+                  No pending approvals or scheduled meetings.
+                </p>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 grid grid-cols-2 gap-2">
+              {[
+                { label: 'Standups', icon: <FileText className="w-3.5 h-3.5" />, path: '/app/standups' },
+                { label: 'Roadmaps', icon: <Layers className="w-3.5 h-3.5" />, path: '/app/roadmaps' },
+                { label: 'Calendar', icon: <Calendar className="w-3.5 h-3.5" />, path: '/app/meetings' },
+                PERMISSIONS.canAccessTalent(user?.role)
+                  ? { label: 'Talent', icon: <Users className="w-3.5 h-3.5" />, path: '/app/talent' }
+                  : { label: 'Time Off', icon: <CalendarCheck className="w-3.5 h-3.5" />, path: '/app/leaves' },
+              ].map((q) => (
+                <button
+                  key={q.path}
+                  type="button"
+                  onClick={() => navigate(q.path)}
+                  className="px-3 py-2 rounded-xl bg-zinc-50 hover:bg-zinc-100 dark:bg-zinc-950/60 dark:hover:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-800 flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+                >
+                  <span className="text-indigo-500">{q.icon}</span>
+                  <span>{q.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Organisation Roster */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <div className="px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+                <Users className="w-3.5 h-3.5 text-zinc-400" />
+                Organisation Roster
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/app/team')}
+                className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                View all
+              </button>
+            </div>
+            <div className="max-h-[250px] overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/80">
+              {team.map((m) => {
+                const avatarTone = getAvatarTone(m.email || m.name);
+                return (
+                  <div key={m.email} className="px-5 py-3 flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-full ring-1 flex items-center justify-center text-xs font-semibold shrink-0 ${avatarTone}`}>
+                      {m.initials}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">{m.name}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">{m.title}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
+                        {m.deliveryReliability || 88}%
+                      </p>
+                      <p className="text-[10px] text-zinc-400 tabular-nums">{m.streakDays}d streak</p>
+                    </div>
+                  </div>
+                );
+              })}
               {team.length === 0 && (
                 <div className="px-5 py-6 text-center text-xs text-zinc-400">No team members loaded.</div>
               )}
             </div>
-            {/* Totals footer */}
-            <div className="px-5 py-3 bg-zinc-50 dark:bg-zinc-800/40 border-t border-zinc-100 dark:border-zinc-800 flex justify-between text-xs text-zinc-500">
+            <div className="px-5 py-2.5 bg-zinc-50/70 dark:bg-zinc-950/40 border-t border-zinc-100 dark:border-zinc-800 flex justify-between text-[11px] text-zinc-500">
               <span>{team.length} members</span>
-              <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{totalXp.toLocaleString()} XP total</span>
+              <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                {totalXp.toLocaleString()} XP total
+              </span>
             </div>
           </div>
 
-          {/* Activity Log */}
-          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Activity className="w-4 h-4 text-zinc-400" />
-                <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Recent Activity Log</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-400">Live</span>
+          {/* Live Activity Feed */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <div className="px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+                <Activity className="w-3.5 h-3.5 text-zinc-400" />
+                Recent Activity
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Live · {eods.length + doneTasks.length}
+              </span>
             </div>
-            <div className="px-5 py-1">
-              {eods.slice(0, 4).map(e => (
-                <ActivityRow
-                  key={e.updateId}
-                  icon={<FileText className="w-4 h-4 text-indigo-500" />}
-                  iconBg="bg-indigo-50 dark:bg-indigo-500/10"
-                  title={`${e.internName} submitted standup`}
-                  meta={e.plannedToday?.slice(0, 60) || 'EOD report filed'}
-                  time={new Date(e.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                  badge={e.hasBlocker ? { label: 'Blocker', color: 'rose' } : { label: 'Clear', color: 'emerald' }}
-                />
+            <div className="max-h-[280px] overflow-y-auto px-5 py-2 divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              {eods.map((e) => (
+                <div key={e.updateId} className="py-2.5 flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                      {e.internName} checked in
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                      {e.plannedToday?.slice(0, 55) || 'Daily standup submitted'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-semibold uppercase ${
+                        e.hasBlocker
+                          ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                          : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      }`}
+                    >
+                      {e.hasBlocker ? 'Blocker' : 'Clear'}
+                    </span>
+                    <p className="text-[10px] text-zinc-400 tabular-nums">{formatShortTime(e.timestamp)}</p>
+                  </div>
+                </div>
               ))}
-              {tasks.filter(t => t.status === 'Done').slice(0, 2).map(t => (
-                <ActivityRow
-                  key={t.taskId}
-                  icon={<CheckSquare className="w-4 h-4 text-emerald-500" />}
-                  iconBg="bg-emerald-50 dark:bg-emerald-500/10"
-                  title={`Task closed: ${t.title}`}
-                  meta={`${t.assignee} · ${t.taskId}`}
-                  time={t.completedAt?.split(' ')[1]?.slice(0, 5) || '—'}
-                  badge={{ label: `+${t.xpBounty} XP`, color: 'emerald' }}
-                />
+              {doneTasks.map((t) => (
+                <div key={t.taskId} className="py-2.5 flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                      Shipped: {t.title}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                      {t.assignee} · {t.taskId}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 text-[9px] font-semibold">
+                      +{t.xpBounty} XP
+                    </span>
+                    <p className="text-[10px] text-zinc-400 tabular-nums">
+                      <Clock className="w-2.5 h-2.5 inline mr-0.5" />
+                      {formatShortTime(t.completedAt || '')}
+                    </p>
+                  </div>
+                </div>
               ))}
-              {eods.length === 0 && tasks.length === 0 && (
-                <p className="py-6 text-center text-xs text-zinc-400">No activity yet today.</p>
+              {eods.length === 0 && doneTasks.length === 0 && (
+                <p className="py-6 text-center text-xs text-zinc-400">No recent activity yet.</p>
               )}
-            </div>
-          </div>
-
-          {/* Quick Actions */}
-          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5">
-            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-3">Quick Actions</p>
-            <div className="space-y-2">
-              {[
-                { label: 'Submit Daily Standup', icon: <FileText className="w-4 h-4" />, path: '/app/standups', color: 'text-indigo-600 dark:text-indigo-400' },
-                { label: 'View Sprint Roadmap', icon: <Layers className="w-4 h-4" />, path: '/app/roadmaps', color: 'text-violet-600 dark:text-violet-400' },
-                { label: 'Team Intelligence', icon: <BarChart3 className="w-4 h-4" />, path: '/app/analytics', color: 'text-emerald-600 dark:text-emerald-400' },
-                PERMISSIONS.canAccessTalent(user?.role)
-                  ? { label: 'Open Talent Pipeline', icon: <Users className="w-4 h-4" />, path: '/app/talent', color: 'text-amber-600 dark:text-amber-400' }
-                  : { label: 'Leaves & PTO', icon: <CalendarCheck className="w-4 h-4" />, path: '/app/leaves', color: 'text-amber-600 dark:text-amber-400' },
-              ].map(a => (
-                <button
-                  key={a.path}
-                  onClick={() => navigate(a.path)}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors text-left group"
-                >
-                  <span className={a.color}>{a.icon}</span>
-                  <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">{a.label}</span>
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-300 dark:text-zinc-700 group-hover:text-zinc-500 ml-auto transition-colors" />
-                </button>
-              ))}
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── Blocker Resolution Modal ── */}
+      {/* ── Blocker Resolution Modal (with Sentinel AI Draft) ── */}
       {selectedEod && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-700 shadow-2xl w-full max-w-lg">
-            <div className="p-6 border-b border-zinc-100 dark:border-zinc-800">
-              <div className="flex items-center gap-3 mb-1">
-                <Shield className="w-5 h-5 text-indigo-500" />
-                <h3 className="text-base font-bold text-zinc-900 dark:text-white">Resolve Escalation</h3>
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSelectedEod(null)}
+        >
+          <div
+            className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                  <Shield className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">Resolve Escalation</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    {selectedEod.internName} · {selectedEod.updateId}
+                  </p>
+                </div>
               </div>
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">{selectedEod.internName} · {selectedEod.updateId}</p>
+              <button
+                type="button"
+                onClick={handleDraftDirective}
+                disabled={draftingAi}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {draftingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                <span>{draftingAi ? 'Drafting...' : 'Draft with Sentinel'}</span>
+              </button>
             </div>
+
             <div className="p-6 space-y-4">
-              <div className="p-3 bg-rose-50 dark:bg-rose-500/10 rounded-lg border border-rose-200 dark:border-rose-500/20">
-                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider mb-1">Reported Blocker</p>
-                <p className="text-sm text-rose-700 dark:text-rose-300">{selectedEod.extractedRisks || selectedEod.blockers || 'See standup log'}</p>
+              <div className="p-3.5 bg-rose-50/70 dark:bg-rose-500/10 rounded-2xl border border-rose-200/80 dark:border-rose-500/20">
+                <p className="text-[10px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider mb-1">
+                  Reported Blocker
+                </p>
+                <p className="text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                  {selectedEod.extractedRisks || selectedEod.blockers || 'See standup log'}
+                </p>
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 mb-2">Leadership Response</label>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
+                  Leadership Unblocking Directive
+                </label>
                 <textarea
                   value={ctoReply}
-                  onChange={e => setCtoReply(e.target.value)}
-                  placeholder="Provide resolution steps, escalation path, or unblocking action…"
+                  onChange={(e) => setCtoReply(e.target.value)}
+                  placeholder="Provide resolution steps, quota grant, or escalation owner..."
                   rows={3}
-                  className="w-full px-3 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 rounded-lg text-sm text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                  className="w-full px-3.5 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs leading-relaxed text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 resize-y"
                 />
               </div>
-              <div className="flex gap-3">
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
-                  onClick={() => handleAcknowledge(selectedEod.updateId)}
-                  disabled={isAcknowledging}
-                  className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-colors disabled:opacity-50"
-                >
-                  {isAcknowledging ? 'Resolving…' : 'Mark Resolved & Notify'}
-                </button>
-                <button
+                  type="button"
                   onClick={() => setSelectedEod(null)}
-                  className="px-4 py-2.5 text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl transition-colors"
+                  className="px-4 py-2 text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
                 >
                   Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAcknowledge(selectedEod.updateId)}
+                  disabled={isAcknowledging}
+                  className="px-5 py-2 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {isAcknowledging ? 'Resolving…' : 'Mark Resolved & Notify'}
                 </button>
               </div>
             </div>

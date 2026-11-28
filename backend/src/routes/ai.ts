@@ -9,17 +9,42 @@ aiRouter.get('/status', (_req, res) => {
   res.json({ status: 'ok', ...AiService.getStatus() });
 });
 
-/* ─── 2. Global Sentinel Agent Copilot ──────────────────────── */
-aiRouter.post('/agent', async (req, res) => {
-  const userPrompt = String(req.body?.prompt || 'Executive workspace brief');
-  const role = String(req.body?.role || 'CTO');
+/* ─── 2. Global Sentinel Agent Copilot & Action Executor ─────── */
+interface AgentMetric {
+  label: string;
+  value: string;
+  tone: 'neutral' | 'emerald' | 'amber' | 'rose' | 'indigo';
+}
 
-  const [eods, tasks, leaves, team, applicants] = await Promise.all([
+interface AgentInsight {
+  tag: 'BLOCKER' | 'VELOCITY' | 'CAPACITY' | 'HIRING' | 'MEETING' | 'STREAK';
+  text: string;
+}
+
+interface AgentProposedAction {
+  id: string;
+  type: 'acknowledge_blocker' | 'approve_leave' | 'reassign_task' | 'move_task';
+  label: string;
+  description: string;
+  impactNote: string;
+  payload: Record<string, string>;
+}
+
+aiRouter.post('/agent', async (req, res) => {
+  const userPrompt = String(req.body?.prompt || 'Executive workspace brief').trim();
+  const role = String(req.body?.role || 'CTO').toUpperCase();
+  const userName = String(req.body?.userName || '').trim();
+  const userEmail = String(req.body?.userEmail || '').trim().toLowerCase();
+  const currentRoute = String(req.body?.currentRoute || '/app');
+  const history = Array.isArray(req.body?.history) ? req.body.history.slice(-4) : [];
+
+  const [eods, tasks, leaves, team, applicants, meetings] = await Promise.all([
     DataService.getEods(),
     DataService.getTasks(),
     DataService.getLeaves(),
     DataService.getTeam(),
     DataService.getApplicants(),
+    DataService.getMeetings(),
   ]);
 
   const activeBlockers = eods.filter((e) => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
@@ -28,107 +53,366 @@ aiRouter.post('/agent', async (req, res) => {
   );
   const openTasks = tasks.filter((t) => t.status !== 'Done');
   const doneTasks = tasks.filter((t) => t.status === 'Done');
+  const stageCounts = {
+    Backlog: tasks.filter((t) => t.status === 'Backlog').length,
+    Ready: tasks.filter((t) => t.status === 'Ready').length,
+    'In Progress': tasks.filter((t) => t.status === 'In Progress').length,
+    'In Review': tasks.filter((t) => t.status === 'In Review').length,
+    Done: doneTasks.length,
+  };
   const pendingLeaves = leaves.filter((l) => l.status === 'Pending');
+  const pendingCandidates = applicants.filter((a) =>
+    ['Application Received', 'Application Reviewed', 'Under Review', 'Pending'].includes(a.decision)
+  );
+  const upcomingMeetings = meetings.filter((m) => m.status === 'Scheduled');
   const topLeader = [...team].sort((a, b) => b.totalXp - a.totalXp)[0];
-  const isRestrictedRole = ['INTERN', 'ENGINEER'].includes(role.toUpperCase());
+  const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
+
+  const isRestrictedRole = ['INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase());
+  const canResolveBlockers = ['SUPER_ADMIN', 'CTO'].includes(role);
+  const canApproveLeaves = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
+  const canManageTasks = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
   const validRoutes = isRestrictedRole
-    ? ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves']
-    : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/talent'];
+    ? ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings']
+    : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings', '/app/talent', '/app/analytics'];
+
+  const myOpenTasks = userEmail
+    ? openTasks.filter(
+        (t) =>
+          t.assigneeEmail.toLowerCase() === userEmail ||
+          (userName && t.assignee.toLowerCase().includes(userName.toLowerCase()))
+      )
+    : [];
+
+  // Ground-truth metrics computed strictly server-side from live DB
+  const metrics: AgentMetric[] = isRestrictedRole
+    ? [
+        { label: 'My Open Quests', value: String(myOpenTasks.length), tone: myOpenTasks.length > 4 ? 'amber' : 'indigo' },
+        { label: 'Sprint Done', value: `${doneTasks.length}/${tasks.length}`, tone: 'emerald' },
+        { label: 'Blockers', value: String(activeBlockers.length + blockedTasks.length), tone: activeBlockers.length + blockedTasks.length > 0 ? 'rose' : 'emerald' },
+        { label: 'Scheduled Syncs', value: String(upcomingMeetings.length), tone: 'neutral' },
+      ]
+    : [
+        { label: 'Active Blockers', value: String(activeBlockers.length + blockedTasks.length), tone: activeBlockers.length + blockedTasks.length > 0 ? 'rose' : 'emerald' },
+        { label: 'Sprint Completion', value: `${completionPct}%`, tone: completionPct >= 50 ? 'emerald' : 'indigo' },
+        { label: 'Pending Leaves', value: String(pendingLeaves.length), tone: pendingLeaves.length > 0 ? 'amber' : 'neutral' },
+        { label: 'Talent Queue', value: String(pendingCandidates.length), tone: pendingCandidates.length > 0 ? 'indigo' : 'neutral' },
+      ];
+
+  const severity: 'critical' | 'attention' | 'healthy' =
+    activeBlockers.length > 0 || blockedTasks.some((t) => t.priority === 'P0 - Blocker')
+      ? 'critical'
+      : pendingLeaves.length > 0 || openTasks.length > 0
+      ? 'attention'
+      : 'healthy';
+
+  // Build authoritative executable actions filtered strictly by caller RBAC & query relevance
+  const proposedActions: AgentProposedAction[] = [];
+
+  if (canResolveBlockers && activeBlockers.length > 0) {
+    const b = activeBlockers[0];
+    proposedActions.push({
+      id: `act-unblock-${b.updateId}`,
+      type: 'acknowledge_blocker',
+      label: `Unblock ${b.internName} (${b.updateId})`,
+      description: `Post CTO resolution directive & mark standup escalation acknowledged.`,
+      impactNote: `Clears active P0 blocker "${b.blockers.slice(0, 65)}"`,
+      payload: {
+        updateId: b.updateId,
+        internName: b.internName,
+        feedback: `Unblocked by CTO via Sentinel Command Center: provisioned temporary API quota & approved local fallback harness so ${b.internName} can ship unblocked.`,
+      },
+    });
+  }
+
+  if (canApproveLeaves && pendingLeaves.length > 0) {
+    const lv = pendingLeaves[0];
+    proposedActions.push({
+      id: `act-leave-${lv.leaveId}`,
+      type: 'approve_leave',
+      label: `Approve Leave for ${lv.employeeName} (${lv.leaveId})`,
+      description: `Freeze standup streak & extend impacted quest deadlines for ${lv.daysCount} day(s).`,
+      impactNote: `${lv.leaveType} · ${lv.startDate} to ${lv.endDate}`,
+      payload: {
+        leaveId: lv.leaveId,
+        employeeName: lv.employeeName,
+      },
+    });
+  }
+
+  if (canManageTasks && blockedTasks.length > 0) {
+    const targetTask = blockedTasks[0];
+    const backupMember = [...team]
+      .filter((m) => m.email.toLowerCase() !== targetTask.assigneeEmail.toLowerCase() && (m.role === 'ENGINEER' || m.role === 'TEAM_LEAD'))
+      .sort((a, b) => b.deliveryReliability - a.deliveryReliability)[0];
+    if (backupMember) {
+      proposedActions.push({
+        id: `act-reassign-${targetTask.taskId}`,
+        type: 'reassign_task',
+        label: `Reassign ${targetTask.taskId} to ${backupMember.name.split(' ')[0]}`,
+        description: `Transfer stalled "${targetTask.title.slice(0, 48)}" (${targetTask.priority}) for faster unblock.`,
+        impactNote: `Owner ${targetTask.assignee} → ${backupMember.name} (${backupMember.deliveryReliability}% reliability)`,
+        payload: {
+          taskId: targetTask.taskId,
+          assignee: backupMember.name,
+          assigneeEmail: backupMember.email,
+        },
+      });
+    }
+  } else if (tasks.some((t) => t.status === 'In Review') && canManageTasks) {
+    const reviewTask = tasks.find((t) => t.status === 'In Review')!;
+    proposedActions.push({
+      id: `act-done-${reviewTask.taskId}`,
+      type: 'move_task',
+      label: `Approve & Complete ${reviewTask.taskId}`,
+      description: `Move "${reviewTask.title.slice(0, 48)}" from In Review to Done & award +${reviewTask.xpBounty} XP.`,
+      impactNote: `Rewards ${reviewTask.assignee} (+${reviewTask.xpBounty} XP)`,
+      payload: {
+        taskId: reviewTask.taskId,
+        status: 'Done',
+      },
+    });
+  }
+
+  const workspaceSnapshot = {
+    caller: { role, name: userName || role, currentRoute },
+    stageCounts,
+    completionPct,
+    activeBlockers: activeBlockers.map((b) => ({ id: b.updateId, name: b.internName, blockers: b.blockers })),
+    blockedTasks: blockedTasks.map((t) => ({ id: t.taskId, title: t.title, priority: t.priority, assignee: t.assignee, status: t.status, details: t.blockerDetails })),
+    inReviewTasks: tasks.filter((t) => t.status === 'In Review').map((t) => ({ id: t.taskId, title: t.title, assignee: t.assignee })),
+    myOpenTasks: myOpenTasks.slice(0, 6).map((t) => ({ id: t.taskId, title: t.title, priority: t.priority, status: t.status, deadline: t.deadline })),
+    pendingLeaves: pendingLeaves.map((l) => ({ id: l.leaveId, name: l.employeeName, type: l.leaveType, days: l.daysCount, dates: `${l.startDate} to ${l.endDate}` })),
+    pendingCandidates: pendingCandidates.map((c) => ({ id: c.appId, name: c.name, role: c.role })),
+    upcomingMeetings: upcomingMeetings.slice(0, 4).map((m) => ({ id: m.meetingId, title: m.title, scheduledAt: m.scheduledAt })),
+    teamLeaderboard: [...team]
+      .sort((a, b) => b.totalXp - a.totalXp)
+      .slice(0, 5)
+      .map((m) => ({ name: m.name, role: m.role, xp: m.totalXp, reliability: m.deliveryReliability, streak: m.streakDays })),
+  };
 
   const live = await AiService.generateJson<{
     title: string;
     summary: string;
-    highlights: string[];
+    insights?: AgentInsight[];
+    highlights?: string[];
+    followUps?: string[];
     recommendedRoute: string;
     recommendedLabel: string;
   }>(
-    `Role: ${role}\nQuery: ${userPrompt}\nLive Workspace Snapshot:\n${JSON.stringify({
-      activeBlockers: activeBlockers.map((b) => ({ id: b.updateId, name: b.internName, blockers: b.blockers })),
-      blockedTasks: blockedTasks.map((t) => ({ id: t.taskId, title: t.title, assignee: t.assignee, details: t.blockerDetails })),
-      openCount: openTasks.length,
-      doneCount: doneTasks.length,
-      pendingLeaves: pendingLeaves.map((l) => ({ id: l.leaveId, name: l.employeeName, days: l.daysCount })),
-      topLeader: topLeader
-        ? { name: topLeader.name, xp: topLeader.totalXp, level: topLeader.level }
-        : { name: 'Team Member', xp: 0, level: 1 },
-    })}`,
-    `You are the Questo Sentinel Agent. Return JSON with keys: title, summary, highlights (array of 3 concise bullets), recommendedRoute (MUST be an exact path from: ${validRoutes.map((r) => `"${r}"`).join(', ')}), recommendedLabel (2-4 word button text).`,
-    (d) => Boolean(d?.title && d?.summary && Array.isArray(d?.highlights))
+    `Role: ${role}\nPrevious Turns: ${JSON.stringify(history)}\nQuery: ${userPrompt}\nLive Workspace Telemetry:\n${JSON.stringify(workspaceSnapshot)}`,
+    [
+      'You are Questo Sentinel Agent — an executive operational command copilot for a modern engineering organization.',
+      'Be crisp, quantitative, and cite exact entity IDs (QST-..., LVE-..., EOD-..., APP-...) and names from the Live Workspace Telemetry.',
+      'Never invent tasks, users, or numbers not present in the snapshot.',
+      'Return valid JSON with exact keys:',
+      '- title: sharp 4-7 word executive heading',
+      '- summary: concise 2-3 sentence operational diagnosis referencing exact numbers and bottlenecks',
+      '- insights: array of 3-4 objects { tag: "BLOCKER" | "VELOCITY" | "CAPACITY" | "HIRING" | "MEETING" | "STREAK", text: string }',
+      '- followUps: array of 3 natural 4-7 word follow-up prompts tailored to this response',
+      `- recommendedRoute: exact path from [${validRoutes.map((r) => `"${r}"`).join(', ')}]`,
+      '- recommendedLabel: 2-4 word navigation CTA label',
+    ].join('\n'),
+    (d) => Boolean(d?.title && d?.summary && (Array.isArray(d?.insights) || Array.isArray(d?.highlights)))
   );
 
   if (live) {
     const safeRoute = validRoutes.includes(live.data.recommendedRoute) ? live.data.recommendedRoute : '/app/standups';
+    const insights: AgentInsight[] = Array.isArray(live.data.insights)
+      ? live.data.insights.filter((i) => i?.text)
+      : (live.data.highlights || []).map((text) => ({ tag: 'VELOCITY' as const, text }));
+    const highlights = insights.map((i) => i.text);
+    const followUps =
+      Array.isArray(live.data.followUps) && live.data.followUps.length > 0
+        ? live.data.followUps.slice(0, 3)
+        : ['Who should pick up blocked quests?', 'Summarize pending PTO coverage impact', 'Review top sprint deliverables'];
+
     return res.json({
       status: 'success',
       provider: live.provider,
-      ...live.data,
+      severity,
+      title: live.data.title,
+      summary: live.data.summary,
+      metrics,
+      insights,
+      highlights,
+      proposedActions,
+      followUps,
       recommendedRoute: safeRoute,
       recommendedLabel: live.data.recommendedLabel || 'Open Workspace',
     });
   }
 
   const p = userPrompt.toLowerCase();
-  if (p.includes('block') || p.includes('risk') || p.includes('stuck')) {
+  if (p.includes('block') || p.includes('risk') || p.includes('stuck') || p.includes('triage')) {
+    const insights: AgentInsight[] = [
+      ...activeBlockers.map((b) => ({ tag: 'BLOCKER' as const, text: `Standup ${b.updateId} (${b.internName}): ${b.blockers}` })),
+      ...blockedTasks.map((t) => ({ tag: 'BLOCKER' as const, text: `Quest ${t.taskId} (${t.assignee}, ${t.priority}): ${t.blockerDetails || t.title}` })),
+    ];
+    if (insights.length === 0) {
+      insights.push({ tag: 'VELOCITY', text: `Zero active standup or P0 blockers across ${openTasks.length} open quests.` });
+    }
     return res.json({
       status: 'success',
       provider: 'local-fallback',
+      severity,
       title: 'P0 Blocker & Risk Diagnosis',
       summary:
         activeBlockers.length > 0 || blockedTasks.length > 0
-          ? `Detected ${activeBlockers.length} unacknowledged standup blocker(s) and ${blockedTasks.length} blocked quest(s). Primary bottleneck: ${
+          ? `Detected ${activeBlockers.length} unacknowledged standup blocker(s) and ${blockedTasks.length} P0/blocked quest(s). Primary bottleneck: ${
               activeBlockers[0]?.internName || blockedTasks[0]?.assignee || 'Engineering'
             } — "${activeBlockers[0]?.blockers || blockedTasks[0]?.blockerDetails}".`
           : 'All systems clear — zero unacknowledged blockers across standups and tasks.',
-      highlights: [
-        ...activeBlockers.map((b) => `Standup ${b.updateId} (${b.internName}): ${b.blockers}`),
-        ...blockedTasks.map((t) => `Task ${t.taskId} (${t.assignee}): ${t.blockerDetails || t.title}`),
-      ],
+      metrics,
+      insights,
+      highlights: insights.map((i) => i.text),
+      proposedActions,
+      followUps: ['Which tasks are in review right now?', 'Check pending leaves & PTO', 'Who leads XP & reliability?'],
       recommendedRoute: '/app/standups',
       recommendedLabel: 'Open Blocker Desk',
     });
   }
 
-  if (p.includes('xp') || p.includes('team') || p.includes('leader')) {
+  if (p.includes('xp') || p.includes('velocity') || p.includes('stage') || p.includes('leader')) {
+    const insights: AgentInsight[] = [
+      { tag: 'VELOCITY', text: `Stage distribution: ${stageCounts.Backlog} Backlog, ${stageCounts.Ready} Ready, ${stageCounts['In Progress']} In Progress, ${stageCounts['In Review']} In Review, ${stageCounts.Done} Done.` },
+      ...team.slice(0, 3).map((m) => ({ tag: 'STREAK' as const, text: `${m.name} (${m.role}): ${m.totalXp.toLocaleString()} XP · ${m.deliveryReliability}% reliability · ${m.streakDays}d streak` })),
+    ];
     return res.json({
       status: 'success',
       provider: 'local-fallback',
-      title: 'Team Velocity & XP Leaderboard',
-      summary: `${topLeader?.name || 'Top contributor'} leads the organization with ${(topLeader?.totalXp ?? 0).toLocaleString()} XP (Level ${topLeader?.level ?? 1}, ${topLeader?.streakDays ?? 0}-day streak). Sprint completion stands at ${doneTasks.length}/${tasks.length} quests.`,
-      highlights: team.slice(0, 4).map((m) => `${m.name} (${m.role}): ${m.totalXp.toLocaleString()} XP · ${m.deliveryReliability}% reliability`),
-      recommendedRoute: '/app/team',
-      recommendedLabel: 'Inspect Team Directory',
+      severity,
+      title: 'Team Velocity & Stage Bottlenecks',
+      summary: `${topLeader?.name || 'Top contributor'} leads with ${(topLeader?.totalXp ?? 0).toLocaleString()} XP (Level ${topLeader?.level ?? 1}). Sprint completion is ${doneTasks.length}/${tasks.length} quests (${completionPct}%), with ${stageCounts['In Review']} awaiting PR review.`,
+      metrics,
+      insights,
+      highlights: insights.map((i) => i.text),
+      proposedActions,
+      followUps: ['Who is blocked right now?', 'Approve & rebalance pending leaves', 'Check hiring pipeline status'],
+      recommendedRoute: '/app/tasks',
+      recommendedLabel: 'Inspect Sprint Board',
     });
   }
 
   if (p.includes('leave') || p.includes('pto') || p.includes('capacity')) {
+    const insights: AgentInsight[] = leaves.slice(0, 4).map((l) => ({
+      tag: 'CAPACITY' as const,
+      text: `${l.leaveId} · ${l.employeeName} — ${l.leaveType} (${l.daysCount}d: ${l.startDate} to ${l.endDate}) [${l.status}]`,
+    }));
     return res.json({
       status: 'success',
       provider: 'local-fallback',
+      severity,
       title: 'Capacity & Leave Impact Summary',
       summary: `${pendingLeaves.length} pending leave request(s) awaiting review. ${
         pendingLeaves[0]
           ? `${pendingLeaves[0].employeeName} requested ${pendingLeaves[0].daysCount} days (${pendingLeaves[0].startDate} to ${pendingLeaves[0].endDate}).`
-          : 'No pending requests.'
+          : 'No pending leave requests in queue.'
       }`,
-      highlights: leaves.map((l) => `${l.employeeName} · ${l.leaveType} (${l.daysCount}d) — ${l.status}`),
+      metrics,
+      insights,
+      highlights: insights.map((i) => i.text),
+      proposedActions,
+      followUps: ['Who can cover open quests?', 'Summarize blockers and sprint velocity', 'Show upcoming scheduled meetings'],
       recommendedRoute: '/app/leaves',
       recommendedLabel: 'Review Leaves & PTO',
     });
   }
 
+  const defaultInsights: AgentInsight[] = [
+    { tag: 'BLOCKER', text: `${activeBlockers.length} standup escalation(s) and ${blockedTasks.length} P0/blocked quest(s) need attention.` },
+    { tag: 'VELOCITY', text: `${doneTasks.length} of ${tasks.length} quests completed (${completionPct}%), with ${stageCounts['In Review']} in PR review.` },
+    { tag: 'CAPACITY', text: `${pendingLeaves.length} pending leave request(s) · ${upcomingMeetings.length} upcoming scheduled meeting(s).` },
+    ...(!isRestrictedRole
+      ? [{ tag: 'HIRING' as const, text: `${pendingCandidates.length} candidate(s) in active Talent Pipeline review.` }]
+      : []),
+  ];
+
   return res.json({
     status: 'success',
     provider: 'local-fallback',
+    severity,
     title: 'Questo Sentinel Executive Brief',
-    summary: `Workspace snapshot: ${eods.length} standups logged, ${openTasks.length} active quests (${blockedTasks.length} blocked), ${doneTasks.length} completed, and ${pendingLeaves.length} pending leave request(s).`,
-    highlights: [
-      `Active Blockers: ${activeBlockers.length} standup escalation(s)`,
-      `Top Reliability: ${topLeader?.name || 'Team Member'} (${topLeader?.deliveryReliability ?? 100}%)`,
-      `Pending Reviews: ${applicants.filter((a) => a.decision === 'Pending').length} candidate(s) in Talent Pipeline`,
-    ],
+    summary: `Live workspace pulse across ${eods.length} standup(s), ${tasks.length} quest(s) (${completionPct}% done), ${pendingLeaves.length} pending leave(s), and ${pendingCandidates.length} active candidate(s).`,
+    metrics,
+    insights: defaultInsights,
+    highlights: defaultInsights.map((i) => i.text),
+    proposedActions,
+    followUps: ['Who is blocked right now?', 'Approve & rebalance pending leaves', 'Check hiring pipeline status'],
     recommendedRoute: '/app/tasks',
     recommendedLabel: 'Open Tasks & Quests',
   });
+});
+
+aiRouter.post('/agent/execute', async (req, res) => {
+  const { actionType, role, payload } = req.body || {};
+  const actorRole = String(role || '').toUpperCase();
+  const actorEmail = String(req.body?.actorEmail || 'sentinel-copilot@questo.app');
+
+  if (actionType === 'acknowledge_blocker') {
+    if (!['SUPER_ADMIN', 'CTO'].includes(actorRole)) {
+      return res.status(403).json({ status: 'error', message: 'CTO or Super Admin clearance required to post blocker directives.' });
+    }
+    const updateId = String(payload?.updateId || '');
+    const feedback = String(payload?.feedback || 'Acknowledged and unblocked via Sentinel Copilot.');
+    const updated = await DataService.acknowledgeEod(updateId, feedback);
+    if (!updated) return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found.` });
+    return res.json({
+      status: 'success',
+      actionType,
+      message: `Unblocked ${updated.internName} (${updateId}) and logged CTO directive.`,
+      executedAt: new Date().toISOString(),
+    });
+  }
+
+  if (actionType === 'approve_leave') {
+    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+      return res.status(403).json({ status: 'error', message: 'Leadership clearance required to approve leave requests.' });
+    }
+    const leaveId = String(payload?.leaveId || '');
+    const updated = await DataService.updateLeaveStatus(leaveId, 'Approved', actorEmail);
+    if (!updated) return res.status(404).json({ status: 'error', message: `Leave ${leaveId} not found.` });
+    return res.json({
+      status: 'success',
+      actionType,
+      message: `Approved ${updated.employeeName}'s leave (${leaveId}) with automatic streak protection.`,
+      executedAt: new Date().toISOString(),
+    });
+  }
+
+  if (actionType === 'reassign_task') {
+    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+      return res.status(403).json({ status: 'error', message: 'Leadership or Team Lead clearance required to reassign quests.' });
+    }
+    const taskId = String(payload?.taskId || '');
+    const assignee = String(payload?.assignee || '');
+    const assigneeEmail = String(payload?.assigneeEmail || '');
+    const tasks = await DataService.getTasks();
+    const task = tasks.find((t) => t.taskId === taskId);
+    if (!task) return res.status(404).json({ status: 'error', message: `Quest ${taskId} not found.` });
+    await DataService.upsertTask({ ...task, assignee, assigneeEmail });
+    return res.json({
+      status: 'success',
+      actionType,
+      message: `Reassigned ${taskId} to ${assignee}.`,
+      executedAt: new Date().toISOString(),
+    });
+  }
+
+  if (actionType === 'move_task') {
+    const taskId = String(payload?.taskId || '');
+    const status = String(payload?.status || 'Done') as any;
+    const result = await DataService.updateTaskStatus(taskId, status);
+    if (!result.task) return res.status(404).json({ status: 'error', message: `Quest ${taskId} not found.` });
+    return res.json({
+      status: 'success',
+      actionType,
+      message: `Moved ${taskId} to ${status}${result.xpAwarded ? ` (+${result.xpAwarded} XP awarded)` : ''}.`,
+      executedAt: new Date().toISOString(),
+    });
+  }
+
+  return res.status(400).json({ status: 'error', message: 'Unsupported Sentinel actionType.' });
 });
 
 /* ─── 3. Standup Triage & Drafted CTO Directive ────────────── */
@@ -339,6 +623,9 @@ aiRouter.post('/talent/screen', async (req, res) => {
     hireBar?: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Hold / Probe Deeper';
     recommendation: string;
     summary: string;
+    keyPoints?: string[];
+    critique?: string[];
+    conclusion?: string;
     competencies?: CompetencyScore[];
     strengths: string[];
     risks?: string[];
@@ -347,12 +634,16 @@ aiRouter.post('/talent/screen', async (req, res) => {
   }>(
     `Candidate: ${name || 'Applicant'}\nTarget Role: ${role || 'Engineering'}\nStated Skills: ${skills || 'Not listed'}\nRecruiter / Resume Highlights: ${candidateSummary || 'None provided'}`,
     [
-      'You are a Fortune 500 Principal Engineer and Bar-Raiser interviewer on a Hiring Committee.',
+      'You are a candid Fortune 500 Principal Engineer and Bar-Raiser interviewer on a Hiring Committee conducting a pre-interview profile/resume screen.',
+      'Be thorough, specific, and constructively critical based on what IS and IS NOT proven in the profile — do NOT claim an interview already took place, and do NOT inflate praise.',
       'Return valid JSON with exact keys:',
       '- fitScore: integer 0-100',
       '- hireBar: one of "Strong Hire", "Hire", "Lean Hire", "Hold / Probe Deeper"',
       '- recommendation: concise executive decision headline (max 7 words)',
-      '- summary: concise 2-sentence committee calibration brief referencing real signals and gaps',
+      '- summary: detailed 3-sentence technical calibration overview evaluating real alignment, scale maturity, and role expectations',
+      '- keyPoints: array of 3-4 sharp bullet takeaways covering stack fit, delivery signal, onboarding speed, and estimated level',
+      '- critique: array of 3 honest, critical bullets exposing missing production proof, shallow buzzword risk, architectural blind spots, or seniority gaps',
+      '- conclusion: decisive 2-sentence final Hiring Committee conclusion stating advance/hold/leveling guidance and the exact bar that must be cleared next',
       '- competencies: array of exactly 4 objects { dimension, score (0-100), rationale (short 1-line) } covering "Technical Depth", "Systems & Scale", "Role Alignment", "Ownership Signal"',
       '- strengths: array of 3 concise evidence-backed strings',
       '- risks: array of 2 concise probe/gap strings interviewers should verify',
@@ -393,6 +684,22 @@ aiRouter.post('/talent/screen', async (req, res) => {
         ? 'Lean Hire'
         : 'Hold / Probe Deeper');
 
+    const keyPoints =
+      Array.isArray(live.data.keyPoints) && live.data.keyPoints.length > 0
+        ? live.data.keyPoints
+        : Array.isArray(live.data.strengths)
+        ? live.data.strengths
+        : [];
+    const critique =
+      Array.isArray(live.data.critique) && live.data.critique.length > 0
+        ? live.data.critique
+        : Array.isArray(live.data.risks)
+        ? live.data.risks
+        : [];
+    const conclusion =
+      live.data.conclusion ||
+      `${hireBar}: ${live.data.recommendation}. Require concrete production architecture walkthroughs and failure-mode debugging evidence before advancing.`;
+
     return res.json({
       status: 'success',
       provider: live.provider,
@@ -400,6 +707,9 @@ aiRouter.post('/talent/screen', async (req, res) => {
       hireBar,
       recommendation: live.data.recommendation,
       summary: live.data.summary,
+      keyPoints,
+      critique,
+      conclusion,
       competencies: Array.isArray(live.data.competencies) ? live.data.competencies : [],
       strengths: Array.isArray(live.data.strengths) ? live.data.strengths : [],
       risks: Array.isArray(live.data.risks) ? live.data.risks : [],
@@ -445,7 +755,18 @@ aiRouter.post('/talent/screen', async (req, res) => {
     fitScore,
     hireBar,
     recommendation: fitScore >= 85 ? 'Fast-Track to Onsite Loop' : 'Proceed to Technical Screen',
-    summary: `Candidate demonstrates ${skillsList.length} relevant competencies for ${role || 'core engineering'}, anchored by ${topSkills.join(', ') || 'full-stack fundamentals'}. Interviewers should validate production scale depth and architectural ownership.`,
+    summary: `Candidate demonstrates ${skillsList.length} relevant competencies for ${role || 'core engineering'}, anchored by ${topSkills.join(', ') || 'full-stack fundamentals'}. However, listed tools alone do not confirm large-scale production ownership or operational debugging maturity. Interviewers must test depth beyond tutorial-level usage before extending an offer.`,
+    keyPoints: [
+      `Core stack overlap across ${topSkills.join(', ') || 'application engineering'} supports fast initial onboarding.`,
+      `Profile signals ${skillsList.length || 1} stated tooling areas suited to cross-functional execution.`,
+      candidateSummary ? 'Sourcing notes highlight positive delivery momentum worth validating in live code.' : 'Minimal sourcing context attached; live technical screen carries full calibration weight.',
+    ],
+    critique: [
+      `No quantified scale metrics (QPS, p95 latency, error budgets) are visible yet for ${topSkills[0] || 'primary stack'}.`,
+      `Observability, incident post-mortems, and rollback discipline remain unverified on paper.`,
+      'Broad skill tags risk surface-level familiarity unless tested via concrete failure scenarios.',
+    ],
+    conclusion: `${hireBar}: Advance to a focused 45-minute technical deep dive rather than fast-tracking. Candidate should only clear committee if they demonstrate hands-on bottleneck diagnosis and clear architectural trade-offs.`,
     competencies: [
       {
         dimension: 'Technical Depth',
@@ -483,56 +804,122 @@ aiRouter.post('/talent/screen', async (req, res) => {
 });
 
 /* ─── 6. Capacity-Aware Leave Impact Advisor ───────────────── */
-aiRouter.post('/leaves/impact', async (req, res) => {
-  const { employeeEmail, employeeName, daysCount } = req.body || {};
-  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(), DataService.getTeam()]);
-  const openTasks = allTasks.filter(
-    (t) =>
-      t.status !== 'Done' &&
-      ((employeeEmail && t.assigneeEmail.toLowerCase() === String(employeeEmail).toLowerCase()) ||
-        (employeeName && t.assignee.toLowerCase().includes(String(employeeName).toLowerCase())))
-  );
+const PRIORITY_RANK: Record<string, number> = {
+  'P0 - Blocker': 0,
+  'P1 - High': 1,
+  'P2 - Medium': 2,
+  'P3 - Low': 3,
+};
 
-  const backupEngineer = allTeam.find(
-    (m) =>
-      m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
-      (m.role === 'ENGINEER' || m.role === 'INTERN')
-  );
-
-  const live = await AiService.generateJson<{
+const leaveImpactCache = new Map<
+  string,
+  {
+    provider: string;
     riskLevel: 'High' | 'Medium' | 'Low';
     recommendation: string;
     impactedTasks: Array<{ taskId: string; title: string; priority: string; status: string }>;
+  }
+>();
+
+aiRouter.post('/leaves/impact', async (req, res) => {
+  const { employeeEmail, employeeName, daysCount } = req.body || {};
+  const leaveDays = Math.max(1, Number(daysCount || 1));
+  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(), DataService.getTeam()]);
+
+  const openTasks = allTasks
+    .filter(
+      (t) =>
+        t.status !== 'Done' &&
+        ((employeeEmail && t.assigneeEmail.toLowerCase() === String(employeeEmail).toLowerCase()) ||
+          (employeeName && t.assignee.toLowerCase().includes(String(employeeName).toLowerCase())))
+    )
+    .sort((a, b) => {
+      const rankDiff = (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+      return rankDiff !== 0 ? rankDiff : a.taskId.localeCompare(b.taskId);
+    });
+
+  const backupCandidates = allTeam
+    .filter(
+      (m) =>
+        m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
+        (m.role === 'ENGINEER' || m.role === 'INTERN')
+    )
+    .sort((a, b) => a.email.localeCompare(b.email));
+  const backupEngineer = backupCandidates[0];
+
+  const authoritativeTasks = openTasks.map((t) => ({
+    taskId: t.taskId,
+    title: t.title,
+    priority: t.priority,
+    status: t.status,
+  }));
+
+  const hasP0 = openTasks.some((t) => t.priority.includes('P0'));
+  const p1Count = openTasks.filter((t) => t.priority.includes('P1')).length;
+  const riskLevel: 'High' | 'Medium' | 'Low' =
+    hasP0 || p1Count >= 2 ? 'High' : openTasks.length > 0 ? 'Medium' : 'Low';
+
+  const fingerprint = [
+    String(employeeEmail || employeeName || '').toLowerCase(),
+    String(leaveDays),
+    backupEngineer?.email.toLowerCase() || 'team-lead',
+    riskLevel,
+    ...openTasks.map((t) => `${t.taskId}:${t.status}:${t.priority}:${t.deadline}`),
+  ].join('|');
+
+  const cached = leaveImpactCache.get(fingerprint);
+  if (cached) {
+    return res.json({ status: 'success', ...cached });
+  }
+
+  if (openTasks.length === 0) {
+    const emptyPayload = {
+      provider: 'deterministic-rules',
+      riskLevel: 'Low' as const,
+      recommendation: `Zero open tasks assigned to ${employeeName || 'this team member'} — safe to approve and freeze streak immediately.`,
+      impactedTasks: [],
+    };
+    leaveImpactCache.set(fingerprint, emptyPayload);
+    return res.json({ status: 'success', ...emptyPayload });
+  }
+
+  const live = await AiService.generateJson<{
+    recommendation: string;
   }>(
-    `Employee: ${employeeName} (${employeeEmail}), Days: ${daysCount}\nOpen Tasks: ${JSON.stringify(openTasks)}\nBackup Candidate: ${backupEngineer?.name || 'Team Lead'}`,
-    'You are an engineering operations advisor. Return JSON with keys: riskLevel ("High" | "Medium" | "Low"), recommendation (1-2 sentences naming specific tasks and reassignment or deadline shift), impactedTasks (array of {taskId, title, priority, status}).',
+    `Employee: ${employeeName} (${employeeEmail}), Approved Leave Window: ${leaveDays} day(s)\nOpen Tasks (sorted by priority): ${JSON.stringify(openTasks)}\nPrimary Backup Owner: ${backupEngineer?.name || 'Team Lead'}`,
+    `You are a deterministic engineering operations advisor. Return JSON with key: recommendation (1-2 concise sentences referencing exact P0/P1 task IDs to reassign to ${backupEngineer?.name || 'Team Lead'} and extending remaining tasks cleanly by +${leaveDays} day(s) to match the leave duration). Do NOT invent arbitrary durations like 1 week or 3-5 days.`,
     (d) => Boolean(d?.recommendation)
   );
 
   if (live) {
-    return res.json({ status: 'success', provider: live.provider, ...live.data });
+    const payload = {
+      provider: live.provider,
+      riskLevel,
+      recommendation: live.data.recommendation,
+      impactedTasks: authoritativeTasks,
+    };
+    leaveImpactCache.set(fingerprint, payload);
+    return res.json({ status: 'success', ...payload });
   }
 
-  const hasUrgent = openTasks.some((t) => t.priority.includes('P0') || t.priority.includes('P1'));
-  const riskLevel = hasUrgent ? 'High' : openTasks.length > 0 ? 'Medium' : 'Low';
-  const recommendation =
-    openTasks.length > 0
-      ? `${employeeName} owns ${openTasks.length} open task(s) (${openTasks.map((t) => t.taskId).join(', ')}). Recommend reassigning ${openTasks[0].taskId} to ${
-          backupEngineer?.name || 'Priya Patel'
-        } or shifting non-critical deadlines by +${Number(daysCount || 1)} day(s).`
-      : `Zero open tasks impacted — safe to approve and freeze ${employeeName}'s streak immediately.`;
+  const recommendation = `${employeeName} owns ${openTasks.length} open task(s) (${openTasks
+    .slice(0, 3)
+    .map((t) => t.taskId)
+    .join(', ')}${openTasks.length > 3 ? `, +${openTasks.length - 3} more` : ''}). Recommend reassigning ${openTasks[0].taskId} to ${
+    backupEngineer?.name || 'Priya Patel'
+  } and shifting non-critical deadlines by +${leaveDays} day(s).`;
 
-  res.json({
-    status: 'success',
+  const fallbackPayload = {
     provider: 'local-fallback',
     riskLevel,
     recommendation,
-    impactedTasks: openTasks.map((t) => ({
-      taskId: t.taskId,
-      title: t.title,
-      priority: t.priority,
-      status: t.status,
-    })),
+    impactedTasks: authoritativeTasks,
+  };
+  leaveImpactCache.set(fingerprint, fallbackPayload);
+
+  res.json({
+    status: 'success',
+    ...fallbackPayload,
   });
 });
 

@@ -5,19 +5,20 @@
  * Dynamic Role-Based Access Control (RBAC) navigation.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ClipboardList, ListChecks, Map as MapIcon,
   Users, UserPlus, CalendarOff, Video, BarChart3, Settings,
   LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
   PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
-  Server, CheckCircle2, BellRing, ChevronsUpDown
+  Server, CheckCircle2, BellRing, ChevronsUpDown,
+  Loader2, Copy, RotateCcw, Play, ArrowRight
 } from 'lucide-react';
 import { useAuth, DevAccount } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
-import { ApiService, AgentResponse } from '../services/api';
+import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
 import { Logo } from '../components/ui/Logo';
 import { PERMISSIONS } from '../lib/permissions';
 
@@ -37,7 +38,7 @@ interface SidebarSection {
 export const DashboardLayout: React.FC = () => {
   const { user, logout, devAccounts, loginAsDevUser } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
-  const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification } = useNotifications();
+  const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -49,15 +50,102 @@ export const DashboardLayout: React.FC = () => {
   const [agentPrompt, setAgentPrompt] = useState('');
   const [agentLoading, setAgentLoading] = useState(false);
   const [agentResult, setAgentResult] = useState<AgentResponse | null>(null);
+  const [agentHistory, setAgentHistory] = useState<Array<{ prompt: string; result: AgentResponse }>>([]);
+  const [executingActionId, setExecutingActionId] = useState<string | null>(null);
+  const [executedActions, setExecutedActions] = useState<Record<string, string>>({});
+  const [agentCopied, setAgentCopied] = useState(false);
 
-  const handleRunAgent = async (promptText: string) => {
-    if (!promptText.trim()) return;
-    setAgentPrompt(promptText);
+  const handleRunAgent = async (promptText: string, clearHistory = false) => {
+    const clean = promptText.trim();
+    if (!clean) return;
+    setAgentPrompt(clean);
     setAgentLoading(true);
-    const res = await ApiService.runAgentPrompt(promptText, user?.role);
-    setAgentResult(res);
-    setAgentLoading(false);
+    try {
+      const priorHistory = clearHistory
+        ? []
+        : agentHistory.slice(-3).map((h) => ({
+            prompt: h.prompt,
+            title: h.result.title,
+            summary: h.result.summary,
+          }));
+      const res = await ApiService.runAgentPrompt(clean, {
+        role: user?.role,
+        userName: user?.name,
+        userEmail: user?.email,
+        currentRoute: location.pathname,
+        history: priorHistory,
+      });
+      setAgentResult(res);
+      setAgentHistory((prev) => (clearHistory ? [{ prompt: clean, result: res }] : [...prev, { prompt: clean, result: res }]));
+    } finally {
+      setAgentLoading(false);
+    }
   };
+
+  const handleExecuteAgentAction = async (action: AgentProposedAction) => {
+    setExecutingActionId(action.id);
+    try {
+      const result = await ApiService.executeAgentAction({
+        actionType: action.type,
+        role: user?.role,
+        actorEmail: user?.email,
+        payload: action.payload,
+      });
+      setExecutedActions((prev) => ({ ...prev, [action.id]: result.message }));
+      addNotification({
+        title: `⚡ Sentinel Executed: ${action.label}`,
+        message: result.message,
+        type: action.type === 'approve_leave' ? 'leave' : action.type === 'acknowledge_blocker' ? 'blocker' : 'quest',
+        actionUrl:
+          action.type === 'approve_leave'
+            ? '/app/leaves'
+            : action.type === 'acknowledge_blocker'
+            ? '/app/standups'
+            : '/app/tasks',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: user?.email ? [user.email] : undefined,
+      });
+      // Refresh active brief so metrics reflect the mutation immediately
+      if (agentPrompt.trim()) {
+        const refreshed = await ApiService.runAgentPrompt(agentPrompt.trim(), {
+          role: user?.role,
+          userName: user?.name,
+          userEmail: user?.email,
+          currentRoute: location.pathname,
+        });
+        setAgentResult(refreshed);
+      }
+    } catch (err) {
+      setExecutedActions((prev) => ({
+        ...prev,
+        [action.id]: `Error: ${err instanceof Error ? err.message : 'Action failed'}`,
+      }));
+    } finally {
+      setExecutingActionId(null);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setAgentOpen((prev) => {
+          const next = !prev;
+          if (next && !agentResult) {
+            const defaultPrompt = ['INTERN', 'ENGINEER'].includes(user?.role || '')
+              ? 'Prioritize my open quests today'
+              : 'Triage blockers & draft unblocking actions';
+            void handleRunAgent(defaultPrompt, true);
+          }
+          return next;
+        });
+      } else if (e.key === 'Escape' && agentOpen) {
+        setAgentOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [agentOpen, agentResult, user?.role]);
 
   const handleLogout = () => {
     logout();
@@ -70,6 +158,8 @@ export const DashboardLayout: React.FC = () => {
     setUserMenuOpen(false);
     setMobileMenuOpen(false);
     setAgentResult(null);
+    setAgentHistory([]);
+    setExecutedActions({});
 
     const p = location.pathname;
     if (
@@ -534,17 +624,25 @@ export const DashboardLayout: React.FC = () => {
               )}
             </div>
 
-            {/* Quick Agent Action */}
+            {/* Quick Agent Action (Cmd+K) */}
             <button
               type="button"
               onClick={() => {
                 setAgentOpen(true);
-                if (!agentResult) handleRunAgent('Summarize blockers and sprint velocity');
+                if (!agentResult) {
+                  const defaultPrompt = ['INTERN', 'ENGINEER'].includes(user?.role || '')
+                    ? 'Prioritize my open quests today'
+                    : 'Triage blockers & draft unblocking actions';
+                  void handleRunAgent(defaultPrompt, true);
+                }
               }}
-              className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors cursor-pointer"
+              className="hidden sm:flex items-center gap-2 pl-3 pr-2.5 h-8 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold transition-all shadow-xs cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              Agent Action
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400 dark:text-indigo-600" />
+              <span>Agent Action</span>
+              <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-white/15 dark:bg-zinc-900/10 text-[10px] font-mono opacity-80">
+                ⌘K
+              </kbd>
             </button>
           </div>
         </header>
@@ -650,107 +748,395 @@ export const DashboardLayout: React.FC = () => {
         </div>
       )}
 
-      {/* Sentinel Agent Copilot Modal */}
-      {agentOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs" onClick={() => setAgentOpen(false)}>
-          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">Questo Sentinel Agent</h3>
-                  <p className="text-[11px] text-zinc-400">Live workspace telemetry & executive brief</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAgentOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Sentinel Agent Command & Execution Center */}
+      {agentOpen && (() => {
+        const isContributor = ['INTERN', 'ENGINEER'].includes(user?.role || '');
+        const presets = isContributor
+          ? [
+              'Prioritize my open quests today',
+              'Summarize blockers & sprint velocity',
+              'Check my leave & PTO status',
+              'Review upcoming scheduled meetings',
+            ]
+          : [
+              'Triage blockers & draft unblocking actions',
+              'Sprint velocity & stage bottlenecks',
+              'Approve & rebalance pending leaves',
+              'Executive workspace & hiring brief',
+            ];
 
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                'Who is blocked right now?',
-                'Show XP & team velocity',
-                'Check pending leaves & PTO',
-                'Executive workspace brief',
-              ].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => handleRunAgent(preset)}
-                  className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:text-indigo-600 transition-colors cursor-pointer"
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
+        const metricToneMap = {
+          neutral: 'bg-zinc-100/80 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border-zinc-200/80 dark:border-zinc-800',
+          indigo: 'bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-800 dark:text-indigo-200 border-indigo-200/70 dark:border-indigo-500/20',
+          emerald: 'bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 border-emerald-200/70 dark:border-emerald-500/20',
+          amber: 'bg-amber-50/70 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 border-amber-200/70 dark:border-amber-500/20',
+          rose: 'bg-rose-50/70 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200 border-rose-200/70 dark:border-rose-500/20',
+        };
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleRunAgent(agentPrompt);
-              }}
-              className="flex gap-2"
+        const insightTagStyles: Record<string, string> = {
+          BLOCKER: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+          VELOCITY: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
+          CAPACITY: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+          HIRING: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+          MEETING: 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+          STREAK: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
+        };
+
+        const copyBrief = async () => {
+          if (!agentResult) return;
+          const lines = [
+            `# ${agentResult.title}`,
+            agentResult.summary,
+            '',
+            ...(agentResult.insights?.map((i) => `- [${i.tag}] ${i.text}`) || agentResult.highlights.map((h) => `- ${h}`)),
+          ].join('\n');
+          try {
+            await navigator.clipboard.writeText(lines);
+            setAgentCopied(true);
+            setTimeout(() => setAgentCopied(false), 1800);
+          } catch {
+            // Clipboard unavailable
+          }
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-sm overflow-y-auto"
+            onClick={() => setAgentOpen(false)}
+          >
+            <div
+              className="bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl max-w-3xl w-full flex flex-col max-h-[90vh] overflow-hidden shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] animate-in fade-in zoom-in-95 duration-150 my-auto"
+              onClick={(e) => e.stopPropagation()}
             >
-              <input
-                type="text"
-                value={agentPrompt}
-                onChange={(e) => setAgentPrompt(e.target.value)}
-                placeholder="Ask Sentinel about blockers, XP, leaves, or tasks..."
-                className="flex-1 px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <button
-                type="submit"
-                disabled={agentLoading}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-              >
-                {agentLoading ? 'Thinking...' : 'Run'}
-              </button>
-            </form>
-
-            {agentResult && (
-              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 space-y-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-bold text-zinc-950 dark:text-white">{agentResult.title}</div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
-                    agentResult.provider && agentResult.provider !== 'local-fallback'
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
-                  }`}>
-                    {agentResult.provider && agentResult.provider !== 'local-fallback' ? `Live: ${agentResult.provider}` : 'Telemetry Engine'}
-                  </span>
+              {/* Command Bar Header */}
+              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-zinc-900">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
+                        Questo Sentinel Command Center
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                        {user?.role} · {user?.name?.split(' ')[0]}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 truncate">
+                      Real-time workspace diagnosis, RBAC-gated operations & multi-turn copilot · ⌘K
+                    </p>
+                  </div>
                 </div>
-                <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">{agentResult.summary}</p>
-                {agentResult.highlights.length > 0 && (
-                  <ul className="space-y-1 text-[11px] text-zinc-500 dark:text-zinc-400 list-disc list-inside">
-                    {agentResult.highlights.map((h, i) => (
-                      <li key={i}>{h}</li>
-                    ))}
-                  </ul>
-                )}
-                <div className="pt-2 border-t border-zinc-200/60 dark:border-zinc-800 flex justify-end">
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {agentHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAgentHistory([]);
+                        setAgentResult(null);
+                        setAgentPrompt('');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                      title="Clear conversation session"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span className="hidden sm:inline">Reset</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      navigate(agentResult.recommendedRoute);
-                      setAgentOpen(false);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
+                    onClick={() => setAgentOpen(false)}
+                    className="p-2 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    aria-label="Close Sentinel Agent"
                   >
-                    {agentResult.recommendedLabel} →
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            )}
+
+              {/* Search / Command Input + Role Presets */}
+              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 space-y-3 bg-[#FAFAFB] dark:bg-zinc-950/50 shrink-0">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleRunAgent(agentPrompt);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={agentPrompt}
+                      onChange={(e) => setAgentPrompt(e.target.value)}
+                      placeholder="Ask Sentinel to diagnose blockers, check PTO impact, or propose actions..."
+                      className="w-full h-10 pl-10 pr-4 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={agentLoading || !agentPrompt.trim()}
+                    className="h-10 px-5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0 transition-all"
+                  >
+                    {agentLoading ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Analyzing</span>
+                      </>
+                    ) : (
+                      <span>Run Command</span>
+                    )}
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {presets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => void handleRunAgent(preset)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                        agentPrompt === preset
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-indigo-300 hover:text-indigo-600 dark:hover:text-indigo-400'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Scrollable Intelligence Workspace */}
+              <div className="flex-1 overflow-y-auto p-6 space-y-5 bg-white dark:bg-zinc-900">
+                {/* Session Breadcrumb History */}
+                {agentHistory.length > 1 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 shrink-0 mr-1">
+                      History:
+                    </span>
+                    {agentHistory.map((item, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setAgentPrompt(item.prompt);
+                          setAgentResult(item.result);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 transition-colors cursor-pointer ${
+                          agentResult?.title === item.result.title && agentPrompt === item.prompt
+                            ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {item.prompt.slice(0, 28)}{item.prompt.length > 28 ? '…' : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {agentLoading && !agentResult ? (
+                  <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                    <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
+                    <p className="text-xs font-medium text-zinc-500">Aggregating live tasks, standups, PTO & talent telemetry...</p>
+                  </div>
+                ) : agentResult ? (
+                  <div className="space-y-5">
+                    {/* Live Metrics Pulse Strip */}
+                    {agentResult.metrics && agentResult.metrics.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {agentResult.metrics.map((m) => (
+                          <div
+                            key={m.label}
+                            className={`px-3.5 py-2.5 rounded-2xl border ${metricToneMap[m.tone] || metricToneMap.neutral}`}
+                          >
+                            <span className="block text-[10px] font-medium opacity-75">{m.label}</span>
+                            <span className="text-lg font-semibold tracking-tight tabular-nums">{m.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Primary Executive Diagnosis Card */}
+                    <div className="p-5 rounded-2xl bg-[#FAFAFB] dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {agentResult.severity && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
+                                agentResult.severity === 'critical'
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                                  : agentResult.severity === 'attention'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  agentResult.severity === 'critical'
+                                    ? 'bg-rose-500'
+                                    : agentResult.severity === 'attention'
+                                    ? 'bg-amber-500'
+                                    : 'bg-emerald-500'
+                                }`}
+                              />
+                              {agentResult.severity}
+                            </span>
+                          )}
+                          <h4 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">
+                            {agentResult.title}
+                          </h4>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
+                              agentResult.provider && agentResult.provider !== 'local-fallback'
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
+                            }`}
+                          >
+                            {agentResult.provider && agentResult.provider !== 'local-fallback'
+                              ? `Live: ${agentResult.provider}`
+                              : 'Telemetry Engine'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyBrief()}
+                            className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-white dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                            title="Copy brief as Markdown"
+                          >
+                            {agentCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                        {agentResult.summary}
+                      </p>
+
+                      {/* Tagged Structured Insights */}
+                      <div className="space-y-2 pt-1">
+                        {(agentResult.insights && agentResult.insights.length > 0
+                          ? agentResult.insights
+                          : agentResult.highlights.map((text) => ({ tag: 'VELOCITY' as const, text }))
+                        ).map((insight, idx) => (
+                          <div key={idx} className="flex items-start gap-2.5 text-xs">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider shrink-0 mt-0.5 ${
+                                insightTagStyles[insight.tag] || insightTagStyles.VELOCITY
+                              }`}
+                            >
+                              {insight.tag}
+                            </span>
+                            <span className="text-zinc-600 dark:text-zinc-300 leading-snug">{insight.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* One-Click Executable Operational Actions (Human-in-the-Loop) */}
+                    {agentResult.proposedActions && agentResult.proposedActions.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                            <Zap className="w-3 h-3 text-indigo-500" />
+                            Executable Operations (1-Click Apply)
+                          </span>
+                          <span className="text-[10px] text-zinc-400">Protected by {user?.role} RBAC</span>
+                        </div>
+                        <div className="space-y-2">
+                          {agentResult.proposedActions.map((action) => {
+                            const statusMsg = executedActions[action.id];
+                            const isRunning = executingActionId === action.id;
+                            const isDone = Boolean(statusMsg && !statusMsg.startsWith('Error:'));
+                            return (
+                              <div
+                                key={action.id}
+                                className="p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                                    {action.label}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                                    {action.description}
+                                  </p>
+                                  <p className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                                    {statusMsg || action.impactNote}
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={isRunning || isDone}
+                                  onClick={() => void handleExecuteAgentAction(action)}
+                                  className={`px-3.5 py-2 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
+                                    isDone
+                                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 cursor-default'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs disabled:opacity-50'
+                                  }`}
+                                >
+                                  {isRunning ? (
+                                    <>
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      <span>Applying...</span>
+                                    </>
+                                  ) : isDone ? (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Executed</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="w-3 h-3 fill-current" />
+                                      <span>Execute</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Follow-Ups + Deep Link Footer */}
+                    <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {agentResult.followUps?.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => void handleRunAgent(q)}
+                            className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/15 text-[11px] font-medium text-zinc-600 hover:text-indigo-600 dark:text-zinc-300 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+                          >
+                            ↳ {q}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate(agentResult.recommendedRoute);
+                          setAgentOpen(false);
+                        }}
+                        className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer self-end sm:self-auto"
+                      >
+                        <span>{agentResult.recommendedLabel}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
     </div>
   );
