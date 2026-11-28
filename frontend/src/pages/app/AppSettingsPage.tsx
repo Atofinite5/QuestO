@@ -328,7 +328,18 @@ export const AppSettingsPage: React.FC = () => {
     setTestResult(res);
   };
 
-  const connectedCount = connectors.filter((c) => c.enabled).length;
+  const handleTestSlack = async () => {
+    setIsTesting(true);
+    setTestResult(null);
+    const res = await ApiService.testSlackAlert();
+    setIsTesting(false);
+    setTestResult({
+      success: Boolean(res?.slack?.sent),
+      message: res?.slack?.sent
+        ? `Test Slack alert sent via ${res.slack.via || 'webhook'} ✓`
+        : `Slack test failed: ${res?.slack?.reason || 'Set SLACK_WEBHOOK_URL in backend/.env'}`,
+    });
+  };
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
@@ -573,27 +584,57 @@ export const AppSettingsPage: React.FC = () => {
           </button>
         </div>
 
-        {showGatewayAdvanced && (
-          <form onSubmit={handleSave} className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5 text-[11px]">
-                <span className={`px-2.5 py-1 rounded-lg ${health?.integrations.supabaseConnected ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}`}>
-                  Supabase: {health?.integrations.supabaseConnected ? 'Connected' : 'Fallback'}
+        <div className="space-y-4">
+          {/* Microservice Endpoint Readout */}
+          <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Backend Microservice Gateway (VITE_API_BASE_URL)
+              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleTestSlack}
+                  disabled={isTesting}
+                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Test Slack Alert
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={isTesting}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+                  <span>Test Microservice Health</span>
+                </button>
+              </div>
+            </div>
+            <div className="text-xs font-mono text-zinc-800 dark:text-zinc-200">{ApiService.API_BASE_URL}</div>
+            {health && (
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.supabaseConnected ? 'bg-emerald-500/10 text-emerald-600' : health.integrations.supabaseConfigured ? 'bg-amber-500/10 text-amber-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Supabase: {health.integrations.supabaseConnected ? 'Connected ✓' : health.integrations.supabaseConfigured ? 'Error (check key)' : 'Set service_role key in backend/.env'}
                 </span>
-                <span className={`px-2.5 py-1 rounded-lg ${aiStatus?.isLive ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                  AI: {aiStatus?.isLive ? `${aiStatus.provider} (${aiStatus.model})` : 'Local Fallback'}
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.gasConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Apps Script: {health.integrations.gasConfigured ? 'Configured' : 'Unset in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.aiConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Agent Keys: {health.integrations.aiConfigured ? 'Configured' : 'Unset in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.audioConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  Audio STT: {health.integrations.audioConfigured ? `Groq (${health.integrations.audioModel || 'whisper-large-v3'})` : 'Add GROQ_API_KEY in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.githubWebhookConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                  GitHub Webhook: {health.integrations.githubWebhookConfigured ? 'Configured ✓' : 'Unset in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.slackConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                  Slack Alerts: {health.integrations.slackConfigured ? 'Configured ✓' : 'Add SLACK_WEBHOOK_URL in backend/.env'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={handleTestConnection}
-                disabled={isTesting}
-                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                <span>Test Health</span>
-              </button>
-            </div>
+            )}
+          </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>

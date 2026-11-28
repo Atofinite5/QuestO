@@ -532,7 +532,7 @@ export const StandupsPage: React.FC = () => {
     setTimeout(() => setCopiedDigest(false), 3000);
   };
 
-  const handleNudgeMember = (member: { name: string; email: string; role?: string }) => {
+  const handleNudgeMember = async (member: { name: string; email: string; role?: string }) => {
     addNotification({
       title: `🔔 Standup Reminder for ${member.name}`,
       message: `Leadership nudged ${member.name} (${member.email}) to submit today's EOD standup.`,
@@ -543,10 +543,16 @@ export const StandupsPage: React.FC = () => {
     });
 
     setNudgedMembers(prev => ({ ...prev, [member.email.toLowerCase()]: true }));
+    const channelHint = `#${member.name.toLowerCase().split(' ')[0]}-standup`;
+    const remote = await ApiService.dispatchSlackNudge({ name: member.name, email: member.email });
+    const slackMessage = remote?.slack?.sent
+      ? `Slack reminder delivered to ${channelHint} via ${remote.slack.via || 'webhook'} ✓`
+      : `In-app nudge sent. Slack skipped: ${remote?.slack?.reason || 'Configure SLACK_WEBHOOK_URL in backend/.env'}`;
+
     setNudgeNotice({
       name: member.name,
       email: member.email,
-      message: `Automated Slack reminder dispatched via n8n webhook to #${member.name.toLowerCase().split(' ')[0]}-standup.`,
+      message: slackMessage,
     });
     confetti({ particleCount: 35, spread: 50, origin: { y: 0.2 } });
   };
