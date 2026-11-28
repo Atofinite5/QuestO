@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { DataService } from '../services/dataService.js';
 import { AiService } from '../services/aiService.js';
+import { store } from '../store/memoryStore.js';
 
 export const aiRouter = Router();
 
@@ -189,6 +190,9 @@ aiRouter.post('/agent', async (req, res) => {
       .sort((a, b) => b.totalXp - a.totalXp)
       .slice(0, 5)
       .map((m) => ({ name: m.name, role: m.role, xp: m.totalXp, reliability: m.deliveryReliability, streak: m.streakDays })),
+    acpConnectors: store.integrations.map((c) => ({ id: c.id, enabled: c.enabled, tool: c.acpTool, target: c.target, events: c.eventsIngested })),
+    externalSignals: store.integrationSignals.slice(0, 8).map((s) => ({ provider: s.provider, title: s.title, summary: s.summary, severity: s.severity, at: s.timestamp })),
+    githubPullRequests: store.pullRequests.slice(0, 6).map((p) => ({ pr: p.prNumber, title: p.title, state: p.state, taskId: p.linkedTaskId, author: p.authorLogin })),
   };
 
   const live = await AiService.generateJson<{
@@ -270,6 +274,36 @@ aiRouter.post('/agent', async (req, res) => {
       followUps: ['Which tasks are in review right now?', 'Check pending leaves & PTO', 'Who leads XP & reliability?'],
       recommendedRoute: '/app/standups',
       recommendedLabel: 'Open Blocker Desk',
+    });
+  }
+
+  if (p.includes('slack') || p.includes('github') || p.includes('mail') || p.includes('calendar') || p.includes('acp') || p.includes('integration') || p.includes('webhook')) {
+    const activeConnectors = store.integrations.filter((c) => c.enabled || c.id === 'github' || c.id === 'calendar');
+    const recentSignals = store.integrationSignals.slice(0, 4);
+    const insights: AgentInsight[] = [
+      ...recentSignals.map((s) => ({
+        tag: (s.severity === 'critical' ? 'BLOCKER' : 'VELOCITY') as AgentInsight['tag'],
+        text: `[${s.provider.toUpperCase()} · ${s.kind}] ${s.title} — ${s.summary}`,
+      })),
+      ...store.pullRequests.slice(0, 2).map((pr) => ({
+        tag: 'VELOCITY' as const,
+        text: `GitHub PR #${pr.prNumber} (@${pr.authorLogin}, ${pr.state})${pr.linkedTaskId ? ` → ${pr.linkedTaskId}` : ''}`,
+      })),
+    ].slice(0, 4);
+
+    return res.json({
+      status: 'success',
+      provider: 'local-fallback',
+      severity,
+      title: 'ACP Cross-Platform Signal Brief',
+      summary: `Pulled live telemetry across ${activeConnectors.length} active ACP connectors and ${store.pullRequests.length} GitHub PR(s). Latest activity: ${recentSignals[0]?.title || 'Ready to ingest webhooks from GitHub, Slack, Mail & Calendar'}.`,
+      metrics,
+      insights: insights.length > 0 ? insights : [{ tag: 'VELOCITY', text: 'Configure Slack, GitHub, Mail, and Calendar in Settings to stream live signals.' }],
+      highlights: insights.map((i) => i.text),
+      proposedActions,
+      followUps: ['Which PRs need review right now?', 'Check active Slack & standup blockers', 'Summarize team delivery velocity'],
+      recommendedRoute: '/app/analytics',
+      recommendedLabel: 'Open Telemetry',
     });
   }
 

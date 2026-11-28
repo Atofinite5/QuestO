@@ -4,7 +4,7 @@ import {
   AlertTriangle, ShieldCheck, Sparkles, Flame, Users, RefreshCw,
   Video, Award, Activity, Zap, Download, TrendingUp, Layers, CheckCircle2, GitPullRequest
 } from 'lucide-react';
-import { ApiService, GitHubMetricsResponse, InternEodItem } from '../../services/api';
+import { ApiService, GitHubMetricsResponse, IntegrationsOverviewResponse, InternEodItem } from '../../services/api';
 import { TaskItem, TeamMember } from '../../types';
 
 interface MemberDeepDive {
@@ -67,21 +67,24 @@ export const AnalyticsPage: React.FC = () => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [eods, setEods] = useState<InternEodItem[]>([]);
   const [githubMetrics, setGithubMetrics] = useState<GitHubMetricsResponse | null>(null);
+  const [integrationsOverview, setIntegrationsOverview] = useState<IntegrationsOverviewResponse | null>(null);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [praiseSent, setPraiseSent] = useState<string | null>(null);
   const [exported, setExported] = useState(false);
 
   const loadAnalytics = async () => {
-    const [tm, tk, ed, gh] = await Promise.all([
+    const [tm, tk, ed, gh, intg] = await Promise.all([
       ApiService.getTeam(),
       ApiService.getTasks(),
       ApiService.getRecentEods(),
       ApiService.getGitHubMetrics(),
+      ApiService.getIntegrations(),
     ]);
     setTeam(tm);
     setTasks(tk);
     setEods(ed);
     setGithubMetrics(gh);
+    setIntegrationsOverview(intg);
   };
 
   useEffect(() => {
@@ -415,6 +418,50 @@ export const AnalyticsPage: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* Cross-Platform ACP & Webhook Connectors Strip */}
+        {integrationsOverview && (
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                  Connected Apps & Team Signals
+                </p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {integrationsOverview.summary.connectedCount}/{integrationsOverview.summary.totalConnectors} apps connected · {integrationsOverview.summary.totalSignalsIngested} live update(s) synced
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/app/settings')}
+                className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+              >
+                Manage Connectors →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {integrationsOverview.connectors.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{c.name}</span>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        c.enabled ? 'bg-emerald-500' : 'bg-zinc-300 dark:bg-zinc-700'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 truncate">
+                    {c.eventsIngested} event(s)
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Visual Charts Row: 1) Pipeline Breakdown + 2) Priority Donut + 3) Team Workload Balance */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

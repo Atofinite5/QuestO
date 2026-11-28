@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
-  Award, CheckCircle2, ArrowUpDown
+  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle
 } from 'lucide-react';
 import { TeamMember } from '../../types';
 import { ApiService } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
+import { PERMISSIONS } from '../../lib/permissions';
 
 const AVATAR_TONES = [
   'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
@@ -31,14 +33,54 @@ const getRoleGroup = (role: string): 'Leadership' | 'Engineering' | 'Interns' =>
 };
 
 export const TeamPage: React.FC = () => {
+  const { user } = useAuth();
+  const canInvite = PERMISSIONS.canAssignTasks(user?.role);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'xp' | 'reliability' | 'streak'>('xp');
 
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteName, setInviteName] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'INTERN' | 'ENGINEER' | 'TRIAL_CANDIDATE' | 'TEAM_LEAD'>('INTERN');
+  const [inviteDept, setInviteDept] = useState('Engineering');
+  const [inviteNote, setInviteNote] = useState('');
+  const [inviting, setInviting] = useState(false);
+  const [inviteBanner, setInviteBanner] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadTeam = () => ApiService.getTeam().then(setTeam);
+
   useEffect(() => {
-    ApiService.getTeam().then(setTeam);
+    void loadTeam();
   }, []);
+
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim() || !inviteName.trim()) return;
+    setInviting(true);
+    setInviteBanner(null);
+
+    const res = await ApiService.sendInvite({
+      name: inviteName.trim(),
+      email: inviteEmail.trim(),
+      role: inviteRole,
+      department: inviteDept.trim() || 'Engineering',
+      customNote: inviteNote.trim(),
+    });
+
+    await loadTeam();
+    setInviting(false);
+    setShowInviteModal(false);
+    setInviteName('');
+    setInviteEmail('');
+    setInviteNote('');
+    setInviteBanner(
+      res.emailSent
+        ? { ok: true, text: `Invited ${inviteName.trim()} (${inviteRole}) and sent welcome email from ${res.from || 'bhargav@questo.sbs'}.` }
+        : { ok: false, text: `Added ${inviteName.trim()} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
+    );
+  };
 
   const rankedByXp = useMemo(
     () => [...team].sort((a, b) => b.totalXp - a.totalXp),
@@ -109,12 +151,42 @@ export const TeamPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100/80 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 shrink-0 self-start sm:self-auto">
-              <Users className="w-3.5 h-3.5 text-zinc-500" />
-              <span className="tabular-nums font-semibold">{team.length}</span>
-              <span className="text-zinc-400">active members</span>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start sm:self-auto">
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100/80 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200">
+                <Users className="w-3.5 h-3.5 text-zinc-500" />
+                <span className="tabular-nums font-semibold">{team.length}</span>
+                <span className="text-zinc-400">active members</span>
+              </div>
+              {canInvite && (
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Invite Member</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {inviteBanner && (
+            <div
+              className={`p-3 rounded-2xl text-xs font-medium flex items-center justify-between gap-2 border ${
+                inviteBanner.ok
+                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25'
+                  : 'bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/25'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {inviteBanner.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>{inviteBanner.text}</span>
+              </div>
+              <button type="button" onClick={() => setInviteBanner(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* 4-Cell Apple Hairline Metric Strip */}
           <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden">
@@ -511,6 +583,115 @@ export const TeamPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Invite Member / Intern Modal */}
+      {showInviteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200/70 dark:border-indigo-500/30 flex items-center justify-center">
+                  <Mail className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">Invite Member / Intern</h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Sends workspace invite email via <strong className="text-zinc-800 dark:text-zinc-200">bhargav@questo.sbs</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInviteModal(false)}
+                className="p-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendInvite} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={inviteName}
+                  onChange={(e) => setInviteName(e.target.value)}
+                  placeholder="e.g. Aarav Patel"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Recipient Email</label>
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="intern@company.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Role</label>
+                  <select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as any)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="INTERN">Intern</option>
+                    <option value="ENGINEER">Engineer</option>
+                    <option value="TRIAL_CANDIDATE">3-Day Trial Candidate</option>
+                    <option value="TEAM_LEAD">Team Lead</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Department</label>
+                  <input
+                    type="text"
+                    value={inviteDept}
+                    onChange={(e) => setInviteDept(e.target.value)}
+                    placeholder="Engineering"
+                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Personal Note (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={inviteNote}
+                  onChange={(e) => setInviteNote(e.target.value)}
+                  placeholder="Welcome to the team! Check your first sprint quests on login."
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(false)}
+                  className="px-4 py-2 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={inviting}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {inviting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{inviting ? 'Sending Invite...' : 'Add & Send Email Invite'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

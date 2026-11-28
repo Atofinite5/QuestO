@@ -137,6 +137,34 @@ export interface PullRequestRecord {
   checksConclusion?: 'success' | 'failure' | 'pending';
 }
 
+export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
+
+export interface IntegrationConnectorRecord {
+  id: IntegrationProviderId;
+  name: string;
+  category: 'Code & CI' | 'Messaging' | 'Email' | 'Scheduling' | 'Spreadsheets' | 'Automation';
+  mode: 'Webhook + ACP Tool' | 'ACP Pull + Webhook' | 'Webhook Dispatcher';
+  acpTool: string;
+  webhookPath: string;
+  enabled: boolean;
+  target: string;
+  connectedAccount?: string;
+  eventsIngested: number;
+  lastSyncAt: string;
+  description: string;
+}
+
+export interface IntegrationSignalRecord {
+  id: string;
+  provider: IntegrationProviderId;
+  kind: 'webhook' | 'acp_pull' | 'blocker_alert';
+  title: string;
+  summary: string;
+  author: string;
+  timestamp: string;
+  severity: 'info' | 'warning' | 'critical';
+}
+
 export const store = {
   eods: [
     {
@@ -230,4 +258,92 @@ export const store = {
   securityLogs: [] as SecurityAuditRecord[],
   pullRequests: [] as PullRequestRecord[],
   processedDeliveries: new Set<string>(),
+  integrations: [
+    {
+      id: 'github',
+      name: 'GitHub',
+      category: 'Code & CI',
+      mode: 'Webhook + ACP Tool',
+      acpTool: 'github.fetch_pr_flow',
+      webhookPath: '/api/webhooks/github',
+      enabled: false,
+      target: 'Atofinite5/QuestO',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Auto-updates quests, XP & PR velocity from your real GitHub repositories.',
+    },
+    {
+      id: 'slack',
+      name: 'Slack',
+      category: 'Messaging',
+      mode: 'Webhook + ACP Tool',
+      acpTool: 'slack.fetch_channel_signals',
+      webhookPath: '/api/integrations/slack/webhook',
+      enabled: false,
+      target: '',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Pulls real standup messages & blocker alerts from your Slack workspace channels.',
+    },
+    {
+      id: 'mail',
+      name: 'Gmail / Email',
+      category: 'Email',
+      mode: 'ACP Pull + Webhook',
+      acpTool: 'mail.fetch_digest_threads',
+      webhookPath: '/api/integrations/mail/webhook',
+      enabled: false,
+      target: '',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Reads recent escalation & candidate threads from Gmail via Google OAuth.',
+    },
+    {
+      id: 'calendar',
+      name: 'Google Calendar',
+      category: 'Scheduling',
+      mode: 'ACP Pull + Webhook',
+      acpTool: 'calendar.fetch_today_meetings',
+      webhookPath: '/api/meetings',
+      enabled: false,
+      target: 'primary',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Syncs upcoming Google Calendar meetings into QuestO schedule & focus load.',
+    },
+    {
+      id: 'sheets',
+      name: 'Google Sheets (GAS)',
+      category: 'Spreadsheets',
+      mode: 'ACP Pull + Webhook',
+      acpTool: 'sheets.sync_status',
+      webhookPath: '/api/gas/proxy',
+      enabled: false,
+      target: '',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Two-way sync with your live Google Apps Script spreadsheet ledger.',
+    },
+    {
+      id: 'n8n',
+      name: 'n8n Automation',
+      category: 'Automation',
+      mode: 'Webhook Dispatcher',
+      acpTool: 'n8n.dispatch_automation',
+      webhookPath: '/api/integrations/n8n/test',
+      enabled: false,
+      target: '',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Triggers live n8n workflows when P0 blockers or stale PRs occur.',
+    },
+  ] as IntegrationConnectorRecord[],
+  integrationSignals: [] as IntegrationSignalRecord[],
+  integrationSecrets: {} as Partial<Record<IntegrationProviderId, { accessToken?: string; account?: string }>>,
+  oauthApps: {} as Partial<Record<IntegrationProviderId, { clientId: string; clientSecret: string; appSlug?: string; webhookSecret?: string }>>,
+  meetingPolicy: {
+    allowMemberMeetings: false,
+    updatedBy: 'cto@questo.app',
+    updatedAt: '',
+  },
 };

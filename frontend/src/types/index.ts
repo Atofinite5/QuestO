@@ -117,6 +117,8 @@ export interface MeetingItem {
   title: string;
   attendees: string[];
   meetLink: string;
+  provider?: 'google-meet' | 'daily' | 'jitsi';
+  calendarEventUrl?: string;
   scheduledAt: string;
   duration: number;
   type: 'Standup' | 'Sprint Planning' | 'Incident Triage' | '1-on-1 Mentorship' | 'Demo / Review';

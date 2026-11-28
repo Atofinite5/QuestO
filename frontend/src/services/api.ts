@@ -242,6 +242,7 @@ export interface BackendHealth {
     audioProvider?: string;
     audioModel?: string;
     n8nConfigured: boolean;
+    githubWebhookConfigured?: boolean;
   };
 }
 
@@ -308,6 +309,50 @@ export interface TrialScorecardResponse {
     standupsCount: number;
     readinessScore: number;
     recommendation: string;
+  };
+}
+
+export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
+
+export interface IntegrationConnectorItem {
+  id: IntegrationProviderId;
+  name: string;
+  category: string;
+  mode: string;
+  acpTool: string;
+  webhookPath: string;
+  enabled: boolean;
+  target: string;
+  connectedAccount?: string;
+  oauthReady?: boolean;
+  hasToken?: boolean;
+  publicUrl?: string;
+  frontendUrl?: string;
+  eventsIngested: number;
+  lastSyncAt: string;
+  description: string;
+}
+
+export interface IntegrationSignalItem {
+  id: string;
+  provider: IntegrationProviderId;
+  kind: 'webhook' | 'acp_pull' | 'blocker_alert';
+  title: string;
+  summary: string;
+  author: string;
+  timestamp: string;
+  severity: 'info' | 'warning' | 'critical';
+}
+
+export interface IntegrationsOverviewResponse {
+  status: string;
+  connectors: IntegrationConnectorItem[];
+  signals: IntegrationSignalItem[];
+  summary: {
+    connectedCount: number;
+    totalConnectors: number;
+    totalSignalsIngested: number;
+    criticalSignals: number;
   };
 }
 
@@ -759,14 +804,153 @@ export class ApiService {
     return this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
   }
 
-  public static async saveMeeting(meeting: import('../types').MeetingItem): Promise<void> {
-    await this.requestBackend('/api/meetings', {
-      method: 'POST',
-      body: JSON.stringify(meeting),
+  public static async getMeetingPolicy(): Promise<{
+    policy: { allowMemberMeetings: boolean; updatedBy: string; updatedAt: string };
+    directory: Array<{ name: string; email: string; role: string }>;
+  }> {
+    const remote = await this.requestBackend<{
+      status: string;
+      policy?: { allowMemberMeetings: boolean; updatedBy: string; updatedAt: string };
+      directory?: Array<{ name: string; email: string; role: string }>;
+    }>('/api/meetings/policy');
+
+    return {
+      policy: remote?.policy || { allowMemberMeetings: false, updatedBy: 'cto@questo.app', updatedAt: '' },
+      directory: remote?.directory || [],
+    };
+  }
+
+  public static async updateMeetingPolicy(
+    allowMemberMeetings: boolean,
+    actorEmail: string
+  ): Promise<{ allowMemberMeetings: boolean; updatedBy: string; updatedAt: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowMemberMeetings, actorEmail }),
+      signal: AbortSignal.timeout(5000),
     });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.message || `Unable to update meeting policy (HTTP ${res.status})`);
+    }
+    return data.policy;
+  }
+
+  public static async saveMeeting(
+    meeting: import('../types').MeetingItem
+  ): Promise<import('../types').MeetingItem & { emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string } }> {
+    let remote: {
+      status: string;
+      meeting?: import('../types').MeetingItem;
+      provider?: 'google-meet' | 'daily' | 'jitsi';
+      calendarEventUrl?: string;
+      emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
+      message?: string;
+    } | null = null;
+
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/meetings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(meeting),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message || `Meeting request rejected (HTTP ${res.status})`);
+      }
+      remote = data;
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('Failed to fetch') && err.name !== 'TimeoutError') {
+        throw err;
+      }
+    }
+
+    const finalMeeting: import('../types').MeetingItem & {
+      emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
+    } = remote?.meeting
+      ? {
+          ...remote.meeting,
+          provider: remote.provider || meeting.provider,
+          calendarEventUrl: remote.calendarEventUrl || meeting.calendarEventUrl,
+          emailInvites: remote.emailInvites,
+        }
+      : {
+          ...meeting,
+          provider: meeting.provider || 'jitsi',
+          meetLink:
+            meeting.meetLink ||
+            `https://meet.jit.si/QuestO-${meeting.meetingId}-${Math.random().toString(36).slice(2, 8)}`,
+        };
+
     const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
-    list.unshift(meeting);
+    list.unshift(finalMeeting);
     localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
+    return finalMeeting;
+  }
+
+  public static async sendMeetingInvite(
+    meetingId: string,
+    recipientEmail: string,
+    actorEmail: string
+  ): Promise<{
+    status: string;
+    meeting?: import('../types').MeetingItem;
+    emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
+  }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/meetings/${encodeURIComponent(meetingId)}/invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipientEmail, actorEmail }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.message || `Invite failed (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  public static async sendInvite(payload: {
+    name: string;
+    email: string;
+    role: string;
+    department?: string;
+    customNote?: string;
+  }): Promise<{
+    status: string;
+    emailSent: boolean;
+    from?: string;
+    emailError?: string;
+    member?: import('../types').TeamMember;
+  }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/mail/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { status: 'error', emailSent: false, emailError: data?.message || `HTTP ${res.status}` };
+      }
+      if (data?.member) {
+        const list = this.readLocal<import('../types').TeamMember>(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+        const idx = list.findIndex((m) => m.email.toLowerCase() === data.member.email.toLowerCase());
+        if (idx >= 0) list[idx] = data.member;
+        else list.push(data.member);
+        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(list));
+      }
+      return data;
+    } catch (err) {
+      return {
+        status: 'error',
+        emailSent: false,
+        emailError: err instanceof Error ? err.message : 'Backend unreachable',
+      };
+    }
   }
 
   // ── Team ──────────────────────────────────────────────────────────────────
@@ -1235,5 +1419,95 @@ export class ApiService {
         recommendation: trialTasks.length > 0 ? (score >= 75 ? 'Strong Hire' : 'Awaiting Trial Delivery') : 'Not Started',
       },
     };
+  }
+
+  public static async getIntegrations(): Promise<IntegrationsOverviewResponse> {
+    const remote = await this.requestBackend<IntegrationsOverviewResponse>('/api/integrations', {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (remote?.connectors) return remote;
+    return {
+      status: 'offline',
+      connectors: [
+        { id: 'github', name: 'GitHub', category: 'Code & CI', mode: 'Webhook + ACP Tool', acpTool: 'github.fetch_pr_flow', webhookPath: '/api/webhooks/github', enabled: false, target: 'Atofinite5/QuestO', eventsIngested: 0, lastSyncAt: '', description: 'Auto-updates quests, XP & PR velocity from your real GitHub repositories.' },
+        { id: 'slack', name: 'Slack', category: 'Messaging', mode: 'Webhook + ACP Tool', acpTool: 'slack.fetch_channel_signals', webhookPath: '/api/integrations/slack/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Pulls real standup messages & blocker alerts from your Slack workspace channels.' },
+        { id: 'mail', name: 'Gmail / Email', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Reads recent escalation & candidate threads from Gmail via Google OAuth.' },
+        { id: 'calendar', name: 'Google Calendar', category: 'Scheduling', mode: 'ACP Pull + Webhook', acpTool: 'calendar.fetch_today_meetings', webhookPath: '/api/meetings', enabled: false, target: 'primary', eventsIngested: 0, lastSyncAt: '', description: 'Syncs upcoming Google Calendar meetings into QuestO schedule & focus load.' },
+        { id: 'sheets', name: 'Google Sheets (GAS)', category: 'Spreadsheets', mode: 'ACP Pull + Webhook', acpTool: 'sheets.sync_status', webhookPath: '/api/gas/proxy', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Two-way sync with your live Google Apps Script spreadsheet ledger.' },
+        { id: 'n8n', name: 'n8n Automation', category: 'Automation', mode: 'Webhook Dispatcher', acpTool: 'n8n.dispatch_automation', webhookPath: '/api/integrations/n8n/test', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Triggers live n8n workflows when P0 blockers or stale PRs occur.' },
+      ],
+      signals: [],
+      summary: { connectedCount: 0, totalConnectors: 6, totalSignalsIngested: 0, criticalSignals: 0 },
+    };
+  }
+
+  public static async connectIntegration(
+    id: IntegrationProviderId,
+    payload: { enabled?: boolean; token?: string; target?: string }
+  ): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status !== 'success') {
+        return { success: false, message: data?.message || `Connection failed (HTTP ${res.status})` };
+      }
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : 'Backend microservice unreachable on ' + this.API_BASE_URL,
+      };
+    }
+  }
+
+  public static async saveOAuthConfig(
+    id: IntegrationProviderId,
+    clientId: string,
+    clientSecret: string
+  ): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/oauth/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, clientSecret }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status !== 'success') {
+        return { success: false, message: data?.message || `Failed to save OAuth config (HTTP ${res.status})` };
+      }
+      return { success: true };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Backend unreachable' };
+    }
+  }
+
+  public static async pullIntegrationTool(
+    id: IntegrationProviderId
+  ): Promise<{ success: boolean; message?: string; signal?: IntegrationSignalItem }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status !== 'success') {
+        return { success: false, message: data?.message || `Sync failed (HTTP ${res.status})` };
+      }
+      return { success: true, signal: data?.signal };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : 'Backend microservice unreachable',
+      };
+    }
   }
 }
