@@ -418,27 +418,81 @@ export const TasksPage: React.FC = () => {
           </div>
         </div>
 
-        {/* KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+        {/* Sculpted 6-Cell Apple Hairline KPI Strip */}
+        <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
           {[
-            { label: 'Total Items', value: counts.total, accent: 'bg-zinc-400', extra: '' },
-            { label: 'Backlog', value: counts.backlog, accent: 'bg-zinc-500', extra: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%` },
-            { label: 'Ready', value: counts.ready, accent: 'bg-amber-500', extra: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%` },
-            { label: 'In Progress', value: counts.inProgress, accent: 'bg-indigo-500', extra: '' },
-            { label: 'In Review', value: counts.inReview, accent: 'bg-purple-500', extra: '' },
-            { label: 'Done', value: counts.done, accent: 'bg-emerald-500', extra: `${completionRate}%` },
-          ].map(kpi => (
-            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 overflow-hidden shadow-xs">
-              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
-              <div className="pl-1.5">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
-                <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span className="text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">{kpi.value}</span>
-                  {kpi.extra && <span className="text-xs text-zinc-400 font-medium">{kpi.extra}</span>}
+            {
+              filterKey: 'All',
+              label: 'Total Items',
+              value: counts.total,
+              dot: 'bg-zinc-400',
+              meta: `${counts.total - counts.done} open`,
+            },
+            {
+              filterKey: 'Backlog',
+              label: 'Backlog',
+              value: counts.backlog,
+              dot: 'bg-zinc-400',
+              meta: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'Ready',
+              label: 'Ready',
+              value: counts.ready,
+              dot: 'bg-amber-400',
+              meta: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'In Progress',
+              label: 'In Progress',
+              value: counts.inProgress,
+              dot: 'bg-blue-500',
+              meta: `${counts.total > 0 ? Math.round((counts.inProgress / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'In Review',
+              label: 'In Review',
+              value: counts.inReview,
+              dot: 'bg-purple-500',
+              meta: `${counts.total > 0 ? Math.round((counts.inReview / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'Done',
+              label: 'Done',
+              value: counts.done,
+              dot: 'bg-emerald-500',
+              meta: `${completionRate}%`,
+            },
+          ].map((kpi) => {
+            const isSelected = statusFilter === kpi.filterKey;
+            return (
+              <button
+                key={kpi.label}
+                type="button"
+                onClick={() => setStatusFilter(isSelected && kpi.filterKey !== 'All' ? 'All' : kpi.filterKey)}
+                className={`px-4 py-3.5 text-left flex flex-col justify-between gap-2 transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-white dark:bg-zinc-900'
+                    : 'bg-white/75 hover:bg-white dark:bg-zinc-900/70 dark:hover:bg-zinc-900'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                    {kpi.label}
+                  </span>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${kpi.dot}`} />
                 </div>
-              </div>
-            </div>
-          ))}
+                <div className="flex items-baseline justify-between gap-2 w-full">
+                  <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white leading-none">
+                    {kpi.value}
+                  </span>
+                  <span className="text-[11px] font-medium tabular-nums text-zinc-400 dark:text-zinc-500">
+                    {kpi.meta}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Filter bar */}
