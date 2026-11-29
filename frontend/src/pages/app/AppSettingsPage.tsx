@@ -341,6 +341,8 @@ export const AppSettingsPage: React.FC = () => {
     });
   };
 
+  const connectedCount = connectors.filter((c) => c.enabled).length;
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -584,7 +586,8 @@ export const AppSettingsPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="space-y-4">
+        {showGatewayAdvanced && (
+          <form onSubmit={handleSave} className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
           {/* Microservice Endpoint Readout */}
           <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
             <div className="flex items-center justify-between">
