@@ -1,3 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const envPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(envPath) && typeof (process as any).loadEnvFile === 'function') {
+  try {
+    (process as any).loadEnvFile(envPath);
+  } catch {
+    /* ignore malformed or duplicate .env */
+  }
+}
+
 export const env = {
   port: Number(process.env.PORT || 4000),
   host: process.env.HOST || '0.0.0.0',
@@ -26,7 +38,17 @@ export const env = {
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
   githubToken: process.env.GITHUB_TOKEN || '',
+  githubClientId: process.env.GITHUB_CLIENT_ID || '',
+  githubClientSecret: process.env.GITHUB_CLIENT_SECRET || '',
   slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || '',
   slackBotToken: process.env.SLACK_BOT_TOKEN || '',
   slackChannel: process.env.SLACK_CHANNEL || '#questo-alerts',
+  slackClientId: process.env.SLACK_CLIENT_ID || '',
+  slackClientSecret: process.env.SLACK_CLIENT_SECRET || '',
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  dailyApiKey: process.env.DAILY_API_KEY || '',
+  hostingerMailToken: process.env.HOSTINGER_MAIL_TOKEN || '',
+  hostingerMailFrom: process.env.HOSTINGER_MAIL_FROM || 'bhargav@questo.sbs',
+  hostingerMailboxId: process.env.HOSTINGER_MAILBOX_ID || '',
 };

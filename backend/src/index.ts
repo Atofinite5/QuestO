@@ -1,13 +1,20 @@
 import express from 'express';
 import cors from 'cors';
 import { env } from './config/env.js';
-import { TaskRecord } from './store/memoryStore.js';
+import { store, TaskRecord } from './store/memoryStore.js';
 import { callGasGateway } from './services/gasGateway.js';
 import { AiService } from './services/aiService.js';
 import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
+import { integrationsRouter } from './routes/integrations.js';
 import { SlackService } from './services/slackService.js';
+import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
+import {
+  isHostingerMailConfigured,
+  renderQuestOEmailTemplate,
+  sendHostingerEmail,
+} from './services/mailService.js';
 
 const app = express();
 
@@ -309,10 +316,68 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
   res.json({ status: 'success', leave: item });
 });
 
-/* ─── Meetings ─────────────────────────────────────────────── */
+const EXECUTIVE_HIERARCHY_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+
+const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string }> = [
+  { name: 'Admin Root', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
+  { name: 'Aarav Mehta', email: 'ceo@questo.app', role: 'CEO' },
+  { name: 'Arjun CTO', email: 'cto@questo.app', role: 'CTO' },
+  { name: 'Bhargav (CTO Mail)', email: 'bhargav@questo.sbs', role: 'CTO' },
+  { name: 'Vikram Singh', email: 'lead@questo.app', role: 'TEAM_LEAD' },
+  { name: 'Priya Nair', email: 'engineer@questo.app', role: 'ENGINEER' },
+  { name: 'Rohan Das', email: 'intern@questo.app', role: 'INTERN' },
+];
+
+async function getWorkspaceDirectory(): Promise<Array<{ name: string; email: string; role: string }>> {
+  const team = await DataService.getTeam();
+  const byEmail = new Map<string, { name: string; email: string; role: string }>();
+
+  for (const dev of DEV_WORKSPACE_DIRECTORY) {
+    byEmail.set(dev.email.toLowerCase(), { ...dev });
+  }
+  for (const member of team) {
+    const email = String(member.email || '').trim();
+    if (!email) continue;
+    byEmail.set(email.toLowerCase(), {
+      name: member.name || email.split('@')[0],
+      email,
+      role: String(member.role || 'ENGINEER').toUpperCase(),
+    });
+  }
+  return Array.from(byEmail.values());
+}
+
+/* ─── Meetings & Hierarchy Controls ────────────────────────── */
 app.get('/api/meetings', async (_req, res) => {
   const meetings = await DataService.getMeetings();
   res.json({ status: 'success', meetings });
+});
+
+app.get('/api/meetings/policy', async (_req, res) => {
+  const directory = await getWorkspaceDirectory();
+  res.json({ status: 'success', policy: store.meetingPolicy, directory });
+});
+
+app.patch('/api/meetings/policy', async (req, res) => {
+  const { allowMemberMeetings, actorEmail } = req.body || {};
+  const cleanActor = String(actorEmail || '').trim().toLowerCase();
+  const directory = await getWorkspaceDirectory();
+  const actor = directory.find((u) => u.email.toLowerCase() === cleanActor);
+
+  if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Only CTO or Executive Leadership (CTO / CEO / Super Admin) can change meeting policy.',
+    });
+  }
+
+  store.meetingPolicy = {
+    allowMemberMeetings: Boolean(allowMemberMeetings),
+    updatedBy: actor.email,
+    updatedAt: new Date().toISOString(),
+  };
+
+  return res.json({ status: 'success', policy: store.meetingPolicy });
 });
 
 app.post('/api/meetings', async (req, res) => {
@@ -320,16 +385,305 @@ app.post('/api/meetings', async (req, res) => {
   if (!meeting?.meetingId || !meeting?.title) {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
-  await DataService.createMeeting(meeting);
-  void SlackService.notifyOperationalEvent({
-    type: 'MEETING_SCHEDULED',
+
+  const directory = await getWorkspaceDirectory();
+  const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
+  const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
+  const organizer = dirMap.get(organizerEmail);
+
+  if (!organizer) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Organizer account is not a verified member of this QuestO workspace.',
+    });
+  }
+
+  const isExecutive = EXECUTIVE_HIERARCHY_ROLES.has(organizer.role);
+  if (!isExecutive && !store.meetingPolicy.allowMemberMeetings) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Meetings are restricted to CTO / Leadership. Ask your CTO to enable Member-to-Member meetings.',
+    });
+  }
+
+  const rawAttendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const cleanAttendees = Array.from(
+    new Set(rawAttendees.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
+  );
+
+  if (cleanAttendees.length === 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'Please select at least one existing platform member to invite.',
+    });
+  }
+
+  const unknownEmails = cleanAttendees.filter((e) => !dirMap.has(e));
+  if (unknownEmails.length > 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Only existing QuestO workspace members can be invited. Not found in platform: ${unknownEmails.join(', ')}`,
+    });
+  }
+
+  if (!isExecutive) {
+    const restrictedTargets = cleanAttendees.filter((e) => {
+      const target = dirMap.get(e);
+      return target && EXECUTIVE_HIERARCHY_ROLES.has(target.role);
+    });
+    if (restrictedTargets.length > 0) {
+      return res.status(403).json({
+        status: 'error',
+        message: `Members/interns cannot send meeting invites to CTO or executive hierarchy: ${restrictedTargets.join(', ')}`,
+      });
+    }
+  }
+
+  const canonicalAttendees = cleanAttendees.map((e) => dirMap.get(e)!.email);
+  const provisioned = await provisionRealMeetingRoom({
     meetingId: String(meeting.meetingId),
     title: String(meeting.title),
-    date: String(meeting.date || ''),
-    time: meeting.time ? String(meeting.time) : undefined,
-    attendees: Array.isArray(meeting.attendees) ? meeting.attendees.map(String) : undefined,
+    attendees: canonicalAttendees,
+    scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
+    duration: Number(meeting.duration || 30),
+    agenda: Array.isArray(meeting.agenda) ? meeting.agenda : [],
   });
-  res.status(201).json({ status: 'success', meeting });
+
+  const savedMeeting = {
+    ...meeting,
+    attendees: canonicalAttendees,
+    createdBy: organizer.email,
+    meetLink: provisioned.meetLink,
+  };
+
+  await DataService.createMeeting(savedMeeting);
+
+  void SlackService.notifyOperationalEvent({
+    type: 'MEETING_SCHEDULED',
+    meetingId: String(savedMeeting.meetingId),
+    title: String(savedMeeting.title),
+    date: String(savedMeeting.scheduledAt || ''),
+    attendees: canonicalAttendees,
+  });
+
+  let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } | undefined;
+  if (req.body?.sendEmailInvites !== false && isHostingerMailConfigured()) {
+    const rendered = renderQuestOEmailTemplate('meeting_invite', {
+      meetingTitle: savedMeeting.title,
+      scheduledAt: savedMeeting.scheduledAt,
+      duration: savedMeeting.duration,
+      meetLink: savedMeeting.meetLink,
+      agenda: savedMeeting.agenda,
+      organizerName: organizer.name,
+      organizerEmail: organizer.email,
+      isExecutiveOrganizer: isExecutive,
+    });
+    const sent = await sendHostingerEmail({
+      to: canonicalAttendees,
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via QuestO`,
+    });
+    emailResult = {
+      sent: sent.sent,
+      from: isExecutive ? sent.from : `${organizer.email} (via ${sent.from})`,
+      to: sent.to,
+      error: sent.error,
+    };
+  }
+
+  return res.status(201).json({
+    status: 'success',
+    meeting: savedMeeting,
+    provider: provisioned.provider,
+    calendarEventUrl: provisioned.calendarEventUrl,
+    emailInvites: emailResult,
+  });
+});
+
+app.post('/api/meetings/:id/invite', async (req, res) => {
+  const { recipientEmail, actorEmail } = req.body || {};
+  const meetings = await DataService.getMeetings();
+  const targetMeeting = meetings.find((m) => m.meetingId === req.params.id);
+  if (!targetMeeting) {
+    return res.status(404).json({ status: 'error', message: 'Meeting not found' });
+  }
+
+  const directory = await getWorkspaceDirectory();
+  const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
+  const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
+
+  if (!actor) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Sender account is not registered in this QuestO workspace.',
+    });
+  }
+
+  const isExecutive = EXECUTIVE_HIERARCHY_ROLES.has(actor.role);
+  if (!isExecutive && !store.meetingPolicy.allowMemberMeetings) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Member meeting invites are currently disabled by CTO policy.',
+    });
+  }
+
+  const recipientKey = String(recipientEmail || '').trim().toLowerCase();
+  const recipient = dirMap.get(recipientKey);
+  if (!recipient) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Recipient ${recipientEmail || ''} does not exist in this QuestO platform workspace.`,
+    });
+  }
+
+  if (!isExecutive && EXECUTIVE_HIERARCHY_ROLES.has(recipient.role)) {
+    return res.status(403).json({
+      status: 'error',
+      message: `Members/interns cannot send meeting links to CTO or Executive hierarchy (${recipient.email}).`,
+    });
+  }
+
+  if (!targetMeeting.attendees.some((e) => e.toLowerCase() === recipient.email.toLowerCase())) {
+    targetMeeting.attendees.push(recipient.email);
+  }
+
+  let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } = {
+    sent: false,
+    to: [recipient.email],
+    error: 'Hostinger Mail API is not configured.',
+  };
+
+  if (isHostingerMailConfigured()) {
+    const rendered = renderQuestOEmailTemplate('meeting_invite', {
+      meetingTitle: targetMeeting.title,
+      scheduledAt: targetMeeting.scheduledAt,
+      duration: targetMeeting.duration,
+      meetLink: targetMeeting.meetLink,
+      agenda: targetMeeting.agenda,
+      organizerName: actor.name,
+      organizerEmail: actor.email,
+      isExecutiveOrganizer: isExecutive,
+    });
+    const sent = await sendHostingerEmail({
+      to: [recipient.email],
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+      displayName: isExecutive ? undefined : `${actor.name} (${actor.email}) via QuestO`,
+    });
+    emailResult = {
+      sent: sent.sent,
+      from: isExecutive ? sent.from : `${actor.email} (via ${sent.from})`,
+      to: sent.to,
+      error: sent.error,
+    };
+  }
+
+  return res.json({
+    status: emailResult.sent ? 'success' : 'partial',
+    meeting: targetMeeting,
+    emailInvites: emailResult,
+  });
+});
+
+/* ─── Direct Member / Intern Invite Pipeline (Hostinger Mail) ─ */
+app.post('/api/mail/invite', async (req, res) => {
+  const { name, email, role, department, title, customNote, enrollInTeam } = req.body || {};
+  const cleanEmail = String(email || '').trim();
+  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
+  }
+
+  const normalizedRole = (String(role || 'INTERN').toUpperCase() || 'INTERN') as
+    | 'CEO'
+    | 'CTO'
+    | 'TEAM_LEAD'
+    | 'ENGINEER'
+    | 'INTERN'
+    | 'TRIAL_CANDIDATE';
+
+  const initials =
+    cleanName
+      .split(/\s+/)
+      .map((p: string) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'QM';
+
+  let enrolledMember: any = null;
+  if (enrollInTeam !== false) {
+    enrolledMember = {
+      email: cleanEmail,
+      name: cleanName,
+      role: normalizedRole,
+      title: String(title || '').trim() || (normalizedRole === 'INTERN' ? 'Engineering Intern' : normalizedRole.replace('_', ' ')),
+      department: String(department || 'Engineering').trim(),
+      reportsTo: 'lead@questo.app',
+      totalXp: 0,
+      level: 1,
+      streakDays: 0,
+      tasksCompleted: 0,
+      deliveryReliability: 100,
+      avatarColor: normalizedRole === 'TRIAL_CANDIDATE' ? 'from-amber-500 to-orange-600' : 'from-indigo-500 to-violet-600',
+      initials,
+      joinedAt: new Date().toISOString().split('T')[0],
+      status: 'Active' as const,
+    };
+    await DataService.upsertTeamMember(enrolledMember);
+  }
+
+  const templateKind = normalizedRole === 'TRIAL_CANDIDATE' ? 'trial_invite' : 'member_invite';
+  const rendered = renderQuestOEmailTemplate(templateKind, {
+    name: cleanName,
+    email: cleanEmail,
+    role: normalizedRole,
+    department: String(department || 'Engineering'),
+    customNote: String(customNote || '').trim(),
+  });
+
+  const mailResult = await sendHostingerEmail({
+    to: [cleanEmail],
+    subject: rendered.subject,
+    text: rendered.text,
+    html: rendered.html,
+  });
+
+  if (mailResult.sent) {
+    store.integrationSignals.unshift({
+      id: `sig-mail-${Date.now()}`,
+      provider: 'mail',
+      kind: 'webhook',
+      title: `Invite Sent to ${cleanName}`,
+      summary: `Dispatched ${normalizedRole} workspace invite from ${mailResult.from} to ${cleanEmail}.`,
+      author: mailResult.from,
+      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      severity: 'info',
+    });
+  }
+
+  return res.status(201).json({
+    status: mailResult.sent ? 'success' : 'partial',
+    member: enrolledMember,
+    emailSent: mailResult.sent,
+    from: mailResult.from,
+    messageId: mailResult.messageId,
+    emailError: mailResult.error,
+  });
+});
+
+app.get('/api/meetings/:id/ics', async (req, res) => {
+  const meetings = await DataService.getMeetings();
+  const target = meetings.find((m) => m.meetingId === req.params.id);
+  if (!target) {
+    return res.status(404).json({ status: 'error', message: 'Meeting not found' });
+  }
+  const ics = buildMeetingIcs(target);
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${target.meetingId}.ics"`);
+  return res.send(ics);
 });
 
 /* ─── Talent Pipeline / Applicants ─────────────────────────── */
@@ -389,6 +743,20 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
         role: target.role.toLowerCase().includes('intern') ? 'INTERN' : 'ENGINEER',
         title: target.role || existingMember.title,
       });
+    }
+    if (isHostingerMailConfigured()) {
+      const offerTpl = renderQuestOEmailTemplate('offer_invite', {
+        name: target.name,
+        email: target.email,
+        role: target.role,
+        customNote: feedback,
+      });
+      sendHostingerEmail({
+        to: [target.email],
+        subject: offerTpl.subject,
+        text: offerTpl.text,
+        html: offerTpl.html,
+      }).catch(() => {});
     }
   }
   void SlackService.notifyOperationalEvent({
@@ -478,6 +846,28 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   const updatedFeedback = `[Trial Active: 3-Day Work Sample${handleTag}] ${cleanedFeedback}`.trim();
   await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
 
+  let emailStatus: { sent: boolean; from?: string; error?: string } | undefined;
+  if (target.email && isHostingerMailConfigured()) {
+    const trialTpl = renderQuestOEmailTemplate('trial_invite', {
+      name: target.name,
+      email: target.email,
+      role: target.role,
+      tasks: trialTasks.map((t) => ({
+        taskId: t.taskId,
+        title: t.title,
+        xpBounty: t.xpBounty,
+        deadline: t.deadline,
+      })),
+    });
+    const sent = await sendHostingerEmail({
+      to: [target.email],
+      subject: trialTpl.subject,
+      text: trialTpl.text,
+      html: trialTpl.html,
+    });
+    emailStatus = { sent: sent.sent, from: sent.from, error: sent.error };
+  }
+
   void SlackService.notifyOperationalEvent({
     type: 'TRIAL_STARTED',
     appId: target.appId,
@@ -490,6 +880,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
     status: 'success',
     applicant: { ...target, feedback: updatedFeedback },
     trialTasks,
+    emailStatus,
   });
 });
 
@@ -782,6 +1173,9 @@ app.use('/api/ai', aiRouter);
 
 /* ─── GitHub Engineering Flow & Standup Autofill ───────────── */
 app.use('/api/github', githubApiRouter);
+
+/* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
+app.use('/api/integrations', integrationsRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {

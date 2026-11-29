@@ -19,7 +19,6 @@ import { useAuth, DevAccount } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
-import { Logo } from '../components/ui/Logo';
 import { PERMISSIONS } from '../lib/permissions';
 
 interface SidebarLink {
@@ -234,22 +233,17 @@ export const DashboardLayout: React.FC = () => {
     <div className="flex flex-col h-full select-none">
       {/* Brand Header (macOS / Airbnb Vibrancy Style) */}
       <div className={`flex items-center justify-between pt-4 pb-3 px-3.5 shrink-0 ${sidebarCollapsed ? 'flex-col gap-2 px-2' : ''}`}>
-        <div className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-          <div className="relative flex items-center justify-center rounded-xl p-0.5 bg-white dark:bg-zinc-900 shadow-xs ring-1 ring-zinc-200/80 dark:ring-zinc-800 shrink-0">
-            <Logo size={26} className="w-6.5 h-6.5" />
-          </div>
-          {!sidebarCollapsed && (
-            <div className="flex flex-col min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-[14px] tracking-[-0.015em] text-zinc-950 dark:text-white truncate">
-                  Questo
-                </span>
-                <span className="px-1.5 py-0.2 rounded-md bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-[9px] font-semibold tracking-wide">
-                  2.0
-                </span>
-              </div>
-              <span className="text-[11px] text-zinc-400 dark:text-zinc-500 font-normal truncate">
-                Enterprise OS
+        <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+          {sidebarCollapsed ? (
+            <div className="inline-flex items-center justify-center px-2 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/80 dark:ring-indigo-500/30">
+              <span className="font-sans font-black text-[14px] tracking-tight text-zinc-950 dark:text-white">
+                Q<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center min-w-0">
+              <span className="font-sans font-black text-[18px] leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white truncate">
+                Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
               </span>
             </div>
           )}

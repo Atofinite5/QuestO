@@ -1,12 +1,108 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Settings, Database, RefreshCw, CheckCircle2,
-  AlertCircle, LogOut, Shield, Sparkles
+import {
+  Database, RefreshCw, CheckCircle2, AlertCircle, LogOut, Shield,
+  Sparkles, GitPullRequest, MessageSquare, Mail, Calendar, FileSpreadsheet,
+  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { ApiService, BackendSettings, BackendHealth, AiStatus } from '../../services/api';
+import {
+  ApiService,
+  BackendSettings,
+  BackendHealth,
+  AiStatus,
+  IntegrationConnectorItem,
+  IntegrationSignalItem,
+  IntegrationProviderId,
+} from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
+
+const PROVIDER_META: Record<
+  IntegrationProviderId,
+  {
+    icon: React.ReactNode;
+    subtitle: string;
+    cta: string;
+    tokenLabel: string;
+    tokenPlaceholder: string;
+    targetLabel: string;
+    targetPlaceholder: string;
+    oauthLabel?: string;
+    oauthEnvHint?: string;
+    tokenHelp: string;
+  }
+> = {
+  github: {
+    icon: <GitPullRequest className="w-5 h-5 text-zinc-900 dark:text-white" />,
+    subtitle: 'Auto-updates quests, XP & PR velocity from your real repositories.',
+    cta: 'Connect GitHub',
+    tokenLabel: 'GitHub Personal Access Token',
+    tokenPlaceholder: 'ghp_... or github_pat_...',
+    targetLabel: 'Repository (owner/repo)',
+    targetPlaceholder: 'Atofinite5/QuestO',
+    oauthLabel: 'Continue with GitHub OAuth',
+    oauthEnvHint: 'GITHUB_CLIENT_ID & GITHUB_CLIENT_SECRET',
+    tokenHelp: 'Generate a token at github.com/settings/tokens (repo + read:user) or authorize via GitHub OAuth.',
+  },
+  slack: {
+    icon: <MessageSquare className="w-5 h-5 text-purple-600 dark:text-purple-400" />,
+    subtitle: 'Pulls real standups & blocker alerts directly from your Slack channels.',
+    cta: 'Connect Slack',
+    tokenLabel: 'Slack Bot User OAuth Token',
+    tokenPlaceholder: 'xoxb-...',
+    targetLabel: 'Channel Name (e.g. #eng-standups)',
+    targetPlaceholder: '#eng-standups',
+    oauthLabel: 'Add to Slack Workspace',
+    oauthEnvHint: 'SLACK_CLIENT_ID & SLACK_CLIENT_SECRET',
+    tokenHelp: 'Use a Slack Bot Token (xoxb-...) with channels:read & channels:history from api.slack.com/apps.',
+  },
+  mail: {
+    icon: <Mail className="w-5 h-5 text-rose-600 dark:text-rose-400" />,
+    subtitle: 'Reads real candidate threads & escalation alerts from Gmail.',
+    cta: 'Connect Gmail',
+    tokenLabel: 'Google OAuth Access Token',
+    tokenPlaceholder: 'ya29....',
+    targetLabel: 'Inbox Label / Account (optional)',
+    targetPlaceholder: 'me',
+    oauthLabel: 'Continue with Google (Gmail)',
+    oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
+    tokenHelp: 'Connect via 1-click Google OAuth or paste a Google OAuth token with gmail.readonly scope.',
+  },
+  calendar: {
+    icon: <Calendar className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />,
+    subtitle: 'Syncs real upcoming meetings from Google Calendar into focus load.',
+    cta: 'Connect Calendar',
+    tokenLabel: 'Google OAuth Access Token',
+    tokenPlaceholder: 'ya29....',
+    targetLabel: 'Calendar ID',
+    targetPlaceholder: 'primary',
+    oauthLabel: 'Continue with Google Calendar',
+    oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
+    tokenHelp: 'Connect via 1-click Google OAuth or paste a Google OAuth token with calendar.readonly scope.',
+  },
+  sheets: {
+    icon: <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+    subtitle: 'Live two-way sync with your Google Apps Script spreadsheet.',
+    cta: 'Connect Sheets',
+    tokenLabel: 'Apps Script Web App URL',
+    tokenPlaceholder: 'https://script.google.com/macros/s/.../exec',
+    targetLabel: 'Sheet Label',
+    targetPlaceholder: 'Questo Ops Sheet',
+    oauthLabel: 'Continue with Google Sheets',
+    oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
+    tokenHelp: 'Deploy questo/gas/Code.js as a Web App and paste the /exec URL to verify live reads.',
+  },
+  n8n: {
+    icon: <Workflow className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
+    subtitle: 'Triggers live n8n workflows when blockers or PR reviews stall.',
+    cta: 'Connect n8n',
+    tokenLabel: 'n8n Webhook URL',
+    tokenPlaceholder: 'https://your-n8n.app/webhook/questo',
+    targetLabel: 'Workflow Label',
+    targetPlaceholder: 'Blocker Escalation Workflow',
+    tokenHelp: 'Paste an active n8n Webhook trigger URL; QuestO will verify it with a live HTTP POST.',
+  },
+};
 
 export const AppSettingsPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -14,7 +110,7 @@ export const AppSettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<BackendSettings>({
     webAppUrl: '',
     n8nWebhookUrl: '',
-    useLiveBackend: true
+    useLiveBackend: true,
   });
 
   const [isTesting, setIsTesting] = useState(false);
@@ -23,12 +119,196 @@ export const AppSettingsPage: React.FC = () => {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [savedNotification, setSavedNotification] = useState(false);
 
+  const [connectors, setConnectors] = useState<IntegrationConnectorItem[]>([]);
+  const [signals, setSignals] = useState<IntegrationSignalItem[]>([]);
+  const [syncBusyId, setSyncBusyId] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'integrations' | 'account'>('integrations');
+  const [showGatewayAdvanced, setShowGatewayAdvanced] = useState(false);
+
+  // Real Connect Modal state
+  const [modalConnector, setModalConnector] = useState<IntegrationConnectorItem | null>(null);
+  const [tokenInput, setTokenInput] = useState('');
+  const [targetInput, setTargetInput] = useState('');
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectBusy, setConnectBusy] = useState(false);
+  const [showManualToken, setShowManualToken] = useState(false);
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+
+  const loadAll = async () => {
+    const [h, ai, intg] = await Promise.all([
+      ApiService.getBackendHealth(),
+      ApiService.getAiStatus(),
+      ApiService.getIntegrations(),
+    ]);
+    setHealth(h);
+    setAiStatus(ai);
+    setConnectors(intg.connectors);
+    setSignals(intg.signals);
+  };
+
   useEffect(() => {
-    const loaded = ApiService.getSettings();
-    setSettings(loaded);
-    ApiService.getBackendHealth().then(setHealth);
-    ApiService.getAiStatus().then(setAiStatus);
+    setSettings(ApiService.getSettings());
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('connected');
+    const oauthError = params.get('oauth_error');
+    if (connected) {
+      const id = connected as IntegrationProviderId;
+      setStatusBanner({ ok: true, text: `${connected.toUpperCase()} connected directly! Syncing live data...` });
+      ApiService.pullIntegrationTool(id).then(() => loadAll());
+    } else if (oauthError) {
+      setStatusBanner({ ok: false, text: `OAuth error: ${oauthError}` });
+    }
+    void loadAll();
   }, []);
+
+  const openConnectModal = (c: IntegrationConnectorItem) => {
+    setModalConnector(c);
+    setTokenInput('');
+    setTargetInput(c.target || PROVIDER_META[c.id].targetPlaceholder);
+    setConnectError(null);
+    setShowManualToken(c.id === 'sheets' || c.id === 'n8n');
+    setOauthClientId('');
+    setOauthClientSecret('');
+  };
+
+  const handleDirectGitHubFlow = (c: IntegrationConnectorItem) => {
+    if (c.oauthReady) {
+      window.location.href = `${ApiService.API_BASE_URL}/api/integrations/github/oauth/start`;
+      return;
+    }
+    const basePublic = (c.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
+    const appBase = (c.frontendUrl || window.location.origin).replace(/\/$/, '');
+    const isLocalhost = basePublic.startsWith('http://localhost') || basePublic.startsWith('http://127.0.0.1');
+    const manifest: Record<string, unknown> = {
+      name: `QuestO-Sync-${Math.floor(1000 + Math.random() * 9000)}`,
+      url: appBase,
+      redirect_url: `${basePublic}/api/integrations/github/manifest/callback`,
+      callback_urls: [`${basePublic}/api/integrations/github/oauth/callback`],
+      request_oauth_on_install: true,
+      public: false,
+      default_permissions: {
+        contents: 'read',
+        issues: 'read',
+        pull_requests: 'read',
+        metadata: 'read',
+      },
+      default_events: ['pull_request', 'pull_request_review'],
+    };
+    if (!isLocalhost) {
+      manifest.hook_attributes = { url: `${basePublic}/api/webhooks/github`, active: true };
+    }
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = 'https://github.com/settings/apps/new';
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'manifest';
+    input.value = JSON.stringify(manifest);
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.submit();
+    document.body.removeChild(form);
+  };
+
+  const handleSaveOAuthAppAndLaunch = async () => {
+    if (!modalConnector) return;
+    if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
+      setConnectError('Both Client ID and Client Secret are required to enable OAuth.');
+      return;
+    }
+    setConnectBusy(true);
+    setConnectError(null);
+    const oauthGroupId =
+      modalConnector.id === 'mail' || modalConnector.id === 'calendar' || modalConnector.id === 'sheets'
+        ? ('google' as IntegrationProviderId)
+        : modalConnector.id;
+    const saved = await ApiService.saveOAuthConfig(oauthGroupId, oauthClientId.trim(), oauthClientSecret.trim());
+    setConnectBusy(false);
+    if (!saved.success) {
+      setConnectError(saved.message || 'Failed to save OAuth configuration.');
+      return;
+    }
+    window.location.href = `${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`;
+  };
+
+  const buildSlackManifestUrl = (c: IntegrationConnectorItem) => {
+    const basePublic = (c.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
+    const manifest = {
+      display_information: { name: 'QuestO', description: 'Sync engineering standups and blockers' },
+      features: { bot_user: { display_name: 'QuestO', always_online: true } },
+      oauth_config: {
+        redirect_urls: [`${basePublic}/api/integrations/slack/oauth/callback`],
+        scopes: { bot: ['channels:read', 'channels:history', 'users:read', 'chat:write'] },
+      },
+      settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
+    };
+    return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
+  };
+
+  const handleVerifyAndConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalConnector) return;
+    setConnectBusy(true);
+    setConnectError(null);
+
+    const payload =
+      modalConnector.id === 'sheets' || modalConnector.id === 'n8n'
+        ? { enabled: true, target: tokenInput.trim() || targetInput.trim(), token: tokenInput.trim() }
+        : { enabled: true, token: tokenInput.trim(), target: targetInput.trim() };
+
+    const res = await ApiService.connectIntegration(modalConnector.id, payload);
+    if (!res.success) {
+      setConnectError(res.message || 'Verification failed.');
+      setConnectBusy(false);
+      return;
+    }
+
+    // Immediately execute first real live pull
+    const pullRes = await ApiService.pullIntegrationTool(modalConnector.id);
+    await loadAll();
+    setConnectBusy(false);
+    setModalConnector(null);
+    setStatusBanner(
+      pullRes.success
+        ? { ok: true, text: `${modalConnector.name} connected and synced live!` }
+        : { ok: true, text: `${modalConnector.name} connected. (${pullRes.message || 'Run Sync Now to pull records'})` }
+    );
+  };
+
+  const handleDisconnect = async (c: IntegrationConnectorItem) => {
+    setConnectBusy(true);
+    await ApiService.connectIntegration(c.id, { enabled: false });
+    await loadAll();
+    setConnectBusy(false);
+    setModalConnector(null);
+    setStatusBanner({ ok: true, text: `Disconnected ${c.name}.` });
+  };
+
+  const handleSyncNow = async (c: IntegrationConnectorItem) => {
+    setSyncBusyId(c.id);
+    setStatusBanner(null);
+    const res = await ApiService.pullIntegrationTool(c.id);
+    await loadAll();
+    setSyncBusyId(null);
+    setStatusBanner(
+      res.success
+        ? { ok: true, text: res.signal?.summary || `${c.name} synced live.` }
+        : { ok: false, text: res.message || `Failed to sync ${c.name}.` }
+    );
+  };
+
+  const handleCopyWebhook = async (id: string, fullUrl: string) => {
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedKey(id);
+      setTimeout(() => setCopiedKey((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,14 +320,10 @@ export const AppSettingsPage: React.FC = () => {
   const handleTestConnection = async () => {
     setIsTesting(true);
     setTestResult(null);
-
-    const [res, h, ai] = await Promise.all([
+    const [res] = await Promise.all([
       ApiService.testBackendConnection(settings.webAppUrl),
-      ApiService.getBackendHealth(),
-      ApiService.getAiStatus(),
+      loadAll(),
     ]);
-    setHealth(h);
-    setAiStatus(ai);
     setIsTesting(false);
     setTestResult(res);
   };
@@ -65,57 +341,253 @@ export const AppSettingsPage: React.FC = () => {
     });
   };
 
+  const connectedCount = connectors.filter((c) => c.enabled).length;
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-8">
-      <PageHeader
-        title="Settings & Cloud Gateway"
-        subtitle="Manage your workspace connector and review agent credentials and operational boundaries."
-      />
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <PageHeader
+          title="Settings"
+          subtitle="Manage your connected workspace apps, account profile, and security preferences."
+        />
 
-      {/* Account Info Card */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
-        <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-          <Shield className="w-4 h-4 text-indigo-500" />
-          <span>Active Session & Access Permissions</span>
-        </h3>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-          <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800">
-            <span className="text-[10px] text-zinc-400 uppercase font-semibold block mb-0.5">Signed In As</span>
-            <span className="font-bold text-zinc-900 dark:text-white text-sm">{user?.name}</span>
-            <span className="text-zinc-500 block">{user?.email}</span>
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800">
-            <span className="text-[10px] text-zinc-400 uppercase font-semibold block mb-0.5">Assigned Organizational Role</span>
-            <span className="font-bold text-indigo-600 dark:text-indigo-400 text-sm">{user?.role}</span>
-            <span className="text-zinc-500 block">{user?.companyName}</span>
-          </div>
+        {/* Segmented Tab Switcher: Integrations | Account */}
+        <div className="inline-flex items-center p-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shrink-0 self-start sm:self-auto">
+          {[
+            { id: 'integrations' as const, label: 'Integrations' },
+            { id: 'account' as const, label: 'Account' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === tab.id
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Backend Settings Form */}
-      <form onSubmit={handleSave} className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-5">
-        <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+      {statusBanner && (
+        <div
+          className={`p-3.5 rounded-2xl text-xs font-medium flex items-center justify-between gap-3 border ${
+            statusBanner.ok
+              ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25'
+              : 'bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-500/25'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {statusBanner.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            <span>{statusBanner.text}</span>
+          </div>
+          <button type="button" onClick={() => setStatusBanner(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'integrations' && (
+        <div className="space-y-8">
+      {/* Real Direct Integrations Grid */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+              Apps & Tools
+            </h3>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {connectedCount} of {connectors.length || 6} connected · Verified against live external APIs
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {connectors.map((c) => {
+            const meta = PROVIDER_META[c.id];
+            const isBusy = syncBusyId === c.id;
+
+            return (
+              <div
+                key={c.id}
+                className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 p-5 space-y-3.5 shadow-xs transition-all hover:border-zinc-300 dark:hover:border-zinc-700"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                    {meta.icon}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{c.name}</h4>
+                      {c.enabled ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {c.connectedAccount || 'Connected'}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-medium text-zinc-400 shrink-0">Not connected</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                      {meta.subtitle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                  <span className="text-[11px] text-zinc-400 truncate">
+                    {c.enabled
+                      ? `${c.target ? `${c.target} · ` : ''}${c.eventsIngested} live records`
+                      : 'Requires real OAuth or API token'}
+                  </span>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {c.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => openConnectModal(c)}
+                        title="Manage Connection"
+                        className="p-1.5 rounded-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {c.enabled ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleSyncNow(c)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        <span>{isBusy ? 'Syncing...' : 'Sync Now'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openConnectModal(c)}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                      >
+                        <span>{meta.cta}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Live Synced Activity */}
+      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-500" />
+              <span>Live Synced Updates</span>
+            </h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Real events pulled via API or received via webhook from your connected accounts.
+            </p>
+          </div>
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+            {signals.length} event(s)
+          </span>
+        </div>
+
+        {signals.length > 0 ? (
+          <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {signals.slice(0, 8).map((sig) => (
+              <div key={sig.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                    {PROVIDER_META[sig.provider].icon}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">{sig.title}</span>
+                      {sig.severity !== 'info' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                          Needs Attention
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">{sig.summary}</p>
+                  </div>
+                </div>
+                <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">{sig.timestamp}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-zinc-400 py-5 text-center">
+            No live events synced yet. Connect a real account above (e.g., GitHub or Slack) to pull real data.
+          </p>
+        )}
+      </div>
+        </div>
+      )}
+
+      {activeTab === 'account' && (
+        <div className="space-y-6">
+          {/* Account Profile Card */}
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+            <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+              <Shield className="w-4 h-4 text-indigo-500" />
+              <span>Account Profile & Role</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800">
+                <span className="text-[10px] text-zinc-400 uppercase font-semibold block mb-0.5">Signed In As</span>
+                <span className="font-bold text-zinc-900 dark:text-white text-sm">{user?.name}</span>
+                <span className="text-zinc-500 block">{user?.email}</span>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-100 dark:border-zinc-800">
+                <span className="text-[10px] text-zinc-400 uppercase font-semibold block mb-0.5">Workspace & Role</span>
+                <span className="font-bold text-indigo-600 dark:text-indigo-400 text-sm">{user?.role}</span>
+                <span className="text-zinc-500 block">{user?.companyName}</span>
+              </div>
+            </div>
+          </div>
+
+      {/* Collapsible Advanced Settings */}
+      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
               <Database className="w-4 h-4 text-indigo-500" />
-              <span>Operations Connector</span>
+              <span>Workspace & System Details</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Identity and company membership live in Supabase PostgreSQL. Google Sheets stays an optional operations connector.
+              Signed in as {user?.name} ({user?.role}) · {health?.status === 'ok' ? `Backend online :${health.port}` : 'Backend offline'}
             </p>
           </div>
-
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold">
-            <span className={`w-2 h-2 rounded-full ${health?.status === 'ok' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-            <span className={health?.status === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
-              {health?.status === 'ok' ? `Microservice Online (:${health.port})` : 'Offline Preview Mode'}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowGatewayAdvanced(!showGatewayAdvanced)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+          >
+            <span>{showGatewayAdvanced ? 'Hide Advanced' : 'Advanced Settings'}</span>
+            <ExternalLink className="w-3 h-3" />
+          </button>
         </div>
 
-        <div className="space-y-4">
+        {showGatewayAdvanced && (
+          <form onSubmit={handleSave} className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
           {/* Microservice Endpoint Readout */}
           <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
             <div className="flex items-center justify-between">
@@ -167,121 +639,312 @@ export const AppSettingsPage: React.FC = () => {
             )}
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-semibold uppercase text-zinc-500">
-                Google Apps Script Web App URL (Optional Override)
-              </label>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                  Google Apps Script URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={settings.webAppUrl}
+                  onChange={(e) => setSettings({ ...settings, webAppUrl: e.target.value })}
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                  n8n Webhook URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={settings.n8nWebhookUrl}
+                  onChange={(e) => setSettings({ ...settings, n8nWebhookUrl: e.target.value })}
+                  placeholder="https://n8n.company.com/webhook/questo-blocker"
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
             </div>
-            <input
-              type="url"
-              value={settings.webAppUrl}
-              onChange={(e) => setSettings({ ...settings, webAppUrl: e.target.value })}
-              placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono outline-none focus:ring-2 focus:ring-indigo-500"
-            />
+
             {testResult && (
-              <div className={`mt-2 p-2.5 rounded-xl text-xs flex items-center gap-2 ${
-                testResult.success 
-                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20' 
+              <div className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                testResult.success
+                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
                   : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20'
               }`}>
                 {testResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
                 <span>{testResult.message}</span>
               </div>
             )}
-          </div>
 
-          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs text-zinc-600 dark:text-zinc-300 space-y-1.5">
-            <div>
-              <span className="font-semibold text-zinc-900 dark:text-white">Autonomous Agent Engine:</span> Primary LLM via Groq (<code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">GROQ_CHAT_MODEL=openai/gpt-oss-120b</code>), automatic fallback via AiCredits (<code className="font-mono">AI_PROVIDER_API_KEY</code>), and Audio STT via Groq (<code className="font-mono">whisper-large-v3</code>) in <code className="font-mono">backend/.env</code>.
+            <div className="flex items-center justify-between pt-2">
+              {savedNotification ? (
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Saved
+                </span>
+              ) : <span />}
+              {PERMISSIONS.canManageSettings(user?.role) && (
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 cursor-pointer"
+                >
+                  Save Overrides
+                </button>
+              )}
             </div>
-            {aiStatus && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
-                <span className={`px-2 py-0.5 rounded-md ${aiStatus.isLive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
-                  Primary LLM: {aiStatus.isLive ? `${aiStatus.provider} (${aiStatus.model})` : 'Telemetry Fallback (set GROQ_API_KEY or AI_PROVIDER_API_KEY)'}
-                </span>
-                {aiStatus.fallbackProvider && (
-                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                    Fallback: {aiStatus.fallbackProvider}
-                  </span>
-                )}
-                <span className={`px-2 py-0.5 rounded-md ${aiStatus.isAudioLive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
-                  Audio: {aiStatus.isAudioLive ? `${aiStatus.audioProvider} (${aiStatus.audioModel})` : `Groq ${aiStatus.audioModel || 'whisper-large-v3'} (set GROQ_API_KEY)`}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">Secret tokens (<code className="font-mono">AI_PROVIDER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">GAS_SHARED_TOKEN</code>, <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>) belong strictly in <code className="font-mono">backend/.env</code>.</p>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">
-              n8n Incident Webhook Dispatcher URL
-            </label>
-            <input
-              type="url"
-              value={settings.n8nWebhookUrl}
-              onChange={(e) => setSettings({ ...settings, n8nWebhookUrl: e.target.value })}
-              placeholder="https://n8n.company.com/webhook/questo-blocker"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-        </div>
-
-        <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-          <div>
-            {savedNotification && (
-              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Settings Saved Successfully
-              </span>
-            )}
-          </div>
-          {PERMISSIONS.canManageSettings(user?.role) ? (
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity shadow-sm"
-            >
-              Save Gateway Settings
-            </button>
-          ) : (
-            <span className="text-[11px] text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 rounded-full font-mono">
-              Read-Only • Requires CEO or Super Admin clearance to update
-            </span>
-          )}
-        </div>
-      </form>
-
-      {/* Setup Guide Card */}
-      <div className="p-6 rounded-3xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-500/20 space-y-3">
-        <h4 className="text-sm font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-indigo-500" />
-          <span>Quick 3-Step Google Sheet Connection Guide</span>
-        </h4>
-        <ol className="text-xs text-zinc-700 dark:text-zinc-300 space-y-1.5 list-decimal list-inside pl-1">
-          <li>Create a new spreadsheet at <a href="https://sheets.new" target="_blank" rel="noreferrer" className="text-indigo-600 underline">sheets.new</a></li>
-          <li>Open <strong>Extensions → Apps Script</strong> and paste the contents of <code className="bg-white/80 dark:bg-zinc-900 px-1 py-0.5 rounded font-mono">questo/gas/QuestoBundle.js</code></li>
-              <li>Store the Sentinel Agent API key in the private project properties. Never put it in a Sheet or browser setting.</li>
-        </ol>
+          </form>
+        )}
       </div>
 
-      {/* Danger Zone */}
+      {/* Sign Out Card */}
       <div className="p-6 rounded-3xl bg-rose-50/30 dark:bg-rose-950/10 border border-rose-200/50 dark:border-rose-500/10 flex items-center justify-between">
         <div>
-          <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200">Sign Out of Workspace</h4>
-          <p className="text-xs text-rose-700/80 dark:text-rose-400">Terminates active session on this device.</p>
+          <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200 flex items-center gap-2">
+            <Shield className="w-4 h-4 text-rose-500" />
+            <span>Sign Out of Workspace</span>
+          </h4>
+          <p className="text-xs text-rose-700/80 dark:text-rose-400 mt-0.5">Terminates active session on this device.</p>
         </div>
         <button
           type="button"
           onClick={logout}
-          className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition-colors flex items-center gap-1.5"
+          className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Sign Out</span>
         </button>
       </div>
+        </div>
+      )}
+
+      {/* Real Account Connection Modal */}
+      {modalConnector && (() => {
+        const meta = PROVIDER_META[modalConnector.id];
+        const webhookUrl = `${ApiService.API_BASE_URL}${modalConnector.webhookPath}`;
+        const isGoogle = modalConnector.id === 'mail' || modalConnector.id === 'calendar' || modalConnector.id === 'sheets';
+        const basePublic = (modalConnector.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
+        const callbackUrl = isGoogle
+          ? `${basePublic}/api/integrations/google/oauth/callback`
+          : `${basePublic}/api/integrations/${modalConnector.id}/oauth/callback`;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+            <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center">
+                    {meta.icon}
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                      Connect {modalConnector.name}
+                    </h3>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {modalConnector.id === 'github'
+                        ? 'Authorize QuestO directly on GitHub — zero token copying.'
+                        : 'Authorize with your real workspace account.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalConnector(null)}
+                  className="p-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* PRIMARY: Direct 1-Click OAuth Connect */}
+              {modalConnector.id === 'github' ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => handleDirectGitHubFlow(modalConnector)}
+                    className="w-full py-3 px-4 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
+                  >
+                    <GitPullRequest className="w-4 h-4" />
+                    <span>{modalConnector.oauthReady ? 'Continue with GitHub' : 'Connect GitHub Directly'}</span>
+                  </button>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center leading-relaxed">
+                    {modalConnector.oauthReady
+                      ? 'Redirects to GitHub to authorize your repositories.'
+                      : 'Opens GitHub to create & authorize your QuestO sync app in 2 clicks — no tokens required.'}
+                  </p>
+                </div>
+              ) : meta.oauthLabel ? (
+                <div className="space-y-3">
+                  {modalConnector.oauthReady ? (
+                    <a
+                      href={`${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`}
+                      className="w-full py-3 px-4 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>{meta.oauthLabel}</span>
+                    </a>
+                  ) : (
+                    <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                      <div className="text-xs space-y-1.5">
+                        <p className="font-bold text-zinc-900 dark:text-white">
+                          {isGoogle ? 'Connect Google Workspace (Gmail, Calendar & Sheets)' : `1-Click ${modalConnector.name} OAuth Setup`}
+                        </p>
+                        {modalConnector.id === 'slack' ? (
+                          <a
+                            href={buildSlackManifestUrl(modalConnector)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Step 1: Create Pre-Configured Slack App</span>
+                          </a>
+                        ) : (
+                          <a
+                            href="https://console.cloud.google.com/apis/credentials"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Step 1: Open Google OAuth Credentials</span>
+                          </a>
+                        )}
+                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-zinc-500">
+                          <span className="truncate">Redirect URI: <code className="text-indigo-600 dark:text-indigo-400">{callbackUrl}</code></span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyWebhook(`cb-${modalConnector.id}`, callbackUrl)}
+                            className="text-indigo-600 dark:text-indigo-400 font-semibold shrink-0 cursor-pointer"
+                          >
+                            {copiedKey === `cb-${modalConnector.id}` ? 'Copied' : 'Copy URI'}
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={oauthClientId}
+                        onChange={(e) => setOauthClientId(e.target.value)}
+                        placeholder={isGoogle ? 'Google OAuth Client ID' : 'Slack App Client ID'}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <input
+                        type="password"
+                        value={oauthClientSecret}
+                        onChange={(e) => setOauthClientSecret(e.target.value)}
+                        placeholder={isGoogle ? 'Google OAuth Client Secret' : 'Slack App Client Secret'}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleSaveOAuthAppAndLaunch}
+                        className="w-full py-2.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {connectBusy ? 'Saving...' : `Authorize & ${meta.oauthLabel}`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {/* Optional Toggle for Token / URL Fallback */}
+              {modalConnector.id !== 'sheets' && modalConnector.id !== 'n8n' && (
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                  <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                  <button
+                    type="button"
+                    onClick={() => setShowManualToken(!showManualToken)}
+                    className="hover:text-zinc-700 dark:hover:text-zinc-200 font-medium cursor-pointer"
+                  >
+                    {showManualToken ? 'Hide manual token option' : 'Or use API token / repo'}
+                  </button>
+                  <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                </div>
+              )}
+
+              {showManualToken && (
+                <form onSubmit={handleVerifyAndConnect} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>{meta.tokenLabel}</span>
+                    </label>
+                    <input
+                      type="password"
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder={modalConnector.hasToken ? '•••••••• (stored — leave blank to keep)' : meta.tokenPlaceholder}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">{meta.tokenHelp}</p>
+                  </div>
+
+                  {modalConnector.id !== 'sheets' && modalConnector.id !== 'n8n' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        {meta.targetLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={targetInput}
+                        onChange={(e) => setTargetInput(e.target.value)}
+                        placeholder={meta.targetPlaceholder}
+                        className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 text-[11px] text-zinc-500">
+                    <span className="truncate">Webhook URL: {webhookUrl}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWebhook(modalConnector.id, webhookUrl)}
+                      className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-semibold shrink-0 cursor-pointer"
+                    >
+                      {copiedKey === modalConnector.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedKey === modalConnector.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={connectBusy}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      {connectBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{connectBusy ? 'Verifying...' : 'Verify & Save'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {connectError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{connectError}</span>
+                </div>
+              )}
+
+              {modalConnector.enabled && (
+                <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+                  <span className="text-[11px] text-zinc-400">
+                    Connected as {modalConnector.connectedAccount || modalConnector.name}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={connectBusy}
+                    onClick={() => handleDisconnect(modalConnector)}
+                    className="px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-rose-50 hover:text-rose-600 text-xs font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
-
