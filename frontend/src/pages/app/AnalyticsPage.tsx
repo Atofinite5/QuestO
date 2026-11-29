@@ -300,49 +300,67 @@ export const AnalyticsPage: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
-        {/* KPI Metric Strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {/* Sculpted 4-Cell Apple Hairline Telemetry Strip */}
+        <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
           {[
             {
               label: 'Completion Rate',
               value: `${completionPct}%`,
               sub: `${totalDone} of ${totalScopedTasks} quests shipped`,
-              icon: <CheckCircle2 className="w-4 h-4 text-emerald-500" />,
-              accent: 'bg-emerald-500',
+              icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />,
+              pill: null,
             },
             {
-              label: 'Avg Delivery Reliability',
+              label: 'Avg. Delivery Reliability',
               value: `${avgReliability}%`,
-              sub: `Across ${membersData.length} team member(s)`,
-              icon: <ShieldCheck className="w-4 h-4 text-indigo-500" />,
-              accent: 'bg-indigo-500',
+              sub: `across ${membersData.length} team member(s)`,
+              icon: <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />,
+              pill: null,
             },
             {
               label: 'Active Blockers',
               value: totalBlockers,
-              sub: `${eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length} standup • ${scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length} quest`,
-              icon: <AlertTriangle className="w-4 h-4 text-rose-500" />,
-              accent: 'bg-rose-500',
+              sub: `${eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length} standup · ${scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length} quest`,
+              icon: <AlertTriangle className={`w-3.5 h-3.5 ${totalBlockers > 0 ? 'text-rose-500' : 'text-zinc-400'}`} />,
+              pill: totalBlockers > 0 ? 'Attention' : 'Clear',
+              pillTone:
+                totalBlockers > 0
+                  ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                  : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+              dotTone: totalBlockers > 0 ? 'bg-rose-500' : 'bg-emerald-500',
             },
             {
               label: 'Standup Morale',
               value: `${avgSentiment}/10`,
-              sub: `From ${eods.length} standup check-in(s) · ${totalOrgXp.toLocaleString()} XP`,
-              icon: <Activity className="w-4 h-4 text-amber-500" />,
-              accent: 'bg-amber-500',
+              sub: `${eods.length} check-in(s) · ${totalOrgXp.toLocaleString()} XP`,
+              icon: <Activity className="w-3.5 h-3.5 text-amber-500" />,
+              pill: null,
             },
           ].map((kpi) => (
-            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 overflow-hidden">
-              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
-              <div className="pl-2">
-                <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
-                  {kpi.icon}
-                </div>
-                <p className="text-3xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+            <div
+              key={kpi.label}
+              className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                  {kpi.label}
+                </span>
+                {kpi.pill ? (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${kpi.pillTone}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${kpi.dotTone}`} />
+                    {kpi.pill}
+                  </span>
+                ) : (
+                  <span className="shrink-0">{kpi.icon}</span>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[26px] leading-none font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
                   {kpi.value}
-                </p>
-                <p className="mt-1 text-xs text-zinc-400 truncate">{kpi.sub}</p>
+                </span>
+                <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
+                  {kpi.sub}
+                </span>
               </div>
             </div>
           ))}
