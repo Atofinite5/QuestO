@@ -146,6 +146,8 @@ function getEnrichedConnectors() {
       target:
         c.id === 'mail' && isHostingerMailConfigured() && !c.target
           ? env.hostingerMailFrom
+          : c.id === 'slack' && !c.target
+          ? env.slackChannel
           : c.target,
       oauthReady: isOAuthConfigured(c.id),
       hasToken,
@@ -683,18 +685,33 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
       if (!chJson.ok || !chJson.channels) {
         return res.status(502).json({ status: 'error', message: `Slack conversations.list failed: ${chJson.error}` });
       }
-      const wanted = connector.target.replace(/#/g, '').split(',')[0]?.trim().toLowerCase();
+      const wanted = (connector.target || env.slackChannel || '').replace(/#/g, '').split(',')[0]?.trim().toLowerCase();
       const targetChannel =
         chJson.channels.find((c) => c.name.toLowerCase() === wanted) || chJson.channels[0];
       if (!targetChannel) {
         return res.status(404).json({ status: 'error', message: 'No accessible Slack channels found for this bot token.' });
       }
-      const histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
+      let histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      let histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      if (!histJson.ok && histJson.error === 'not_in_channel') {
+        await fetch('https://slack.com/api/conversations.join', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ channel: targetChannel.id }),
+        }).catch(() => {});
+        histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      }
       if (!histJson.ok) {
-        return res.status(502).json({ status: 'error', message: `Slack history failed (${targetChannel.name}): ${histJson.error}` });
+        const hint =
+          histJson.error === 'not_in_channel'
+            ? ` — In Slack, open #${targetChannel.name} → Integrations → Add an App → QuestO`
+            : '';
+        return res.status(502).json({ status: 'error', message: `Slack history failed (#${targetChannel.name}): ${histJson.error}${hint}` });
       }
       const msgs = histJson.messages || [];
       const blockerMsgs = msgs.filter((m) => /block|p0|urgent|stuck|down/i.test(m.text || ''));

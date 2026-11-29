@@ -14,3 +14,4 @@
 - [2026-11-28] Phase 3: Added `TRIAL_CANDIDATE` role, `POST /api/applicants/:id/start-trial`, `GET /api/github/trial-scorecard`, and 3-Day Work-Sample Trial panel in TalentPage.
 - [2026-11-28] Added SlackService (`SLACK_WEBHOOK_URL` / `SLACK_BOT_TOKEN`), `/webhook/github` route alias, `pull_request_review_comment` handling, and `GITHUB_WEBHOOK_SECRET` in `backend/.env`.
 - [2026-11-28] Integrated Slack alerts across Standup Nudges (`POST /api/slack/nudge`), EOD blockers, Tasks, Leaves, Meetings, Talent/Trial events, and Settings (`AppSettingsPage.tsx`, `StandupsPage.tsx`).
+- [2026-11-29] Unified SlackService with `store.integrationSecrets.slack`, defaulted Slack connector target to `env.slackChannel`, and added `not_in_channel` auto-join/hint in `integrations.ts`.

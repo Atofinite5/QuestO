@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { store } from '../store/memoryStore.js';
 
 export interface SlackSendResult {
   sent: boolean;
@@ -52,9 +53,13 @@ function forwardToN8n(source: string, payload: Record<string, unknown>): void {
   }).catch(() => {});
 }
 
+function getSlackBotToken(): string {
+  return store.integrationSecrets.slack?.accessToken || env.slackBotToken || '';
+}
+
 export const SlackService = {
   isConfigured(): boolean {
-    return Boolean(env.slackWebhookUrl || (env.slackBotToken && env.slackChannel));
+    return Boolean(env.slackWebhookUrl || (getSlackBotToken() && env.slackChannel));
   },
 
   async sendMessage(text: string, blocks?: unknown[]): Promise<SlackSendResult> {
@@ -75,13 +80,14 @@ export const SlackService = {
       }
     }
 
-    if (env.slackBotToken && env.slackChannel) {
+    const botToken = getSlackBotToken();
+    if (botToken && env.slackChannel) {
       try {
         const res = await fetch('https://slack.com/api/chat.postMessage', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            Authorization: `Bearer ${env.slackBotToken}`,
+            Authorization: `Bearer ${botToken}`,
           },
           body: JSON.stringify({
             channel: env.slackChannel,
