@@ -70,6 +70,8 @@ const normalizeTaskStatus = (status: unknown): TaskRecord['status'] => {
   return 'Backlog';
 };
 
+const taskRepoCache = new Map<string, string>();
+
 const mapTaskFromDb = (r: any): TaskRecord => ({
   taskId: r.task_id,
   title: r.title,
@@ -83,10 +85,11 @@ const mapTaskFromDb = (r: any): TaskRecord => ({
   deadline: r.deadline,
   completedAt: r.completed_at ?? undefined,
   blockerDetails: r.blocker_details ?? undefined,
+  repo: r.repo ?? taskRepoCache.get(String(r.task_id || '').toUpperCase()) ?? undefined,
   tags: Array.isArray(r.tags) ? r.tags : [],
 });
 
-const mapTaskToDb = (t: TaskRecord) => ({
+const mapTaskToDb = (t: TaskRecord, includeRepo = true) => ({
   task_id: t.taskId,
   title: t.title,
   description: t.description,
@@ -99,6 +102,7 @@ const mapTaskToDb = (t: TaskRecord) => ({
   deadline: t.deadline,
   completed_at: t.completedAt ?? null,
   blocker_details: t.blockerDetails ?? null,
+  ...(includeRepo ? { repo: t.repo ?? null } : {}),
   tags: t.tags || [],
 });
 
@@ -395,7 +399,7 @@ export class DataService {
         if (data.length > 0) return data.map(mapTaskFromDb);
         if (!seededTables.has('tasks') && store.tasks.length > 0) {
           seededTables.add('tasks');
-          await execDbWrite('seed-tasks', sb.from('tasks').upsert(store.tasks.map(mapTaskToDb)));
+          await execDbWrite('seed-tasks', sb.from('tasks').upsert(store.tasks.map((t) => mapTaskToDb(t, false))));
         }
       }
     }
@@ -403,22 +407,34 @@ export class DataService {
   }
 
   public static async upsertTask(task: TaskRecord): Promise<void> {
+    if (task.repo) taskRepoCache.set(task.taskId.toUpperCase(), task.repo);
     const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
     if (idx >= 0) store.tasks[idx] = task;
     else store.tasks.unshift(task);
 
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task)));
+    if (sb) {
+      const ok = await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task, true)));
+      if (!ok) {
+        await execDbWrite('upsert-task-legacy', sb.from('tasks').upsert(mapTaskToDb(task, false)));
+      }
+    }
   }
 
   public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<void> {
     for (const task of tasks) {
+      if (task.repo) taskRepoCache.set(task.taskId.toUpperCase(), task.repo);
       const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
       if (idx >= 0) store.tasks[idx] = task;
       else store.tasks.unshift(task);
     }
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map(mapTaskToDb)));
+    if (sb) {
+      const ok = await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, true))));
+      if (!ok) {
+        await execDbWrite('upsert-tasks-batch-legacy', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, false))));
+      }
+    }
   }
 
   public static async updateTaskStatus(

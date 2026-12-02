@@ -36,6 +36,7 @@ export interface TaskItem {
   deadline: string;
   completedAt?: string;
   blockerDetails?: string;
+  repo?: string;
   tags: string[];
 }
 

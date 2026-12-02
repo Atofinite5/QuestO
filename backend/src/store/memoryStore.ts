@@ -27,6 +27,7 @@ export interface TaskRecord {
   deadline: string;
   completedAt?: string;
   blockerDetails?: string;
+  repo?: string;
   tags: string[];
 }
 
@@ -135,6 +136,46 @@ export interface PullRequestRecord {
   cycleTimeHours?: number;
   reviewers: string[];
   checksConclusion?: 'success' | 'failure' | 'pending';
+}
+
+export type VerificationVerdict = 'VERIFIED_DONE' | 'PARTIAL_NEEDS_REVIEW' | 'FAILED_QUALITY' | 'UNVERIFIED';
+
+export interface WorkVerificationChecks {
+  prLinked: boolean;
+  prMerged: boolean;
+  ciPassed: 'pass' | 'fail' | 'pending' | 'unknown';
+  peerApproved: boolean;
+  testsIncluded: boolean;
+  smallBatch: boolean;
+  cleanDiff: boolean;
+}
+
+export interface DeveloperGithubAuthRecord {
+  email: string;
+  githubLogin: string;
+  accessToken: string;
+  avatarUrl?: string;
+  repos?: string[];
+  connectedAt: string;
+}
+
+export interface WorkVerificationRecord {
+  key: string;
+  targetType: 'task' | 'standup';
+  targetId: string;
+  verdict: VerificationVerdict;
+  score: number;
+  codeQualityScore: number;
+  requirementMatchPct?: number;
+  linkedPrId?: string;
+  prUrl?: string;
+  prState?: string;
+  repo?: string;
+  checks: WorkVerificationChecks;
+  findings: string[];
+  aiSummary?: string;
+  provider?: string;
+  verifiedAt: string;
 }
 
 export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
@@ -339,6 +380,8 @@ export const store = {
     },
   ] as IntegrationConnectorRecord[],
   integrationSignals: [] as IntegrationSignalRecord[],
+  workVerifications: {} as Record<string, WorkVerificationRecord>,
+  developerGithubAuth: {} as Record<string, DeveloperGithubAuthRecord>,
   integrationSecrets: {} as Partial<Record<IntegrationProviderId, { accessToken?: string; account?: string }>>,
   oauthApps: {} as Partial<Record<IntegrationProviderId, { clientId: string; clientSecret: string; appSlug?: string; webhookSecret?: string }>>,
   meetingPolicy: {

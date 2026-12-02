@@ -9,6 +9,7 @@ import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { SlackService } from './services/slackService.js';
+import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
 import {
   isHostingerMailConfigured,
@@ -152,6 +153,7 @@ app.post('/api/eods', async (req, res) => {
   };
 
   await DataService.createEod(newItem, Boolean(replaceExisting));
+  const verification = await WorkVerificationService.verifyStandup(newItem);
 
   if (hasBlocker) {
     void SlackService.notifyOperationalEvent({
@@ -167,6 +169,7 @@ app.post('/api/eods', async (req, res) => {
     status: 'success',
     result: {
       ...newItem,
+      verification,
       suggestedAdvice: hasBlocker
         ? 'CTO intervention recommended: Unblock dependency or allocate infra quota.'
         : 'Maintain current velocity and milestone pacing.',
@@ -251,6 +254,10 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   if (!result.task) {
     return res.status(404).json({ status: 'error', message: 'Task not found' });
   }
+  const verification =
+    status === 'In Review' || status === 'Done'
+      ? (await WorkVerificationService.verifyTask(result.task)).verification
+      : undefined;
   if (status === 'Done') {
     void SlackService.notifyOperationalEvent({
       type: 'TASK_COMPLETED',
@@ -260,7 +267,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
       xpAwarded: result.xpAwarded,
     });
   }
-  res.json({ status: 'success', ...result });
+  res.json({ status: 'success', ...result, ...(verification ? { verification } : {}) });
 });
 
 /* ─── Team ─────────────────────────────────────────────────── */

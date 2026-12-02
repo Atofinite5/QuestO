@@ -15,3 +15,5 @@
 - [2026-11-28] Added SlackService (`SLACK_WEBHOOK_URL` / `SLACK_BOT_TOKEN`), `/webhook/github` route alias, `pull_request_review_comment` handling, and `GITHUB_WEBHOOK_SECRET` in `backend/.env`.
 - [2026-11-28] Integrated Slack alerts across Standup Nudges (`POST /api/slack/nudge`), EOD blockers, Tasks, Leaves, Meetings, Talent/Trial events, and Settings (`AppSettingsPage.tsx`, `StandupsPage.tsx`).
 - [2026-11-29] Unified SlackService with `store.integrationSecrets.slack`, defaulted Slack connector target to `env.slackChannel`, and added `not_in_channel` auto-join/hint in `integrations.ts`.
+- [2026-12-02] Added independent work/PR/code-quality verification (`WorkVerificationService`, `/api/github/verify-task/:id`, `/api/github/verify-standup/:id`, `/api/github/verifications`) + UI audit cards in `TasksPage.tsx` and `StandupsPage.tsx`.
+- [2026-12-02] Switched verification to per-developer GitHub OAuth (`developerGithubAuth`, `/api/integrations/github/status`, OAuth `state`) + per-task `repo` (`202612020001_task_repo.sql`, `TasksPage.tsx`, `StandupsPage.tsx`).

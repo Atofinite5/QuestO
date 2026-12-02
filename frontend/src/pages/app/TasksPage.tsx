@@ -9,7 +9,8 @@ import {
   Flame, Zap, Check, Shield, GripVertical, GitPullRequest
 } from 'lucide-react';
 import { TaskItem } from '../../types';
-import { ApiService, GitHubPrItem } from '../../services/api';
+import { ApiService, GitHubDeveloperStatus, GitHubPrItem, WorkVerificationReport } from '../../services/api';
+import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
@@ -131,9 +132,17 @@ export const TasksPage: React.FC = () => {
     return d.toISOString().substring(0, 10);
   });
   const [linkedPrMap, setLinkedPrMap] = useState<Record<string, GitHubPrItem>>({});
+  const [verificationMap, setVerificationMap] = useState<Record<string, WorkVerificationReport>>({});
+  const [verifyingTaskId, setVerifyingTaskId] = useState<string | null>(null);
+  const [newTaskRepo, setNewTaskRepo] = useState('Atofinite5/QuestO');
+  const [githubStatus, setGithubStatus] = useState<GitHubDeveloperStatus | null>(null);
 
   useEffect(() => {
     loadTasks();
+    ApiService.getGitHubDeveloperStatus(user?.email).then((gh) => {
+      setGithubStatus(gh);
+      if (gh.defaultRepo) setNewTaskRepo(gh.defaultRepo);
+    });
     ApiService.getTeam().then((tm) => {
       const members = tm.map(m => ({ name: m.name, email: m.email }));
       if (user?.name && !members.some(m => m.name.toLowerCase() === user.name.toLowerCase())) {
@@ -146,17 +155,51 @@ export const TasksPage: React.FC = () => {
 
   const loadTasks = async () => {
     setIsLoading(true);
-    const [loaded, gh] = await Promise.all([
+    const [loaded, gh, verifications] = await Promise.all([
       ApiService.getTasks(),
       ApiService.getGitHubMetrics(),
+      ApiService.getWorkVerifications(),
     ]);
     const prMap: Record<string, GitHubPrItem> = {};
     for (const pr of gh.pullRequests || []) {
       if (pr.linkedTaskId) prMap[pr.linkedTaskId.toUpperCase()] = pr;
     }
+    const taskVerifications: Record<string, WorkVerificationReport> = {};
+    for (const [k, v] of Object.entries(verifications || {})) {
+      if (k.startsWith('task:')) {
+        taskVerifications[k.slice(5).toUpperCase()] = v;
+      }
+    }
     setLinkedPrMap(prMap);
+    setVerificationMap(taskVerifications);
     setTasks(loaded);
     setIsLoading(false);
+  };
+
+  const handleVerifyTask = async (taskId: string, prUrl?: string, repo?: string) => {
+    setVerifyingTaskId(taskId);
+    try {
+      const targetTask = tasks.find((t) => t.taskId === taskId);
+      const effectiveRepo = repo ?? targetTask?.repo;
+      const res = await ApiService.verifyTaskWork(taskId, {
+        ...(prUrl ? { prUrl } : {}),
+        ...(effectiveRepo ? { repo: effectiveRepo } : {}),
+      });
+      if (res?.verification) {
+        setVerificationMap((prev) => ({
+          ...prev,
+          [taskId.toUpperCase()]: res.verification!,
+        }));
+      }
+      if (res?.pullRequest) {
+        setLinkedPrMap((prev) => ({
+          ...prev,
+          [taskId.toUpperCase()]: res.pullRequest!,
+        }));
+      }
+    } finally {
+      setVerifyingTaskId(null);
+    }
   };
 
   const handleStatusChange = async (taskId: string, newStatus: TaskItem['status']) => {
@@ -169,6 +212,12 @@ export const TasksPage: React.FC = () => {
 
     const targetTask = tasks.find(t => t.taskId === taskId);
     const res = await ApiService.updateTaskStatus(taskId, newStatus);
+    if (res.verification) {
+      setVerificationMap((prev) => ({
+        ...prev,
+        [taskId.toUpperCase()]: res.verification!,
+      }));
+    }
     if (res.xpAwarded) {
       confetti({ particleCount: 80, spread: 75, origin: { y: 0.6 } });
       setAwardNotification({
@@ -206,6 +255,7 @@ export const TasksPage: React.FC = () => {
       xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
       createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
       deadline: newTaskDeadline + ' 18:00:00',
+      repo: newTaskRepo.trim() || undefined,
       tags: ['sprint', 'feature'],
     };
     await ApiService.saveTask(newTask);
@@ -602,6 +652,7 @@ export const TasksPage: React.FC = () => {
                         const isBlocked = task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker');
                         const isTrial = task.tags?.includes('trial-quest') || task.taskId.startsWith('QST-TRL-');
                         const linkedPr = linkedPrMap[task.taskId.toUpperCase()];
+                        const taskVerification = verificationMap[task.taskId.toUpperCase()];
                         const initials = (task.assignee || 'U')
                           .split(/\s+/)
                           .map((p) => p[0])
@@ -651,22 +702,32 @@ export const TasksPage: React.FC = () => {
                               {task.title.replace(/^\[Trial\]\s*/i, '')}
                             </h4>
 
-                            {/* Linked GitHub PR Pill (when synced from webhook) */}
-                            {linkedPr && (
-                              <a
-                                href={linkedPr.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
-                                  linkedPr.state === 'merged'
-                                    ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/25'
-                                    : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-500/25'
-                                }`}
-                              >
-                                <GitPullRequest className="w-2.5 h-2.5" />
-                                <span>PR #{linkedPr.prNumber} · {linkedPr.state.replace('_', ' ')}</span>
-                              </a>
+                            {/* Linked GitHub Repo, PR & Verification Pills */}
+                            {(task.repo || linkedPr || taskVerification) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {task.repo && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700">
+                                    {task.repo}
+                                  </span>
+                                )}
+                                {linkedPr && (
+                                  <a
+                                    href={linkedPr.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
+                                      linkedPr.state === 'merged'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/25'
+                                        : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-500/25'
+                                    }`}
+                                  >
+                                    <GitPullRequest className="w-2.5 h-2.5" />
+                                    <span>PR #{linkedPr.prNumber} · {linkedPr.state.replace('_', ' ')}</span>
+                                  </a>
+                                )}
+                                {taskVerification && <VerificationPill report={taskVerification} compact />}
+                              </div>
                             )}
 
                             {/* Clean Single-Line Footer: Avatar + Name | XP + Compact Quick Transition */}
@@ -1156,6 +1217,46 @@ export const TasksPage: React.FC = () => {
                           <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
                       </div>
+
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] font-medium text-zinc-400">
+                            GitHub Repository (owner/repo)
+                          </label>
+                          {githubStatus?.connected ? (
+                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                              OAuth: @{githubStatus.githubLogin} ✓
+                            </span>
+                          ) : (
+                            <a
+                              href={githubStatus?.oauthReady ? ApiService.getGitHubOAuthUrl(user?.email, '/app/tasks') : '/app/settings'}
+                              className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              Connect GitHub OAuth →
+                            </a>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          list="questo-github-repos"
+                          value={selectedTask.repo || ''}
+                          onChange={(e) =>
+                            setSelectedTask((prev) => (prev ? { ...prev, repo: e.target.value } : null))
+                          }
+                          onBlur={(e) =>
+                            void handleUpdateTaskField(selectedTask.taskId, {
+                              repo: e.target.value.trim(),
+                            })
+                          }
+                          placeholder="owner/repo (e.g. Atofinite5/QuestO)"
+                          className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400"
+                        />
+                        <datalist id="questo-github-repos">
+                          {(githubStatus?.repos || ['Atofinite5/QuestO']).map((r) => (
+                            <option key={r} value={r} />
+                          ))}
+                        </datalist>
+                      </div>
                     </div>
 
                     {/* Tags */}
@@ -1296,6 +1397,15 @@ export const TasksPage: React.FC = () => {
                       </div>
                     )
                   )}
+
+                  {/* Independent Work, PR & Code Quality Check */}
+                  <VerificationAuditCard
+                    title="Independent Work, PR & Code Quality Check"
+                    report={verificationMap[selectedTask.taskId.toUpperCase()]}
+                    isVerifying={verifyingTaskId === selectedTask.taskId}
+                    allowPrInput
+                    onVerify={(prUrl) => void handleVerifyTask(selectedTask.taskId, prUrl, selectedTask.repo)}
+                  />
 
                   {/* Acceptance Criteria Checklist */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.02)] space-y-3">
@@ -1585,6 +1695,27 @@ export const TasksPage: React.FC = () => {
                     align="right"
                   />
                 </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400">
+                    GitHub Repository (owner/repo)
+                  </label>
+                  {githubStatus?.connected && (
+                    <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                      @{githubStatus.githubLogin}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  list="questo-github-repos"
+                  placeholder="e.g. Atofinite5/QuestO"
+                  value={newTaskRepo}
+                  onChange={e => setNewTaskRepo(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                />
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">

@@ -313,6 +313,44 @@ export interface TrialScorecardResponse {
   };
 }
 
+export interface GitHubDeveloperStatus {
+  status: string;
+  oauthReady: boolean;
+  connected: boolean;
+  developerConnected: boolean;
+  githubLogin: string;
+  avatarUrl?: string;
+  defaultRepo: string;
+  repos: string[];
+}
+
+export interface WorkVerificationReport {
+  key: string;
+  targetType: 'task' | 'standup';
+  targetId: string;
+  verdict: 'VERIFIED_DONE' | 'PARTIAL_NEEDS_REVIEW' | 'FAILED_QUALITY' | 'UNVERIFIED';
+  score: number;
+  codeQualityScore: number;
+  requirementMatchPct?: number;
+  linkedPrId?: string;
+  prUrl?: string;
+  prState?: string;
+  repo?: string;
+  checks: {
+    prLinked: boolean;
+    prMerged: boolean;
+    ciPassed: 'pass' | 'fail' | 'pending' | 'unknown';
+    peerApproved: boolean;
+    testsIncluded: boolean;
+    smallBatch: boolean;
+    cleanDiff: boolean;
+  };
+  findings: string[];
+  aiSummary?: string;
+  provider?: string;
+  verifiedAt: string;
+}
+
 export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
 
 export interface IntegrationConnectorItem {
@@ -472,6 +510,7 @@ export class ApiService {
     hasBlocker: boolean;
     suggestedAdvice: string;
     riskLevel: string;
+    verification?: WorkVerificationReport;
   }> {
     const remote = await this.requestBackend<{ status: string; result?: any }>('/api/eods', {
       method: 'POST',
@@ -704,12 +743,14 @@ export class ApiService {
     task?: import('../types').TaskItem;
     xpAwarded?: number;
     assigneeName?: string;
+    verification?: WorkVerificationReport;
   }> {
     const remote = await this.requestBackend<{
       status: string;
       task?: import('../types').TaskItem;
       xpAwarded?: number;
       assigneeName?: string;
+      verification?: WorkVerificationReport;
     }>(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -747,7 +788,12 @@ export class ApiService {
     }
 
     return remote?.task
-      ? { task: remote.task, xpAwarded: remote.xpAwarded, assigneeName: remote.assigneeName }
+      ? {
+          task: remote.task,
+          xpAwarded: remote.xpAwarded,
+          assigneeName: remote.assigneeName,
+          verification: remote.verification,
+        }
       : { task, xpAwarded: xpDiff > 0 ? task.xpBounty : undefined, assigneeName: task.assignee };
   }
 
@@ -1530,5 +1576,57 @@ export class ApiService {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  }
+
+  public static async getWorkVerifications(): Promise<Record<string, WorkVerificationReport>> {
+    const remote = await this.requestBackend<{
+      status: string;
+      verifications?: Record<string, WorkVerificationReport>;
+    }>('/api/github/verifications');
+    return remote?.verifications || {};
+  }
+
+  public static async verifyTaskWork(
+    taskId: string,
+    options?: { prUrl?: string; repo?: string }
+  ): Promise<{ verification?: WorkVerificationReport; pullRequest?: GitHubPrItem | null } | null> {
+    return this.requestBackend(`/api/github/verify-task/${encodeURIComponent(taskId)}`, {
+      method: 'POST',
+      body: JSON.stringify(options || {}),
+      signal: AbortSignal.timeout(20000),
+    });
+  }
+
+  public static async verifyStandupWork(
+    updateId: string
+  ): Promise<{ verification?: WorkVerificationReport } | null> {
+    return this.requestBackend(`/api/github/verify-standup/${encodeURIComponent(updateId)}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(20000),
+    });
+  }
+
+  public static async getGitHubDeveloperStatus(email?: string): Promise<GitHubDeveloperStatus> {
+    const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+    const remote = await this.requestBackend<GitHubDeveloperStatus>(`/api/integrations/github/status${qs}`);
+    return (
+      remote || {
+        status: 'offline',
+        oauthReady: false,
+        connected: false,
+        developerConnected: false,
+        githubLogin: '',
+        defaultRepo: 'Atofinite5/QuestO',
+        repos: ['Atofinite5/QuestO'],
+      }
+    );
+  }
+
+  public static getGitHubOAuthUrl(email?: string, returnTo = '/app/standups'): string {
+    const qs = new URLSearchParams();
+    if (email) qs.set('email', email);
+    if (returnTo) qs.set('returnTo', returnTo);
+    return `${this.API_BASE_URL}/api/integrations/github/oauth/start?${qs.toString()}`;
   }
 }

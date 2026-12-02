@@ -23,6 +23,7 @@ const PERSIST_PATH = path.resolve(process.cwd(), '.questo-integrations.json');
 interface PersistedIntegrationsState {
   oauthApps?: typeof store.oauthApps;
   integrationSecrets?: typeof store.integrationSecrets;
+  developerGithubAuth?: typeof store.developerGithubAuth;
   connectors?: Array<{
     id: IntegrationProviderId;
     enabled: boolean;
@@ -39,6 +40,7 @@ function loadPersistedIntegrations(): void {
     const raw = JSON.parse(fs.readFileSync(PERSIST_PATH, 'utf8')) as PersistedIntegrationsState;
     if (raw.oauthApps) Object.assign(store.oauthApps, raw.oauthApps);
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
+    if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
         const target = store.integrations.find((c) => c.id === saved.id);
@@ -61,6 +63,7 @@ function savePersistedIntegrations(): void {
     const data: PersistedIntegrationsState = {
       oauthApps: store.oauthApps,
       integrationSecrets: store.integrationSecrets,
+      developerGithubAuth: store.developerGithubAuth,
       connectors: store.integrations.map((c) => ({
         id: c.id,
         enabled: c.enabled,
@@ -244,6 +247,69 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
   }
 });
 
+function encodeOAuthState(payload: { email?: string; returnTo?: string }): string {
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeOAuthState(state: string): { email?: string; returnTo?: string } {
+  if (!state) return {};
+  try {
+    const parsed = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
+integrationsRouter.get('/github/status', async (req: Request, res: Response) => {
+  const email = String(req.query.email || '').trim().toLowerCase();
+  const devAuth = email ? store.developerGithubAuth[email] : undefined;
+  const globalSecret = store.integrationSecrets.github;
+  const fallbackToken = devAuth?.accessToken || globalSecret?.accessToken || env.githubToken || '';
+  const connector = store.integrations.find((c) => c.id === 'github');
+
+  let repos = devAuth?.repos || [];
+  if (repos.length === 0 && fallbackToken) {
+    try {
+      const rRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', {
+        headers: { Authorization: `Bearer ${fallbackToken}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (rRes.ok) {
+        const list = (await rRes.json()) as Array<{ full_name?: string }>;
+        repos = list.map((r) => r.full_name || '').filter(Boolean);
+        if (devAuth) {
+          devAuth.repos = repos;
+          savePersistedIntegrations();
+        }
+      }
+    } catch {
+      /* ignore network timeout */
+    }
+  }
+  if (connector?.target && !repos.includes(connector.target)) {
+    repos = [connector.target, ...repos];
+  }
+
+  res.json({
+    status: 'success',
+    oauthReady: isOAuthConfigured('github'),
+    connected: Boolean(devAuth || globalSecret?.accessToken || env.githubToken),
+    developerConnected: Boolean(devAuth),
+    githubLogin: devAuth?.githubLogin || globalSecret?.account?.replace(/^@/, '') || '',
+    avatarUrl: devAuth?.avatarUrl || '',
+    defaultRepo: connector?.target || repos[0] || 'Atofinite5/QuestO',
+    repos,
+    connectedDevelopers: Object.values(store.developerGithubAuth).map((d) => ({
+      email: d.email,
+      githubLogin: d.githubLogin,
+      connectedAt: d.connectedAt,
+      repoCount: d.repos?.length || 0,
+    })),
+  });
+});
+
 /* ─── OAuth2 Start Redirect (GitHub / Slack / Google Unified) ─ */
 integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   const id = String(req.params.id);
@@ -253,11 +319,17 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     if (!creds.clientId) {
       return res.status(400).json({ status: 'error', message: 'GitHub OAuth is not initialized yet. Use Connect GitHub Directly in Settings.' });
     }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const returnTo = String(req.query.returnTo || '/app/settings').trim();
+    const safeReturnTo = returnTo.startsWith('/') ? returnTo : '/app/settings';
     const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
     const url = new URL('https://github.com/login/oauth/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('scope', 'repo read:user read:org');
+    if (email || safeReturnTo !== '/app/settings') {
+      url.searchParams.set('state', encodeOAuthState({ email, returnTo: safeReturnTo }));
+    }
     return res.redirect(url.toString());
   }
 
@@ -330,15 +402,30 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       const userRes = await fetch('https://api.github.com/user', {
         headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
       });
-      const userJson = (await userRes.json()) as { login?: string };
-      const account = userJson.login ? `@${userJson.login}` : 'GitHub Account';
+      const userJson = (await userRes.json()) as { login?: string; email?: string; avatar_url?: string };
+      const githubLogin = userJson.login || '';
+      const account = githubLogin ? `@${githubLogin}` : 'GitHub Account';
 
-      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=1', {
+      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', {
         headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
       });
       const reposJson = (await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>;
-      if (Array.isArray(reposJson) && reposJson[0]?.full_name) {
-        connector.target = reposJson[0].full_name;
+      const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
+      if (repoNames[0]) {
+        connector.target = repoNames[0];
+      }
+
+      const decodedState = decodeOAuthState(state);
+      const boundEmail = (decodedState.email || userJson.email || '').trim().toLowerCase();
+      if (boundEmail && githubLogin) {
+        store.developerGithubAuth[boundEmail] = {
+          email: boundEmail,
+          githubLogin,
+          accessToken: tokenJson.access_token,
+          avatarUrl: userJson.avatar_url,
+          repos: repoNames,
+          connectedAt: nowTimestamp(),
+        };
       }
 
       store.integrationSecrets.github = { accessToken: tokenJson.access_token, account };
@@ -351,11 +438,12 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         provider: 'github',
         kind: 'acp_pull',
         title: `GitHub Connected via OAuth`,
-        summary: `Verified live connection as ${account} (${connector.target}).`,
+        summary: `Verified live connection as ${account}${boundEmail ? ` for ${boundEmail}` : ''} (${connector.target}).`,
         author: account,
         severity: 'info',
       });
-      return res.redirect(`${env.frontendUrl}/app/settings?connected=github`);
+      const returnPath = decodedState.returnTo && decodedState.returnTo.startsWith('/') ? decodedState.returnTo : '/app/settings';
+      return res.redirect(`${env.frontendUrl}${returnPath}?connected=github&githubLogin=${encodeURIComponent(githubLogin)}`);
     }
 
     if (id === 'slack') {
@@ -459,7 +547,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
     return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
   }
 
-  const { enabled, token, target } = req.body || {};
+  const { enabled, token, target, email } = req.body || {};
 
   if (enabled === false) {
     connector.enabled = false;
@@ -479,7 +567,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       }
       const ghHeaders = { Authorization: `Bearer ${candidateToken}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' };
       const uRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
-      const uJson = (await uRes.json()) as { login?: string; message?: string };
+      const uJson = (await uRes.json()) as { login?: string; avatar_url?: string; message?: string };
       if (!uRes.ok || !uJson.login) {
         return res.status(401).json({ status: 'error', message: `GitHub verification failed: ${uJson.message || `HTTP ${uRes.status}`}` });
       }
@@ -489,6 +577,20 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
           const rErr = (await rRes.json().catch(() => ({}))) as { message?: string };
           return res.status(400).json({ status: 'error', message: `Repository "${trimmedTarget}" error: ${rErr.message || `HTTP ${rRes.status}`}` });
         }
+      }
+      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders }).catch(() => null);
+      const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
+      const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      if (cleanEmail) {
+        store.developerGithubAuth[cleanEmail] = {
+          email: cleanEmail,
+          githubLogin: uJson.login,
+          accessToken: candidateToken,
+          avatarUrl: uJson.avatar_url,
+          repos: repoNames,
+          connectedAt: nowTimestamp(),
+        };
       }
       store.integrationSecrets.github = { accessToken: candidateToken, account: `@${uJson.login}` };
       connector.connectedAccount = `@${uJson.login}`;

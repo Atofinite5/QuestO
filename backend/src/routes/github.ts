@@ -3,6 +3,7 @@ import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { DataService } from '../services/dataService.js';
 import { GitHubSlackNotification, SlackService } from '../services/slackService.js';
+import { WorkVerificationService } from '../services/workVerificationService.js';
 import { PullRequestRecord, store } from '../store/memoryStore.js';
 
 export const githubWebhookRouter = Router();
@@ -53,6 +54,15 @@ async function syncTaskFromPullRequest(
   if (!linkedTaskId) return { taskSynced: false };
   const result = await DataService.updateTaskStatus(linkedTaskId, targetStatus);
   return { taskSynced: Boolean(result.task), xpAwarded: result.xpAwarded };
+}
+
+async function verifyLinkedTaskAsync(linkedTaskId?: string): Promise<void> {
+  if (!linkedTaskId) return;
+  const tasks = await DataService.getTasks();
+  const match = tasks.find((t) => t.taskId.toUpperCase() === linkedTaskId.toUpperCase());
+  if (match) {
+    await WorkVerificationService.verifyTask(match);
+  }
 }
 
 /* ─── GitHub Webhook Receiver (Raw Body for HMAC-SHA256) ────── */
@@ -146,6 +156,7 @@ githubWebhookRouter.post(
       const sync = targetTaskStatus
         ? await syncTaskFromPullRequest(linkedTaskId, targetTaskStatus)
         : { taskSynced: false };
+      void verifyLinkedTaskAsync(linkedTaskId);
       automationResult = { ...automationResult, action, prId, linkedTaskId, state: nextState, ...sync };
       slackPayload = {
         event,
@@ -205,6 +216,7 @@ githubWebhookRouter.post(
         checksConclusion: existing?.checksConclusion || 'pending',
       };
       upsertPullRequest(record);
+      void verifyLinkedTaskAsync(record.linkedTaskId);
       automationResult = { ...automationResult, prId, reviewState, reviewer, timeToFirstReviewHours: record.timeToFirstReviewHours };
       slackPayload = {
         event,
@@ -248,6 +260,7 @@ githubWebhookRouter.post(
         const existing = store.pullRequests.find((item) => item.id === prId);
         if (existing) {
           existing.checksConclusion = conclusion;
+          void verifyLinkedTaskAsync(existing.linkedTaskId);
         }
       }
       automationResult = { ...automationResult, conclusion, updatedPrs: prs.length };
@@ -388,4 +401,36 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
       pullRequests: candidatePrs,
     },
   });
+});
+
+/* ─── Independent Work, PR Check & Code Quality Verification ── */
+githubApiRouter.get('/verifications', (_req: Request, res: Response) => {
+  res.json({
+    status: 'success',
+    verifications: store.workVerifications,
+    list: Object.values(store.workVerifications),
+  });
+});
+
+githubApiRouter.post('/verify-task/:taskId', async (req: Request, res: Response) => {
+  const { taskId } = req.params;
+  const { prUrl, repo } = (req.body || {}) as { prUrl?: string; repo?: string };
+  const tasks = await DataService.getTasks();
+  const task = tasks.find((t) => t.taskId.toUpperCase() === String(taskId).toUpperCase());
+  if (!task) {
+    return res.status(404).json({ status: 'error', message: `Task ${taskId} not found` });
+  }
+  const result = await WorkVerificationService.verifyTask(task, { prUrl, repo });
+  res.json({ status: 'success', ...result });
+});
+
+githubApiRouter.post('/verify-standup/:updateId', async (req: Request, res: Response) => {
+  const { updateId } = req.params;
+  const eods = await DataService.getEods();
+  const standup = eods.find((e) => e.updateId.toUpperCase() === String(updateId).toUpperCase());
+  if (!standup) {
+    return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found` });
+  }
+  const verification = await WorkVerificationService.verifyStandup(standup);
+  res.json({ status: 'success', verification });
 });
