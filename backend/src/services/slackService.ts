@@ -50,6 +50,7 @@ function forwardToN8n(source: string, payload: Record<string, unknown>): void {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source, timestamp: new Date().toISOString(), ...payload }),
+    signal: AbortSignal.timeout(8000),
   }).catch(() => {});
 }
 
@@ -69,6 +70,7 @@ export const SlackService = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(blocks ? { text, blocks } : { text }),
+          signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) {
           const body = await res.text().catch(() => '');
@@ -94,6 +96,7 @@ export const SlackService = {
             text,
             ...(blocks ? { blocks } : {}),
           }),
+          signal: AbortSignal.timeout(8000),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {

@@ -135,8 +135,16 @@ function toIcsTimestamp(dateIso: string): string {
 export function buildMeetingIcs(meeting: MeetingRecord): string {
   const { startIso, endIso } = parseStartEndIso(meeting.scheduledAt, meeting.duration);
   const nowIcs = toIcsTimestamp(new Date().toISOString());
-  const escapeIcs = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
-  const description = escapeIcs(`${meeting.agenda.join('\n')}\n\nJoin Video Call: ${meeting.meetLink}`);
+  const escapeIcs = (s: unknown) =>
+    String(s ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\r\n|\r|\n/g, '\\n')
+      .replace(/,/g, '\\,')
+      .replace(/;/g, '\\;');
+  const agendaList = Array.isArray(meeting.agenda) ? meeting.agenda : [];
+  const safeMeetLink = String(meeting.meetLink || '').replace(/[\r\n]+/g, '').trim();
+  const safeMeetingId = String(meeting.meetingId || 'meeting').replace(/[^A-Za-z0-9_.-]/g, '');
+  const description = escapeIcs(`${agendaList.join('\n')}\n\nJoin Video Call: ${safeMeetLink}`);
 
   return [
     'BEGIN:VCALENDAR',
@@ -145,14 +153,14 @@ export function buildMeetingIcs(meeting: MeetingRecord): string {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${meeting.meetingId}@questo.app`,
+    `UID:${safeMeetingId}@questo.app`,
     `DTSTAMP:${nowIcs}`,
     `DTSTART:${toIcsTimestamp(startIso)}`,
     `DTEND:${toIcsTimestamp(endIso)}`,
     `SUMMARY:${escapeIcs(meeting.title)}`,
     `DESCRIPTION:${description}`,
-    `LOCATION:${escapeIcs(meeting.meetLink)}`,
-    `URL:${meeting.meetLink}`,
+    `LOCATION:${escapeIcs(safeMeetLink)}`,
+    `URL:${escapeIcs(safeMeetLink)}`,
     'END:VEVENT',
     'END:VCALENDAR',
     '',

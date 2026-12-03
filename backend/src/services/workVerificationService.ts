@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { AiService } from './aiService.js';
 import { DataService } from './dataService.js';
+import { isValidGitHubRepoSlug } from '../utils/security.js';
 import {
   PullRequestRecord,
   StandupRecord,
@@ -75,29 +76,40 @@ function hoursBetween(startIso?: string, endIso?: string): number | undefined {
 
 function parsePrReference(prRef?: string, fallbackRepo?: string): { repo: string; prNumber?: number } {
   const raw = (prRef || '').trim();
-  const defaultRepo = fallbackRepo?.trim() || getDefaultRepo();
-  if (!raw) return { repo: defaultRepo };
+  const safeFallback = isValidGitHubRepoSlug(fallbackRepo) ? fallbackRepo.trim() : getDefaultRepo();
+  if (!raw) return { repo: safeFallback };
 
-  const urlMatch = raw.match(/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i);
-  if (urlMatch) {
+  const urlMatch = raw.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/i);
+  if (urlMatch && isValidGitHubRepoSlug(urlMatch[1])) {
     return { repo: urlMatch[1], prNumber: Number(urlMatch[2]) };
   }
   const fullMatch = raw.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/);
-  if (fullMatch) {
+  if (fullMatch && isValidGitHubRepoSlug(fullMatch[1])) {
     return { repo: fullMatch[1], prNumber: Number(fullMatch[2]) };
   }
   const numMatch = raw.match(/^#?(\d+)$/);
   if (numMatch) {
-    return { repo: defaultRepo, prNumber: Number(numMatch[1]) };
+    return { repo: safeFallback, prNumber: Number(numMatch[1]) };
   }
-  return { repo: defaultRepo };
+  return { repo: safeFallback };
 }
 
 function upsertStorePr(pr: PullRequestRecord): PullRequestRecord {
   const idx = store.pullRequests.findIndex((p) => p.id === pr.id);
   if (idx >= 0) store.pullRequests[idx] = pr;
-  else store.pullRequests.unshift(pr);
+  else {
+    store.pullRequests.unshift(pr);
+    if (store.pullRequests.length > 250) store.pullRequests.length = 250;
+  }
   return pr;
+}
+
+function saveVerificationRecord(key: string, record: WorkVerificationRecord): void {
+  const keys = Object.keys(store.workVerifications);
+  if (keys.length >= 250 && !(key in store.workVerifications)) {
+    delete store.workVerifications[keys[0]];
+  }
+  store.workVerifications[key] = record;
 }
 
 async function fetchLivePullRequest(
@@ -105,6 +117,7 @@ async function fetchLivePullRequest(
   prNumber: number,
   tokenOverride?: string
 ): Promise<DeepGitHubPrInspection | null> {
+  if (!isValidGitHubRepoSlug(repo) || !Number.isInteger(prNumber) || prNumber <= 0) return null;
   const token = tokenOverride || resolveDeveloperGitHub().token;
   const headers = ghHeaders(token);
 
@@ -298,7 +311,7 @@ async function discoverPrForTask(task: TaskRecord, explicitPrRef?: string, expli
 }
 
 async function syncRecentRepoPrs(repo: string, token: string): Promise<void> {
-  if (!token) return;
+  if (!token || !isValidGitHubRepoSlug(repo)) return;
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/pulls?state=all&per_page=20`, {
       headers: ghHeaders(token),
@@ -560,7 +573,7 @@ export const WorkVerificationService = {
         ],
         verifiedAt,
       };
-      store.workVerifications[key] = record;
+      saveVerificationRecord(key, record);
       return { verification: record, pullRequest: null };
     }
 
@@ -633,7 +646,7 @@ export const WorkVerificationService = {
       provider: aiAudit?.provider || 'deterministic',
       verifiedAt,
     };
-    store.workVerifications[key] = record;
+    saveVerificationRecord(key, record);
     return { verification: record, pullRequest: pr };
   },
 
@@ -668,21 +681,30 @@ export const WorkVerificationService = {
     );
 
     if (devGh.token) {
-      for (const ref of claimedPrRefs) {
-        const parsed = parsePrReference(ref, reposToCheck[0]);
-        if (parsed.prNumber && !store.pullRequests.some((p) => p.prNumber === parsed.prNumber && p.repo === parsed.repo)) {
-          await fetchLivePullRequest(parsed.repo, parsed.prNumber, devGh.token);
-        }
-      }
-      for (const repoName of reposToCheck) {
-        await syncRecentRepoPrs(repoName, devGh.token);
-      }
+      const prFetches = claimedPrRefs
+        .map((ref) => parsePrReference(ref, reposToCheck[0]))
+        .filter(
+          (parsed) =>
+            parsed.prNumber &&
+            !store.pullRequests.some((p) => p.prNumber === parsed.prNumber && p.repo === parsed.repo)
+        )
+        .map((parsed) => fetchLivePullRequest(parsed.repo, parsed.prNumber!, devGh.token));
+      await Promise.all([
+        ...prFetches,
+        ...reposToCheck.map((repoName) => syncRecentRepoPrs(repoName, devGh.token!)),
+      ]);
     }
+
+    const matchesPrRef = (p: PullRequestRecord) =>
+      claimedPrRefs.some((ref) => {
+        if (ref.startsWith('#')) return ref === `#${p.prNumber}`;
+        return ref.toLowerCase() === `${p.repo}#${p.prNumber}`.toLowerCase();
+      });
 
     const matchingPrs = store.pullRequests
       .filter((p) => {
         const taskClaimMatch = Boolean(p.linkedTaskId && claimedTaskIds.includes(p.linkedTaskId.toUpperCase()));
-        const prRefMatch = claimedPrRefs.some((ref) => ref.endsWith(`#${p.prNumber}`));
+        const prRefMatch = matchesPrRef(p);
         const repoScopeOk = reposToCheck.length === 0 || reposToCheck.some((r) => r.toLowerCase() === p.repo.toLowerCase());
         const oauthLoginMatch = Boolean(
           devGh.githubLogin && repoScopeOk && p.authorLogin.toLowerCase() === devGh.githubLogin.toLowerCase()
@@ -694,8 +716,8 @@ export const WorkVerificationService = {
         return taskClaimMatch || prRefMatch || authorMatch;
       })
       .sort((a, b) => {
-        const aDirect = (a.linkedTaskId && claimedTaskIds.includes(a.linkedTaskId.toUpperCase())) || claimedPrRefs.some((r) => r.endsWith(`#${a.prNumber}`)) ? 1 : 0;
-        const bDirect = (b.linkedTaskId && claimedTaskIds.includes(b.linkedTaskId.toUpperCase())) || claimedPrRefs.some((r) => r.endsWith(`#${b.prNumber}`)) ? 1 : 0;
+        const aDirect = (a.linkedTaskId && claimedTaskIds.includes(a.linkedTaskId.toUpperCase())) || matchesPrRef(a) ? 1 : 0;
+        const bDirect = (b.linkedTaskId && claimedTaskIds.includes(b.linkedTaskId.toUpperCase())) || matchesPrRef(b) ? 1 : 0;
         if (aDirect !== bDirect) return bDirect - aDirect;
         return b.prNumber - a.prNumber;
       });
@@ -741,7 +763,7 @@ export const WorkVerificationService = {
         findings,
         verifiedAt,
       };
-      store.workVerifications[key] = record;
+      saveVerificationRecord(key, record);
       return record;
     }
 
@@ -820,7 +842,7 @@ export const WorkVerificationService = {
       provider: aiAudit?.provider || 'deterministic',
       verifiedAt,
     };
-    store.workVerifications[key] = record;
+    saveVerificationRecord(key, record);
     return record;
   },
 };

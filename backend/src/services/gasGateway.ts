@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { assertSafeOutboundUrl } from '../utils/security.js';
 
 /**
  * Server-side Google Apps Script Integration Gateway.
@@ -9,8 +10,13 @@ export async function callGasGateway(
   payload: Record<string, unknown> = {},
   overrideUrl?: string
 ): Promise<Record<string, unknown> | null> {
-  const targetUrl = overrideUrl || env.gasWebAppUrl;
+  const targetUrl = (overrideUrl || env.gasWebAppUrl || '').trim();
   if (!targetUrl) return null;
+
+  await assertSafeOutboundUrl(targetUrl, {
+    allowedHosts: ['script.google.com', 'script.googleusercontent.com'],
+    requireHttps: true,
+  });
 
   const response = await fetch(targetUrl, {
     method: 'POST',
@@ -20,6 +26,7 @@ export async function callGasGateway(
       token: env.gasSharedToken || undefined,
       ...payload,
     }),
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!response.ok) {

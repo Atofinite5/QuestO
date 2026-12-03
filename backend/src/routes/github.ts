@@ -14,7 +14,7 @@ const TASK_ID_REGEX = /\b(QST-(?:[A-Z]+-)?\d+)\b/i;
 function verifyGitHubSignature(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {
   if (!signatureHeader) return false;
   const parts = signatureHeader.split('=');
-  if (parts.length !== 2 || parts[0] !== 'sha256') return false;
+  if (parts.length !== 2 || parts[0] !== 'sha256' || !/^[0-9a-f]{64}$/i.test(parts[1])) return false;
 
   const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
   const incomingBuf = Buffer.from(parts[1], 'hex');
@@ -43,7 +43,10 @@ function hoursBetween(startIso?: string, endIso?: string): number | undefined {
 function upsertPullRequest(pr: PullRequestRecord): PullRequestRecord {
   const idx = store.pullRequests.findIndex((item) => item.id === pr.id);
   if (idx >= 0) store.pullRequests[idx] = pr;
-  else store.pullRequests.unshift(pr);
+  else {
+    store.pullRequests.unshift(pr);
+    if (store.pullRequests.length > 250) store.pullRequests.length = 250;
+  }
   return pr;
 }
 
@@ -70,15 +73,21 @@ githubWebhookRouter.post(
   '/',
   express.raw({ type: 'application/json', limit: '5mb' }),
   async (req: Request, res: Response) => {
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(415).json({ status: 'error', message: 'Expected application/json payload' });
+    }
+    const rawBody = req.body;
     const signature = req.headers['x-hub-signature-256'] as string | undefined;
     const deliveryId = String(req.headers['x-github-delivery'] || '');
     const event = String(req.headers['x-github-event'] || '');
+    const webhookSecret = env.githubWebhookSecret || store.oauthApps.github?.webhookSecret || '';
 
-    if (env.githubWebhookSecret) {
-      if (!verifyGitHubSignature(rawBody, signature, env.githubWebhookSecret)) {
+    if (webhookSecret) {
+      if (!verifyGitHubSignature(rawBody, signature, webhookSecret)) {
         return res.status(401).json({ status: 'error', message: 'Invalid GitHub webhook signature' });
       }
+    } else if (env.nodeEnv === 'production') {
+      return res.status(503).json({ status: 'error', message: 'GITHUB_WEBHOOK_SECRET is not configured.' });
     }
 
     if (deliveryId && store.processedDeliveries.has(deliveryId)) {
@@ -92,7 +101,13 @@ githubWebhookRouter.post(
       return res.status(400).json({ status: 'error', message: 'Invalid JSON payload' });
     }
 
-    if (deliveryId) store.processedDeliveries.add(deliveryId);
+    if (deliveryId) {
+      if (store.processedDeliveries.size >= 2000) {
+        const oldest = store.processedDeliveries.values().next().value;
+        if (oldest) store.processedDeliveries.delete(oldest);
+      }
+      store.processedDeliveries.add(deliveryId);
+    }
 
     const repo = String(payload?.repository?.full_name || 'unknown/repo');
 
@@ -274,6 +289,7 @@ githubWebhookRouter.post(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source: 'questo-github-webhook', ...automationResult }),
+        signal: AbortSignal.timeout(8000),
       }).catch(() => {});
     }
 
@@ -355,15 +371,16 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
   const trialTasks = tasks.filter(
     (t) =>
       (t.tags?.includes('trial-quest') || t.taskId.startsWith('QST-TRL-')) &&
-      ((email && t.assigneeEmail.toLowerCase() === email) || (name && t.assignee.toLowerCase() === name))
+      ((email && (t.assigneeEmail || '').toLowerCase() === email) || (name && (t.assignee || '').toLowerCase() === name))
   );
   const completedTrialTasks = trialTasks.filter((t) => t.status === 'Done');
   const linkedIds = new Set(trialTasks.map((t) => t.taskId.toUpperCase()));
+  const firstName = name.split(/\s+/)[0] || '';
 
   const candidatePrs = store.pullRequests.filter((p) => {
     const matchTask = Boolean(p.linkedTaskId && linkedIds.has(p.linkedTaskId.toUpperCase()));
     const matchLogin = Boolean(githubLogin && p.authorLogin.toLowerCase() === githubLogin);
-    const matchName = Boolean(name && p.authorLogin.toLowerCase().includes(name.split(' ')[0]));
+    const matchName = Boolean(firstName.length >= 4 && p.authorLogin.toLowerCase().includes(firstName));
     return matchTask || matchLogin || matchName;
   });
 
