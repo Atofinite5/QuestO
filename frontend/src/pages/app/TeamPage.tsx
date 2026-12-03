@@ -605,8 +605,8 @@ export const TeamPage: React.FC = () => {
                                     )}
                                   </div>
                                 </td>
-                                <td className="px-6 py-3.5">
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums">
+                                <td className="px-6 py-3.5 whitespace-nowrap">
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums whitespace-nowrap">
                                     Lvl {member.level}
                                   </span>
                                 </td>
