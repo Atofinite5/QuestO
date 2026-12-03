@@ -6,6 +6,7 @@ import { MeetingItem } from '../../types';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
+import { sanitizeHttpUrl } from '../../lib/url';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
@@ -13,18 +14,20 @@ import { DatePicker } from '../../components/ui/DatePicker';
 const EXECUTIVE_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
 
 function buildGoogleCalendarUrl(m: MeetingItem): string {
-  if (m.calendarEventUrl) return m.calendarEventUrl;
-  const normalized = m.scheduledAt.includes('T') ? m.scheduledAt : m.scheduledAt.replace(' ', 'T');
+  const safeCalUrl = sanitizeHttpUrl(m.calendarEventUrl);
+  if (safeCalUrl) return safeCalUrl;
+  const normalized = (m.scheduledAt || '').includes('T') ? m.scheduledAt : (m.scheduledAt || '').replace(' ', 'T');
   const start = new Date(normalized);
   const safeStart = Number.isNaN(start.getTime()) ? new Date(Date.now() + 3600_000) : start;
   const safeEnd = new Date(safeStart.getTime() + (m.duration || 30) * 60_000);
   const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const safeLink = sanitizeHttpUrl(m.meetLink) || '';
   const url = new URL('https://calendar.google.com/calendar/render');
   url.searchParams.set('action', 'TEMPLATE');
   url.searchParams.set('text', m.title);
   url.searchParams.set('dates', `${fmt(safeStart)}/${fmt(safeEnd)}`);
-  url.searchParams.set('location', m.meetLink);
-  url.searchParams.set('details', `${m.agenda.join('\n')}\n\nJoin Video Call: ${m.meetLink}`);
+  url.searchParams.set('location', safeLink);
+  url.searchParams.set('details', `${(m.agenda || []).join('\n')}\n\nJoin Video Call: ${safeLink}`);
   return url.toString();
 }
 
@@ -269,7 +272,7 @@ export const MeetingsPage: React.FC = () => {
                     <span>Sentinel Pre-Meeting Blocker Agenda:</span>
                   </div>
                   <ul className="text-xs text-zinc-600 dark:text-zinc-400 space-y-1 pl-1">
-                    {m.agenda.map((ag, i) => (
+                    {(m.agenda || []).map((ag, i) => (
                       <li key={i}>{ag}</li>
                     ))}
                   </ul>
@@ -312,7 +315,7 @@ export const MeetingsPage: React.FC = () => {
                 <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2 text-zinc-500">
                     <Users className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{m.attendees.join(', ')}</span>
+                    <span className="truncate">{(m.attendees || []).join(', ')}</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -347,15 +350,17 @@ export const MeetingsPage: React.FC = () => {
                       <span>{copiedId === m.meetingId ? 'Link Copied' : 'Copy Invite Link'}</span>
                     </button>
 
-                    <a
-                      href={m.meetLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium flex items-center gap-1.5 transition-colors"
-                    >
-                      <Video className="w-3.5 h-3.5" />
-                      <span>Join Call</span>
-                    </a>
+                    {sanitizeHttpUrl(m.meetLink) && (
+                      <a
+                        href={sanitizeHttpUrl(m.meetLink)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium flex items-center gap-1.5 transition-colors"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>Join Call</span>
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>
@@ -556,14 +561,16 @@ export const MeetingsPage: React.FC = () => {
                   )}
                   <span>{copiedId === lastScheduled.meetingId + '-banner' ? 'Invite Link Copied' : 'Copy Invite Link'}</span>
                 </button>
-                <a
-                  href={lastScheduled.meetLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold"
-                >
-                  Join Call
-                </a>
+                {sanitizeHttpUrl(lastScheduled.meetLink) && (
+                  <a
+                    href={sanitizeHttpUrl(lastScheduled.meetLink)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold"
+                  >
+                    Join Call
+                  </a>
+                )}
                 <a
                   href={buildGoogleCalendarUrl(lastScheduled)}
                   target="_blank"

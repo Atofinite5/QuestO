@@ -3,6 +3,7 @@
  * Design: Apple × Airbnb × Linear Asynchronous Standup Workspace
  */
 import React, { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
   Send, CheckCircle2, Clock, Search,
@@ -301,8 +302,22 @@ export const StandupsPage: React.FC = () => {
     sentiment: string;
   } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        rec.onstop = null;
+        try {
+          rec.stop();
+        } catch {}
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   // Nudge states
   const [nudgedMembers, setNudgedMembers] = useState<Record<string, boolean>>({});
@@ -328,7 +343,7 @@ export const StandupsPage: React.FC = () => {
       setForm(f => ({ ...f, name: user.name, email: user.email }));
     }
     loadData();
-  }, [user]);
+  }, [user?.email, user?.name]);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -412,6 +427,7 @@ export const StandupsPage: React.FC = () => {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
@@ -419,6 +435,7 @@ export const StandupsPage: React.FC = () => {
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
         const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         void transcribeBlob(audioBlob, 'standup-voice.webm');
       };
@@ -1053,13 +1070,20 @@ export const StandupsPage: React.FC = () => {
                         <CheckCircle2 className="w-3 h-3" />
                         <span>GitHub OAuth: @{githubStatus.githubLogin}</span>
                       </span>
-                    ) : (
+                    ) : githubStatus?.oauthReady ? (
                       <a
-                        href={githubStatus?.oauthReady ? ApiService.getGitHubOAuthUrl(user?.email, '/app/standups') : '/app/settings'}
+                        href={ApiService.getGitHubOAuthUrl(user?.email, '/app/standups')}
                         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
                       >
                         <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
                       </a>
+                    ) : (
+                      <Link
+                        to="/app/settings"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
+                      >
+                        <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
+                      </Link>
                     )}
                   </div>
                 </div>

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
   Plus, Search, AlertOctagon, Clock, Award, Tag,
@@ -13,6 +14,7 @@ import { ApiService, GitHubDeveloperStatus, GitHubPrItem, WorkVerificationReport
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
 import { DatePicker } from '../../components/ui/DatePicker';
 
@@ -73,7 +75,10 @@ const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - M
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
+  const canAssignTasks = PERMISSIONS.canAssignTasks(user?.role);
+  const canApproveDone = PERMISSIONS.canAwardBonusXP(user?.role);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -119,6 +124,13 @@ export const TasksPage: React.FC = () => {
   useEffect(() => {
     try { localStorage.setItem('questo_task_comments', JSON.stringify(comments)); } catch { /* ignore */ }
   }, [comments]);
+
+  useEffect(() => {
+    setNewSubtaskText('');
+    setNewCommentText('');
+    setDrawerTagInput('');
+    setShowBlockerEditor(false);
+  }, [selectedTask?.taskId]);
 
   // Create form state
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -204,6 +216,9 @@ export const TasksPage: React.FC = () => {
 
   const handleStatusChange = async (taskId: string, newStatus: TaskItem['status']) => {
     setOpenStatusDropdown(null);
+    if (newStatus === 'Done' && !canApproveDone) {
+      return;
+    }
     // Optimistically move card immediately so drag-and-drop and quick buttons feel instant
     setTasks(prev => prev.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
     if (selectedTask && selectedTask.taskId === taskId) {
@@ -237,41 +252,50 @@ export const TasksPage: React.FC = () => {
     }
     const loaded = await ApiService.getTasks();
     setTasks(loaded);
+    if (selectedTask?.taskId === taskId) {
+      const refreshed = loaded.find((t) => t.taskId === taskId);
+      if (refreshed) setSelectedTask(refreshed);
+    }
   };
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskTitle) return;
-    const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
-    const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
-    const newTask: TaskItem = {
-      taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
-      title: newTaskTitle,
-      description: newTaskDesc,
-      assignee: assigneeName,
-      assigneeEmail: matchedAssignee?.email || user?.email || '',
-      priority: newTaskPriority,
-      status: newTaskStatus,
-      xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
-      createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
-      deadline: newTaskDeadline + ' 18:00:00',
-      repo: newTaskRepo.trim() || undefined,
-      tags: ['sprint', 'feature'],
-    };
-    await ApiService.saveTask(newTask);
-    addNotification({
-      title: `📌 New Quest Assigned: ${newTask.title}`,
-      message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
-      type: 'quest',
-      actionUrl: '/app/tasks',
-      targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
-      targetNames: [newTask.assignee],
-    });
-    await loadTasks();
-    setShowCreateModal(false);
-    setNewTaskTitle('');
-    setNewTaskDesc('');
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.5 } });
+    if (!newTaskTitle || isCreatingTask) return;
+    setIsCreatingTask(true);
+    try {
+      const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
+      const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
+      const newTask: TaskItem = {
+        taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
+        title: newTaskTitle,
+        description: newTaskDesc,
+        assignee: assigneeName,
+        assigneeEmail: matchedAssignee?.email || user?.email || '',
+        priority: newTaskPriority,
+        status: newTaskStatus === 'Done' && !canApproveDone ? 'In Review' : newTaskStatus,
+        xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
+        createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
+        deadline: newTaskDeadline + ' 18:00:00',
+        repo: newTaskRepo.trim() || undefined,
+        tags: ['sprint', 'feature'],
+      };
+      await ApiService.saveTask(newTask);
+      setTasks((prev) => [newTask, ...prev.filter((t) => t.taskId !== newTask.taskId)]);
+      addNotification({
+        title: `📌 New Quest Assigned: ${newTask.title}`,
+        message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
+        type: 'quest',
+        actionUrl: '/app/tasks',
+        targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
+        targetNames: [newTask.assignee],
+      });
+      setShowCreateModal(false);
+      setNewTaskTitle('');
+      setNewTaskDesc('');
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.5 } });
+    } finally {
+      setIsCreatingTask(false);
+    }
   };
 
   const handleToggleSubtask = (taskId: string, subId: string) => {
@@ -314,10 +338,16 @@ export const TasksPage: React.FC = () => {
   };
 
   const handleUpdateTaskField = async (taskId: string, patch: Partial<TaskItem>) => {
-    const existing = tasks.find((t) => t.taskId === taskId) || selectedTask;
-    if (!existing) return;
-    const updated: TaskItem = { ...existing, ...patch };
-    setTasks((prev) => prev.map((t) => (t.taskId === taskId ? updated : t)));
+    let nextUpdated: TaskItem | null = null;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.taskId !== taskId) return t;
+        nextUpdated = { ...t, ...patch };
+        return nextUpdated;
+      })
+    );
+    const updated: TaskItem | null = nextUpdated || (selectedTask?.taskId === taskId ? { ...selectedTask, ...patch } : null);
+    if (!updated) return;
     if (selectedTask?.taskId === taskId) {
       setSelectedTask(updated);
     }
@@ -343,23 +373,29 @@ export const TasksPage: React.FC = () => {
     }));
   };
 
-  const counts = {
-    total: tasks.length,
-    backlog: tasks.filter(t => t.status === 'Backlog').length,
-    inProgress: tasks.filter(t => t.status === 'In Progress').length,
-    ready: tasks.filter(t => t.status === 'Ready').length,
-    inReview: tasks.filter(t => t.status === 'In Review').length,
-    done: tasks.filter(t => t.status === 'Done').length,
-  };
+  const counts = useMemo(
+    () => ({
+      total: tasks.length,
+      backlog: tasks.filter(t => t.status === 'Backlog').length,
+      inProgress: tasks.filter(t => t.status === 'In Progress').length,
+      ready: tasks.filter(t => t.status === 'Ready').length,
+      inReview: tasks.filter(t => t.status === 'In Review').length,
+      done: tasks.filter(t => t.status === 'Done').length,
+    }),
+    [tasks]
+  );
 
   const completionRate = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0;
-  const totalBountyPool = tasks.reduce((sum, t) => sum + (t.xpBounty || 50), 0);
+  const totalBountyPool = useMemo(
+    () => tasks.reduce((sum, t) => sum + (t.xpBounty || 50), 0),
+    [tasks]
+  );
 
-  const filteredTasks = tasks.filter(t => {
+  const filteredTasks = useMemo(() => tasks.filter(t => {
     if (statusFilter === 'My Tasks') {
       return (
-        (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
-        (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+        (user?.email && (t.assigneeEmail || '').toLowerCase() === user.email.toLowerCase()) ||
+        (user?.name && (t.assignee || '').toLowerCase().includes(user.name.toLowerCase()))
       );
     }
     if (statusFilter !== 'All' && t.status !== statusFilter) return false;
@@ -367,14 +403,14 @@ export const TasksPage: React.FC = () => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
-        t.title.toLowerCase().includes(q) ||
-        t.assignee.toLowerCase().includes(q) ||
-        t.taskId.toLowerCase().includes(q) ||
-        t.tags.some(tag => tag.toLowerCase().includes(q))
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.assignee || '').toLowerCase().includes(q) ||
+        (t.taskId || '').toLowerCase().includes(q) ||
+        (t.tags || []).some(tag => tag.toLowerCase().includes(q))
       );
     }
     return true;
-  });
+  }), [tasks, statusFilter, priorityFilter, searchQuery, user?.email, user?.name]);
 
   if (isLoading) {
     return <TasksSkeleton />;
@@ -886,9 +922,9 @@ export const TasksPage: React.FC = () => {
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-2">
                             <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-[9px] shrink-0">
-                              {task.assignee.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                              {(task.assignee || 'Unassigned').split(' ').map(n => n[0]).join('').slice(0, 2)}
                             </div>
-                            <span className="text-zinc-700 dark:text-zinc-300 truncate">{task.assignee.split(' ')[0]}</span>
+                            <span className="text-zinc-700 dark:text-zinc-300 truncate">{(task.assignee || 'Unassigned').split(' ')[0]}</span>
                           </div>
                         </td>
 
@@ -951,7 +987,7 @@ export const TasksPage: React.FC = () => {
                         {/* Tags */}
                         <td className="px-4 py-3.5">
                           <div className="flex gap-1 flex-wrap">
-                            {task.tags.slice(0, 1).map(tag => (
+                            {(task.tags || []).slice(0, 1).map(tag => (
                               <span key={tag} className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 text-[10px] font-mono">
                                 {tag}
                               </span>
@@ -1124,7 +1160,9 @@ export const TasksPage: React.FC = () => {
                         <div className="relative">
                           <select
                             value={selectedTask.assignee}
+                            disabled={!canAssignTasks}
                             onChange={(e) => {
+                              if (!canAssignTasks) return;
                               const nextName = e.target.value;
                               const match = teamAssignees.find((m) => m.name === nextName);
                               void handleUpdateTaskField(selectedTask.taskId, {
@@ -1132,7 +1170,7 @@ export const TasksPage: React.FC = () => {
                                 assigneeEmail: match?.email || selectedTask.assigneeEmail,
                               });
                             }}
-                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer"
+                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {!teamAssignees.some((m) => m.name === selectedTask.assignee) && (
                               <option value={selectedTask.assignee}>{selectedTask.assignee}</option>
@@ -1154,7 +1192,9 @@ export const TasksPage: React.FC = () => {
                         <div className="relative">
                           <select
                             value={selectedTask.priority}
+                            disabled={!canAssignTasks}
                             onChange={(e) => {
+                              if (!canAssignTasks) return;
                               const nextPriority = e.target.value as TaskItem['priority'];
                               const nextXp =
                                 nextPriority === 'P0 - Blocker'
@@ -1169,7 +1209,7 @@ export const TasksPage: React.FC = () => {
                                 xpBounty: nextXp,
                               });
                             }}
-                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer"
+                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {PRIORITIES.map((p) => (
                               <option key={p} value={p}>
@@ -1227,13 +1267,20 @@ export const TasksPage: React.FC = () => {
                             <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
                               OAuth: @{githubStatus.githubLogin} ✓
                             </span>
-                          ) : (
+                          ) : githubStatus?.oauthReady ? (
                             <a
-                              href={githubStatus?.oauthReady ? ApiService.getGitHubOAuthUrl(user?.email, '/app/tasks') : '/app/settings'}
+                              href={ApiService.getGitHubOAuthUrl(user?.email, '/app/tasks')}
                               className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
                             >
                               Connect GitHub OAuth →
                             </a>
+                          ) : (
+                            <Link
+                              to="/app/settings"
+                              className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              Connect GitHub OAuth →
+                            </Link>
                           )}
                         </div>
                         <input

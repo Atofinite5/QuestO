@@ -76,8 +76,10 @@ export const TeamPage: React.FC = () => {
     setInviteEmail('');
     setInviteNote('');
     setInviteBanner(
-      res.emailSent
-        ? { ok: true, text: `Invited ${inviteName.trim()} (${inviteRole}) and sent welcome email from ${res.from || 'bhargav@questo.sbs'}.` }
+      res.status === 'error'
+        ? { ok: false, text: `Failed to invite ${inviteName.trim()}: ${res.emailError || 'Backend error'}` }
+        : res.emailSent
+        ? { ok: true, text: `Invited ${inviteName.trim()} (${inviteRole}) and sent welcome email from ${res.from || 'team@questo.sbs'}.` }
         : { ok: false, text: `Added ${inviteName.trim()} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
     );
   };

@@ -16,6 +16,7 @@ import {
 import { ApiService, RoadmapMilestone } from '../../services/api';
 import { TaskItem } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
 
 interface ActiveInitiative {
@@ -82,7 +83,7 @@ export const RoadmapsPage: React.FC = () => {
 
     // Check if this action completes the milestone
     const currentMilestone = selectedInitiative.milestones[mIdx];
-    const allOthersDone = currentMilestone.deliverables.every((_, idx) => {
+    const allOthersDone = (currentMilestone?.deliverables || []).every((_, idx) => {
       if (idx === dIdx) return nextState;
       return checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${idx}`];
     });
@@ -97,8 +98,8 @@ export const RoadmapsPage: React.FC = () => {
     let totalDeliverables = 0;
     let completedDeliverables = 0;
 
-    init.milestones.forEach((m, mIdx) => {
-      m.deliverables.forEach((_, dIdx) => {
+    (init.milestones || []).forEach((m, mIdx) => {
+      (m.deliverables || []).forEach((_, dIdx) => {
         totalDeliverables++;
         if (checkedDeliverables[`${init.id}-${mIdx}-${dIdx}`]) {
           completedDeliverables++;
@@ -127,7 +128,7 @@ export const RoadmapsPage: React.FC = () => {
   };
 
   const handleAcceptAndProvision = async () => {
-    if (!generatedRoadmap) return;
+    if (!generatedRoadmap || !PERMISSIONS.canCreateRoadmaps(user?.role) || isProvisioning) return;
     setIsProvisioning(true);
 
     const baseDate = new Date();
@@ -357,9 +358,10 @@ export const RoadmapsPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {selectedInitiative.milestones.map((milestone, mIdx) => {
-                const totalMDelivs = milestone.deliverables.length;
-                const completedMDelivs = milestone.deliverables.filter((_, dIdx) => 
+              {(selectedInitiative.milestones || []).map((milestone, mIdx) => {
+                const deliverables = milestone.deliverables || [];
+                const totalMDelivs = deliverables.length;
+                const completedMDelivs = deliverables.filter((_, dIdx) => 
                   checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${dIdx}`]
                 ).length;
                 const isMilestoneComplete = totalMDelivs > 0 && completedMDelivs === totalMDelivs;
@@ -407,7 +409,7 @@ export const RoadmapsPage: React.FC = () => {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
                         Deliverables:
                       </span>
-                      {milestone.deliverables.map((deliv, dIdx) => {
+                      {deliverables.map((deliv, dIdx) => {
                         const isDone = !!checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${dIdx}`];
 
                         return (

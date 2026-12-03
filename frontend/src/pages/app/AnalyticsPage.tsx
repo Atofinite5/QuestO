@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, ShieldCheck, Sparkles, Flame, Users, RefreshCw,
@@ -88,17 +88,17 @@ export const AnalyticsPage: React.FC = () => {
     loadAnalytics();
   }, []);
 
-  const scopedTasks = tasks.filter((t) => {
+  const scopedTasks = useMemo(() => tasks.filter((t) => {
     if (scope === 'active') return t.status !== 'Done';
     if (scope === 'priority') return t.priority === 'P0 - Blocker' || t.priority === 'P1 - High';
     return true;
-  });
+  }), [tasks, scope]);
 
-  const membersData: MemberDeepDive[] = team.map((m) => {
+  const membersData: MemberDeepDive[] = useMemo(() => team.map((m) => {
     const memberTasks = scopedTasks.filter(
       (t) =>
-        t.assigneeEmail.toLowerCase() === m.email.toLowerCase() ||
-        t.assignee.toLowerCase() === m.name.toLowerCase()
+        (t.assigneeEmail || '').toLowerCase() === m.email.toLowerCase() ||
+        (t.assignee || '').toLowerCase() === m.name.toLowerCase()
     );
     const doneTasks = memberTasks.filter((t) => t.status === 'Done').length;
     const openTasks = memberTasks.filter((t) => t.status !== 'Done').length;
@@ -108,7 +108,7 @@ export const AnalyticsPage: React.FC = () => {
     const inReviewTasks = memberTasks.filter((t) => t.status === 'In Review').length;
     const inProgressTasks = memberTasks.filter((t) => t.status === 'In Progress').length;
 
-    const memberEods = eods.filter((e) => e.internEmail.toLowerCase() === m.email.toLowerCase());
+    const memberEods = eods.filter((e) => (e.internEmail || '').toLowerCase() === m.email.toLowerCase());
     const openStandupBlocker = memberEods.find(
       (e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')
     );
@@ -150,13 +150,15 @@ export const AnalyticsPage: React.FC = () => {
       aiFeedback: feedback,
       recentBlocker,
     };
-  });
+  }), [team, scopedTasks, eods]);
 
-  const selectedMember =
-    membersData.find((m) => m.email === selectedEmail) || membersData[0] || null;
+  const selectedMember = useMemo(
+    () => membersData.find((m) => m.email === selectedEmail) || membersData[0] || null,
+    [membersData, selectedEmail]
+  );
 
   // Stage metrics
-  const stageStats = STAGE_CONFIG.map((cfg) => {
+  const stageStats = useMemo(() => STAGE_CONFIG.map((cfg) => {
     const items = scopedTasks.filter((t) => t.status === cfg.key);
     const blockedInStage = items.filter((t) => Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker').length;
     const xpSum = items.reduce((s, t) => s + (t.xpBounty || 0), 0);
@@ -166,52 +168,66 @@ export const AnalyticsPage: React.FC = () => {
       blockedCount: blockedInStage,
       xp: xpSum,
     };
-  });
+  }), [scopedTasks]);
 
   const totalScopedTasks = scopedTasks.length;
-  const totalScopedXp = stageStats.reduce((s, st) => s + st.xp, 0);
+  const totalScopedXp = useMemo(() => stageStats.reduce((s, st) => s + st.xp, 0), [stageStats]);
   const maxStageVal = Math.max(
     1,
     ...stageStats.map((st) => (stageMetric === 'count' ? st.count : st.xp))
   );
 
   // Priority Donut metrics
-  const priorityStats = PRIORITY_CONFIG.map((cfg) => {
+  const priorityStats = useMemo(() => PRIORITY_CONFIG.map((cfg) => {
     const count = scopedTasks.filter((t) => t.priority === cfg.key).length;
     return { ...cfg, count };
-  });
+  }), [scopedTasks]);
   const donutRadius = 44;
   const donutCircumference = 2 * Math.PI * donutRadius;
   let runningOffset = 0;
 
   // Workload bar scaling across engineers with tasks (or top team members)
-  const workloadRows = [...membersData].sort(
-    (a, b) => b.workloadTasks + b.completedTasks - (a.workloadTasks + a.completedTasks)
+  const workloadRows = useMemo(
+    () =>
+      [...membersData].sort(
+        (a, b) => b.workloadTasks + b.completedTasks - (a.workloadTasks + a.completedTasks)
+      ),
+    [membersData]
   );
   const maxWorkloadBar = Math.max(
     1,
     ...workloadRows.map((m) => m.workloadTasks + m.completedTasks)
   );
 
-  const totalDone = scopedTasks.filter((t) => t.status === 'Done').length;
-  const completionPct = totalScopedTasks > 0 ? Math.round((totalDone / totalScopedTasks) * 100) : 0;
-  const totalBlockers =
-    eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length +
-    scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
-  const totalOrgXp = membersData.reduce((s, m) => s + m.xpTotal, 0);
-  const avgReliability =
-    membersData.length > 0
-      ? Math.round(membersData.reduce((s, m) => s + m.reliabilityScore, 0) / membersData.length)
-      : 0;
-  const avgSentiment =
-    eods.length > 0
-      ? (
-          eods.reduce((sum, e) => {
-            const match = (e.sentimentHealth || '').match(/(\d+(?:\.\d+)?)\s*\/\s*10/);
-            return sum + (match ? Number(match[1]) : 8);
-          }, 0) / eods.length
-        ).toFixed(1)
-      : '0.0';
+  const { totalDone, completionPct, totalBlockers, totalOrgXp, avgReliability, avgSentiment } = useMemo(() => {
+    const done = scopedTasks.filter((t) => t.status === 'Done').length;
+    const pct = totalScopedTasks > 0 ? Math.round((done / totalScopedTasks) * 100) : 0;
+    const blockers =
+      eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length +
+      scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
+    const orgXp = membersData.reduce((s, m) => s + m.xpTotal, 0);
+    const reliability =
+      membersData.length > 0
+        ? Math.round(membersData.reduce((s, m) => s + m.reliabilityScore, 0) / membersData.length)
+        : 0;
+    const sentiment =
+      eods.length > 0
+        ? (
+            eods.reduce((sum, e) => {
+              const match = (e.sentimentHealth || '').match(/(\d+(?:\.\d+)?)\s*\/\s*10/);
+              return sum + (match ? Number(match[1]) : 8);
+            }, 0) / eods.length
+          ).toFixed(1)
+        : '0.0';
+    return {
+      totalDone: done,
+      completionPct: pct,
+      totalBlockers: blockers,
+      totalOrgXp: orgXp,
+      avgReliability: reliability,
+      avgSentiment: sentiment,
+    };
+  }, [scopedTasks, totalScopedTasks, eods, membersData]);
 
   const handleSendPraise = (name: string) => {
     setPraiseSent(name);

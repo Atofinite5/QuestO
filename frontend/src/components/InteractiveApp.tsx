@@ -7,6 +7,7 @@ import {
   Activity, BarChart3, CheckSquare, Layers, LayoutGrid, ListFilter
 } from 'lucide-react';
 import { ApiService, InternEodItem, ApplicantItem, RoadmapMilestone } from '../services/api';
+import { sanitizeHttpUrl } from '../lib/url';
 
 interface InteractiveAppProps {
   activeTab: string;
@@ -1056,8 +1057,13 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                   { title: 'Archive / Rejected', status: 'Rejected', color: 'border-zinc-500/30' }
                 ].map(col => {
                   const colItems = applicants.filter(a => {
-                    if (col.status === 'Applied') return a.decision === 'Pending';
-                    return a.decision === col.status;
+                    if (col.status === 'Applied') {
+                      return ['Pending', 'Application Received', 'Application Reviewed', 'Under Review'].includes(a.decision);
+                    }
+                    if (col.status === 'Selected') {
+                      return a.decision === 'Selected' || a.decision === 'Offer Extended';
+                    }
+                    return a.decision === 'Rejected' || a.decision === 'Archived';
                   });
                   return (
                     <div key={col.status} className={`p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border ${col.color}`}>
@@ -1213,15 +1219,17 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               <div className="mt-6 p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-emerald-300 dark:border-emerald-500/30 text-xs space-y-2 animate-scale-in">
                 <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-bold">
                   <span>Calendar Invite Dispatched</span>
-                  <a
-                    href={scheduledMeeting.meetLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline flex items-center gap-1 text-cyan-600 dark:text-cyan-300"
-                  >
-                    Join Meet Link: {scheduledMeeting.meetLink}
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </a>
+                  {sanitizeHttpUrl(scheduledMeeting.meetLink) && (
+                    <a
+                      href={sanitizeHttpUrl(scheduledMeeting.meetLink)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline flex items-center gap-1 text-cyan-600 dark:text-cyan-300"
+                    >
+                      Join Meet Link: {scheduledMeeting.meetLink}
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                 </div>
                 <div className="text-zinc-700 dark:text-zinc-300">
                   <strong>Title:</strong> {scheduledMeeting.title} ({scheduledMeeting.duration} mins)

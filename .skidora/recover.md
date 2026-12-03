@@ -17,3 +17,5 @@
 - [2026-11-29] Unified SlackService with `store.integrationSecrets.slack`, defaulted Slack connector target to `env.slackChannel`, and added `not_in_channel` auto-join/hint in `integrations.ts`.
 - [2026-12-02] Added independent work/PR/code-quality verification (`WorkVerificationService`, `/api/github/verify-task/:id`, `/api/github/verify-standup/:id`, `/api/github/verifications`) + UI audit cards in `TasksPage.tsx` and `StandupsPage.tsx`.
 - [2026-12-02] Switched verification to per-developer GitHub OAuth (`developerGithubAuth`, `/api/integrations/github/status`, OAuth `state`) + per-task `repo` (`202612020001_task_repo.sql`, `TasksPage.tsx`, `StandupsPage.tsx`).
+- [2026-12-02] Integrated SMTP (`nodemailer`) as primary email provider in `mailService.ts`, `env.ts`, `index.ts` (`/api/mail/test`, `/health`, invites), `integrations.ts`, and `AppSettingsPage.tsx`.
+- [2026-12-03] QA/Sec/Perf audit & fixes: SSRF/OAuth-state/repo-path/CRLF/XSS/CSV-injection hardening, XP mutex & Supabase/store sync (`dataService.ts`), SMTP pooling, lazy route splitting (`RootRouter.tsx`), `useMemo`/context memoization.

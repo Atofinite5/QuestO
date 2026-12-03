@@ -18,6 +18,7 @@ import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, Pa
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
+import { sanitizeHttpUrl } from '../../lib/url';
 import { DateRangePicker } from '../../components/ui/DatePicker';
 
 /* ─── 5-Stage ATS Pipeline Model ──────────────────────────── */
@@ -374,9 +375,9 @@ const CandidateCard: React.FC<{
             <span className={`w-1.5 h-1.5 rounded-full ${stageMeta.dotColor}`} />
             <span>{daysAgo === 0 ? 'Today' : `${daysAgo}d`}</span>
           </span>
-          {applicant.resumeUrl && (
+          {sanitizeHttpUrl(applicant.resumeUrl) && (
             <a
-              href={applicant.resumeUrl}
+              href={sanitizeHttpUrl(applicant.resumeUrl)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={e => e.stopPropagation()}
@@ -444,6 +445,7 @@ export const TalentPage: React.FC = () => {
   const [trialGithubHandle, setTrialGithubHandle] = useState('');
   const [trialLoading, setTrialLoading] = useState(false);
   const [trialScorecard, setTrialScorecard] = useState<TrialScorecardResponse['scorecard'] | null>(null);
+  const [isAddingCandidate, setIsAddingCandidate] = useState(false);
 
   const handleCopyText = async (key: string, text: string) => {
     try {
@@ -462,6 +464,7 @@ export const TalentPage: React.FC = () => {
       setTrialGithubHandle('');
       return;
     }
+    let cancelled = false;
     setScreeningResult(screeningCache[selectedApplicant.appId] || null);
     const match = selectedApplicant.feedback?.match(/GitHub:\s*@([A-Za-z0-9-]+)/i);
     const extractedHandle = match?.[1] || '';
@@ -470,7 +473,12 @@ export const TalentPage: React.FC = () => {
       email: selectedApplicant.email,
       name: selectedApplicant.name,
       githubLogin: extractedHandle,
-    }).then((res) => setTrialScorecard(res.scorecard));
+    }).then((res) => {
+      if (!cancelled) setTrialScorecard(res.scorecard);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedApplicant?.appId]);
 
   const handleStartTrial = async () => {
@@ -677,32 +685,37 @@ export const TalentPage: React.FC = () => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.email.trim()) return;
-    const finalSkills = [
-      ...skillTags,
-      ...skillInput.split(',').map((s) => s.trim()).filter(Boolean),
-    ];
-    const uniqueSkills = Array.from(new Set(finalSkills)).join(', ');
+    if (!form.name.trim() || !form.email.trim() || isAddingCandidate) return;
+    setIsAddingCandidate(true);
+    try {
+      const finalSkills = [
+        ...skillTags,
+        ...skillInput.split(',').map((s) => s.trim()).filter(Boolean),
+      ];
+      const uniqueSkills = Array.from(new Set(finalSkills)).join(', ');
 
-    await ApiService.submitApplication({
-      name: form.name.trim(),
-      email: form.email.trim(),
-      role: form.role.trim() || 'Full-Stack Engineering Intern',
-      skills: uniqueSkills,
-      resumeUrl: normalizeProfileUrl(form.resumeUrl),
-      decision: 'Application Received',
-      feedback: form.notes.trim(),
-    });
-    addNotification({
-      title: `👤 Candidate Added: ${form.name.trim()}`,
-      message: `${form.role.trim()} entered Application Received stage${parsedMeta ? ' (parsed via Resume AI)' : ''}.`,
-      type: 'directive',
-      actionUrl: '/app/talent',
-      targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
-    });
-    setShowAddModal(false);
-    resetAddForm();
-    await load();
+      await ApiService.submitApplication({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        role: form.role.trim() || 'Full-Stack Engineering Intern',
+        skills: uniqueSkills,
+        resumeUrl: normalizeProfileUrl(form.resumeUrl),
+        decision: 'Application Received',
+        feedback: form.notes.trim(),
+      });
+      addNotification({
+        title: `👤 Candidate Added: ${form.name.trim()}`,
+        message: `${form.role.trim()} entered Application Received stage${parsedMeta ? ' (parsed via Resume AI)' : ''}.`,
+        type: 'directive',
+        actionUrl: '/app/talent',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+      });
+      setShowAddModal(false);
+      resetAddForm();
+      await load();
+    } finally {
+      setIsAddingCandidate(false);
+    }
   };
 
   const roles = ['All', ...Array.from(new Set(applicants.map(a => a.role)))];
@@ -1179,7 +1192,7 @@ export const TalentPage: React.FC = () => {
         const daysInPipeline = appliedDate && !Number.isNaN(appliedDate.getTime())
           ? Math.max(0, Math.floor((Date.now() - appliedDate.getTime()) / 86400000))
           : null;
-        const skillItems = selectedApplicant.skills
+        const skillItems = (selectedApplicant.skills || '')
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
@@ -1315,9 +1328,9 @@ export const TalentPage: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {selectedApplicant.resumeUrl && (
+                    {sanitizeHttpUrl(selectedApplicant.resumeUrl) && (
                       <a
-                        href={selectedApplicant.resumeUrl}
+                        href={sanitizeHttpUrl(selectedApplicant.resumeUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100/80 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors"
@@ -2161,7 +2174,15 @@ export const TalentPage: React.FC = () => {
                     </label>
                     <button
                       type="button"
-                      onClick={() => setIsCustomRole((v) => !v)}
+                      onClick={() => {
+                        setIsCustomRole((v) => {
+                          const next = !v;
+                          if (!next && !PRESET_ROLES.includes(form.role)) {
+                            setForm((f) => ({ ...f, role: PRESET_ROLES[0] }));
+                          }
+                          return next;
+                        });
+                      }}
                       className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                     >
                       {isCustomRole ? 'Use presets' : 'Custom title'}

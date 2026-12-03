@@ -594,10 +594,10 @@ export const DashboardHome: React.FC = () => {
                         <td className="px-3 py-3.5 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             <span className={`w-6 h-6 rounded-full ring-1 flex items-center justify-center text-[10px] font-semibold shrink-0 ${avatarTone}`}>
-                              {task.assignee.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
+                              {(task.assignee || 'Unassigned').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
                             </span>
                             <span className="text-xs text-zinc-600 dark:text-zinc-300 hidden sm:inline">
-                              {task.assignee.split(' ')[0]}
+                              {(task.assignee || 'Unassigned').split(' ')[0]}
                             </span>
                           </span>
                         </td>
