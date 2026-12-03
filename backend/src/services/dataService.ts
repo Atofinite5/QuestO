@@ -10,6 +10,7 @@ import {
   LeaveRecord,
   MeetingRecord,
   ApplicantRecord,
+  CandidateLink,
   OrganizationRecord,
   SecurityAuditRecord,
 } from '../store/memoryStore.js';
@@ -281,20 +282,47 @@ const mapMeetingToDb = (m: MeetingRecord) => ({
   status: m.status,
 });
 
-const mapApplicantFromDb = (r: any): ApplicantRecord => ({
-  appId: r.app_id,
-  orgId: resolveRecordOrg('applicants', r.app_id, r.org_id),
-  name: r.name,
-  email: r.email,
-  role: r.role,
-  skills: r.skills,
-  resumeUrl: r.resume_url,
-  decision: r.decision,
-  feedback: r.feedback,
-  timestamp: r.timestamp,
-});
+const applicantExtraMap = new Map<string, { githubUrl: string; otherLinks: CandidateLink[] }>();
 
-const mapApplicantToDb = (a: ApplicantRecord) => ({
+function rememberApplicantExtras(app: ApplicantRecord): void {
+  if (!app.appId) return;
+  const githubUrl = String(app.githubUrl || '').trim();
+  const otherLinks = Array.isArray(app.otherLinks) ? app.otherLinks : [];
+  if (githubUrl || otherLinks.length > 0) {
+    applicantExtraMap.set(app.appId, { githubUrl, otherLinks });
+  }
+}
+
+const mapApplicantFromDb = (r: any): ApplicantRecord => {
+  const cached = applicantExtraMap.get(r.app_id);
+  const rawLinks = Array.isArray(r.other_links)
+    ? r.other_links
+    : typeof r.other_links === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(r.other_links);
+        } catch {
+          return [];
+        }
+      })()
+    : [];
+  return {
+    appId: r.app_id,
+    orgId: resolveRecordOrg('applicants', r.app_id, r.org_id),
+    name: r.name,
+    email: r.email,
+    role: r.role,
+    skills: r.skills,
+    resumeUrl: r.resume_url,
+    githubUrl: String(r.github_url ?? cached?.githubUrl ?? '').trim(),
+    otherLinks: rawLinks.length > 0 ? rawLinks : cached?.otherLinks || [],
+    decision: r.decision,
+    feedback: r.feedback,
+    timestamp: r.timestamp,
+  };
+};
+
+const mapApplicantToDb = (a: ApplicantRecord, includeExtras = true) => ({
   app_id: a.appId,
   org_id: normalizeOrgId(a.orgId) || '',
   name: a.name,
@@ -302,6 +330,12 @@ const mapApplicantToDb = (a: ApplicantRecord) => ({
   role: a.role,
   skills: a.skills,
   resume_url: a.resumeUrl,
+  ...(includeExtras
+    ? {
+        github_url: String(a.githubUrl || '').trim(),
+        other_links: Array.isArray(a.otherLinks) ? a.otherLinks : [],
+      }
+    : {}),
   decision: a.decision,
   feedback: a.feedback || '',
   timestamp: a.timestamp,
@@ -948,11 +982,20 @@ export class DataService {
   public static async createApplicant(appItem: ApplicantRecord): Promise<void> {
     const scopedApp: ApplicantRecord = { ...appItem, orgId: normalizeOrgId(appItem.orgId) || '' };
     rememberRecordOrg('applicants', scopedApp.appId, scopedApp.orgId);
+    rememberApplicantExtras(scopedApp);
 
     store.applicants.unshift(scopedApp);
     if (store.applicants.length > 300) store.applicants.length = 300;
     const sb = getSupabaseClient();
-    if (sb) await upsertRowCompat(sb, 'applicants', 'upsert-applicant', mapApplicantToDb(scopedApp));
+    if (sb) {
+      await upsertRowCompat(
+        sb,
+        'applicants',
+        'upsert-applicant',
+        mapApplicantToDb(scopedApp, true),
+        mapApplicantToDb(scopedApp, false)
+      );
+    }
   }
 
   public static async decideApplicant(
@@ -976,7 +1019,15 @@ export class DataService {
     const memIdx = store.applicants.findIndex((a) => a.appId === appId);
     if (memIdx >= 0) store.applicants[memIdx] = target;
 
-    if (sb) await upsertRowCompat(sb, 'applicants', 'decide-applicant', mapApplicantToDb(target));
+    if (sb) {
+      await upsertRowCompat(
+        sb,
+        'applicants',
+        'decide-applicant',
+        mapApplicantToDb(target, true),
+        mapApplicantToDb(target, false)
+      );
+    }
     return target;
   }
 

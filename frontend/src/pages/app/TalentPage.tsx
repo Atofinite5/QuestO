@@ -12,9 +12,9 @@ import {
   Filter, Star, AlertCircle, AlertTriangle, Sparkles,
   Upload, FileText, X, ChevronDown, Loader2, MapPin,
   Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight,
-  Pencil, GripVertical, GitPullRequest, Play
+  Pencil, GripVertical, GitPullRequest, Play, Globe, Plus
 } from 'lucide-react';
-import { ApiService, ApplicantItem, ApplicantStage, CandidateScreeningResult, ParsedResumeResult, TrialScorecardResponse } from '../../services/api';
+import { ApiService, ApplicantItem, ApplicantStage, CandidateLink, CandidateScreeningResult, ParsedResumeResult, TrialScorecardResponse } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
@@ -387,6 +387,18 @@ const CandidateCard: React.FC<{
               <span>Resume</span>
             </a>
           )}
+          {sanitizeHttpUrl(applicant.githubUrl) && (
+            <a
+              href={sanitizeHttpUrl(applicant.githubUrl)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={e => e.stopPropagation()}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium text-zinc-600 dark:text-zinc-300 bg-zinc-100/80 dark:bg-zinc-800 hover:bg-zinc-200/80 dark:hover:bg-zinc-700 transition-colors"
+            >
+              <GitPullRequest className="w-2.5 h-2.5" />
+              <span>GitHub</span>
+            </a>
+          )}
         </div>
 
         {canDecide && nextStage && onAdvanceStage ? (
@@ -532,8 +544,10 @@ export const TalentPage: React.FC = () => {
     email: '',
     role: 'Full-Stack Engineering Intern',
     resumeUrl: '',
+    githubUrl: '',
     notes: '',
   });
+  const [otherLinks, setOtherLinks] = useState<CandidateLink[]>([]);
   const [skillTags, setSkillTags] = useState<string[]>([]);
   const [skillInput, setSkillInput] = useState('');
   const [isCustomRole, setIsCustomRole] = useState(false);
@@ -576,8 +590,10 @@ export const TalentPage: React.FC = () => {
       email: '',
       role: 'Full-Stack Engineering Intern',
       resumeUrl: '',
+      githubUrl: '',
       notes: '',
     });
+    setOtherLinks([]);
     setSkillTags([]);
     setSkillInput('');
     setIsCustomRole(false);
@@ -597,8 +613,20 @@ export const TalentPage: React.FC = () => {
       email: parsed.email || f.email,
       role: matchedPreset || parsed.role || f.role,
       resumeUrl: parsed.resumeUrl ? normalizeProfileUrl(parsed.resumeUrl) : f.resumeUrl,
+      githubUrl: parsed.githubUrl ? normalizeProfileUrl(parsed.githubUrl) : f.githubUrl,
       notes: parsed.summary || f.notes,
     }));
+    if (Array.isArray(parsed.otherLinks)) {
+      setOtherLinks(
+        parsed.otherLinks
+          .filter((l) => l && l.url)
+          .map((l) => ({
+            url: normalizeProfileUrl(l.url),
+            label: l.label || 'External Link',
+            description: l.description || 'Additional link referenced in resume',
+          }))
+      );
+    }
     if (Array.isArray(parsed.skills) && parsed.skills.length > 0) {
       setSkillTags(parsed.skills);
     }
@@ -694,12 +722,22 @@ export const TalentPage: React.FC = () => {
       ];
       const uniqueSkills = Array.from(new Set(finalSkills)).join(', ');
 
+      const cleanedOtherLinks = otherLinks
+        .filter((l) => l.url.trim())
+        .map((l) => ({
+          url: normalizeProfileUrl(l.url),
+          label: l.label.trim() || 'External Link',
+          description: l.description.trim() || 'Additional candidate profile or project link',
+        }));
+
       await ApiService.submitApplication({
         name: form.name.trim(),
         email: form.email.trim(),
         role: form.role.trim() || 'Full-Stack Engineering Intern',
         skills: uniqueSkills,
         resumeUrl: normalizeProfileUrl(form.resumeUrl),
+        githubUrl: normalizeProfileUrl(form.githubUrl),
+        otherLinks: cleanedOtherLinks,
         decision: 'Application Received',
         feedback: form.notes.trim(),
       });
@@ -1339,6 +1377,17 @@ export const TalentPage: React.FC = () => {
                         <span>View Resume</span>
                       </a>
                     )}
+                    {sanitizeHttpUrl(selectedApplicant.githubUrl) && (
+                      <a
+                        href={sanitizeHttpUrl(selectedApplicant.githubUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100/80 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors"
+                      >
+                        <GitPullRequest className="w-3.5 h-3.5" />
+                        <span>GitHub</span>
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={closeDossier}
@@ -1433,6 +1482,44 @@ export const TalentPage: React.FC = () => {
                       </p>
                     )}
                   </div>
+
+                  {/* Additional Links & Profiles */}
+                  {Array.isArray(selectedApplicant.otherLinks) && selectedApplicant.otherLinks.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                      <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-zinc-400" />
+                        Other Extracted Links &amp; Profiles
+                      </span>
+                      <div className="space-y-2">
+                        {selectedApplicant.otherLinks.map((lnk, idx) => {
+                          const safeHref = sanitizeHttpUrl(lnk.url);
+                          if (!safeHref) return null;
+                          return (
+                            <a
+                              key={`${safeHref}-${idx}`}
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 hover:bg-zinc-100/80 dark:hover:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-800 transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                    {lnk.label}
+                                  </span>
+                                  <span className="text-[11px] font-mono text-zinc-500 truncate">{lnk.url}</span>
+                                </div>
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                                  {lnk.description}
+                                </p>
+                              </div>
+                              <ExternalLink className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 3-Day Work-Sample Trial & Proof-of-Work Scorecard */}
                   <div className="p-4 rounded-2xl border border-indigo-200/80 dark:border-indigo-500/25 bg-indigo-50/40 dark:bg-indigo-500/5 space-y-3">
@@ -2214,7 +2301,7 @@ export const TalentPage: React.FC = () => {
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1">
-                    Resume / LinkedIn / GitHub URL
+                    Resume / LinkedIn URL
                   </label>
                   <input
                     type="text"
@@ -2228,6 +2315,29 @@ export const TalentPage: React.FC = () => {
                     }}
                     placeholder="https://linkedin.com/in/..."
                     className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {/* Dedicated GitHub Profile / Repo Link */}
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1">
+                  GitHub URL
+                </label>
+                <div className="relative">
+                  <GitPullRequest className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    inputMode="url"
+                    value={form.githubUrl}
+                    onChange={(e) => setForm((f) => ({ ...f, githubUrl: e.target.value }))}
+                    onBlur={() => {
+                      if (form.githubUrl.trim()) {
+                        setForm((f) => ({ ...f, githubUrl: normalizeProfileUrl(f.githubUrl) }));
+                      }
+                    }}
+                    placeholder="https://github.com/username"
+                    className="w-full pl-8 pr-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
@@ -2299,6 +2409,112 @@ export const TalentPage: React.FC = () => {
                   placeholder="Optional ATS highlight summary or sourcing context..."
                   className="w-full min-h-[68px] px-3 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs leading-relaxed placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500 resize-none transition-[height] duration-150 ease-out"
                 />
+              </div>
+
+              {/* Other Detected Links & Descriptions */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Globe className="w-3 h-3 text-indigo-500" />
+                    Other Links &amp; Where They Belong
+                    {otherLinks.length > 0 && (
+                      <span className="text-[10px] font-normal normal-case text-zinc-400 tabular-nums">
+                        ({otherLinks.length} detected)
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOtherLinks((prev) => [
+                        ...prev,
+                        { url: '', label: 'Portfolio', description: '' },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add link</span>
+                  </button>
+                </div>
+
+                {otherLinks.length === 0 ? (
+                  <p className="px-3 py-2.5 rounded-xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-dashed border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-400">
+                    Additional resume links (Portfolio, LeetCode, Live Projects, Blogs, Socials) and their context will appear here automatically.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {otherLinks.map((lnk, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={lnk.label}
+                            onChange={(e) =>
+                              setOtherLinks((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item))
+                              )
+                            }
+                            placeholder="Platform / Type (e.g. LeetCode)"
+                            className="w-32 shrink-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                          <input
+                            type="text"
+                            inputMode="url"
+                            value={lnk.url}
+                            onChange={(e) =>
+                              setOtherLinks((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, url: e.target.value } : item))
+                              )
+                            }
+                            onBlur={() =>
+                              setOtherLinks((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx && item.url.trim() ? { ...item, url: normalizeProfileUrl(item.url) } : item
+                                )
+                              )
+                            }
+                            placeholder="https://..."
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                          {sanitizeHttpUrl(lnk.url) && (
+                            <a
+                              href={sanitizeHttpUrl(lnk.url)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Open link"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-indigo-600 hover:bg-white dark:hover:bg-zinc-900"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setOtherLinks((prev) => prev.filter((_, i) => i !== idx))}
+                            title="Remove link"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={lnk.description}
+                          onChange={(e) =>
+                            setOtherLinks((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, description: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Where this link belongs (e.g. Personal portfolio site, LeetCode DSA profile, Live app demo)"
+                          className="w-full px-2.5 py-1 rounded-lg bg-white/70 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800/80 text-[11px] text-zinc-600 dark:text-zinc-300 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               </div>
 

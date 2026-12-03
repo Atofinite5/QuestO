@@ -1027,14 +1027,154 @@ aiRouter.post('/transcribe', async (req, res) => {
 });
 
 /* ─── 8. Industry ATS Resume Parser (PDF / DOCX / TXT + AI) ── */
-async function extractResumeText(params: {
+interface ParsedOtherLink {
+  url: string;
+  label: string;
+  description: string;
+}
+
+function normalizeCandidateUrl(raw: string): string {
+  let clean = String(raw || '')
+    .trim()
+    .replace(/[),.;]+$/g, '');
+  if (!clean || /^mailto:|^tel:/i.test(clean)) return '';
+  if (!/^https?:\/\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  try {
+    const parsed = new URL(clean);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname.includes('.')) return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function extractUrlsFromText(text: string): string[] {
+  const fullUrls =
+    text.match(/https?:\/\/[^\s<>()[\]"',]+/gi) || [];
+  const barePlatformUrls =
+    text.match(
+      /\b(?:www\.)?(?:linkedin\.com|github\.com|leetcode\.com|codeforces\.com|codechef\.com|hackerrank\.com|kaggle\.com|medium\.com|dev\.to|hashnode\.dev|behance\.net|dribbble\.com|x\.com|twitter\.com|youtube\.com)\/[^\s<>()[\]"',]+/gi
+    ) || [];
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...fullUrls, ...barePlatformUrls]) {
+    const norm = normalizeCandidateUrl(raw);
+    if (!norm) continue;
+    const key = norm.toLowerCase().replace(/\/$/, '');
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function describeCandidateLink(url: string): ParsedOtherLink {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const pathParts = u.pathname.split('/').filter(Boolean);
+    const handle = pathParts[pathParts.length - 1] || '';
+
+    if (host.includes('leetcode.com')) {
+      return {
+        url,
+        label: 'LeetCode',
+        description: `DSA & competitive coding profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('codeforces.com') || host.includes('codechef.com') || host.includes('atcoder.jp')) {
+      return {
+        url,
+        label: host.includes('codeforces') ? 'Codeforces' : host.includes('codechef') ? 'CodeChef' : 'AtCoder',
+        description: `Competitive programming profile & contest ratings${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('hackerrank.com') || host.includes('hackerearth.com')) {
+      return {
+        url,
+        label: host.includes('hackerrank') ? 'HackerRank' : 'HackerEarth',
+        description: `Coding challenge & skill assessment profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('kaggle.com')) {
+      return {
+        url,
+        label: 'Kaggle',
+        description: `ML competitions, datasets & notebooks profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host === 'x.com' || host.includes('twitter.com')) {
+      return {
+        url,
+        label: 'X / Twitter',
+        description: `Social & developer microblogging profile${handle ? ` (@${handle})` : ''}`,
+      };
+    }
+    if (host.includes('medium.com') || host === 'dev.to' || host.includes('hashnode') || host.includes('substack.com')) {
+      return {
+        url,
+        label: 'Tech Blog',
+        description: `Technical writing & engineering articles on ${host}`,
+      };
+    }
+    if (host.includes('behance.net') || host.includes('dribbble.com') || host.includes('figma.com')) {
+      return {
+        url,
+        label: 'Design Showcase',
+        description: `UI/UX design work & visual portfolio on ${host}`,
+      };
+    }
+    if (host.includes('youtube.com') || host === 'youtu.be' || host.includes('loom.com')) {
+      return {
+        url,
+        label: 'Video Demo',
+        description: `Project walkthrough or technical video on ${host}`,
+      };
+    }
+    if (host.includes('npmjs.com') || host.includes('pypi.org') || host.includes('crates.io')) {
+      return {
+        url,
+        label: 'Package Registry',
+        description: `Published open-source package on ${host}`,
+      };
+    }
+    if (host.includes('scholar.google') || host.includes('arxiv.org') || host.includes('orcid.org')) {
+      return {
+        url,
+        label: 'Research / Papers',
+        description: `Academic publication or researcher profile on ${host}`,
+      };
+    }
+    if (host.endsWith('.vercel.app') || host.endsWith('.netlify.app') || host.endsWith('.github.io') || host.endsWith('.pages.dev') || host.endsWith('.onrender.com')) {
+      return {
+        url,
+        label: 'Live Deployment',
+        description: `Live deployed project or personal site hosted on ${host}`,
+      };
+    }
+    return {
+      url,
+      label: host,
+      description: pathParts.length > 0 ? `External profile / project link at ${host}/${pathParts[0]}` : `Personal website or portfolio at ${host}`,
+    };
+  } catch {
+    return { url, label: 'External Link', description: 'Additional link referenced in resume' };
+  }
+}
+
+async function extractResumeContent(params: {
   fileBase64?: string;
   fileName?: string;
   mimeType?: string;
   rawText?: string;
-}): Promise<string> {
+}): Promise<{ text: string; extractedUrls: string[] }> {
   if (params.rawText && params.rawText.trim().length > 0) {
-    return params.rawText.trim();
+    const text = params.rawText.trim();
+    return { text, extractedUrls: extractUrlsFromText(text) };
   }
   if (!params.fileBase64 || typeof params.fileBase64 !== 'string') {
     throw new Error('Provide either a resume file or pasted resume text.');
@@ -1050,18 +1190,43 @@ async function extractResumeText(params: {
   const lowerMime = (params.mimeType || '').toLowerCase();
 
   if (lowerName.endsWith('.pdf') || lowerMime.includes('pdf')) {
-    const { extractText } = await import('unpdf');
-    const out = await extractText(new Uint8Array(buf), { mergePages: true });
-    return String(out?.text || '').trim();
+    const { extractText, extractLinks } = await import('unpdf');
+    const [out, linkRes] = await Promise.all([
+      extractText(new Uint8Array(buf), { mergePages: true }),
+      extractLinks(new Uint8Array(buf)).catch(() => ({ links: [] as string[] })),
+    ]);
+    const text = String(out?.text || '').trim();
+    const rawAnnotationUrls = Array.isArray(linkRes?.links)
+      ? (linkRes.links as unknown[]).flat().map((x) => String(x || ''))
+      : [];
+    const combinedUrls = Array.from(
+      new Set([
+        ...rawAnnotationUrls.map(normalizeCandidateUrl).filter(Boolean),
+        ...extractUrlsFromText(text),
+      ])
+    );
+    return { text, extractedUrls: combinedUrls };
   }
 
   if (lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml')) {
     const mammoth = await import('mammoth');
-    const out = await mammoth.extractRawText({ buffer: buf });
-    return String(out?.value || '').trim();
+    const [out, htmlOut] = await Promise.all([
+      mammoth.extractRawText({ buffer: buf }),
+      mammoth.convertToHtml({ buffer: buf }).catch(() => ({ value: '' })),
+    ]);
+    const text = String(out?.value || '').trim();
+    const hrefMatches = Array.from(String(htmlOut?.value || '').matchAll(/href="([^"]+)"/gi)).map((m) => m[1]);
+    const combinedUrls = Array.from(
+      new Set([
+        ...hrefMatches.map(normalizeCandidateUrl).filter(Boolean),
+        ...extractUrlsFromText(text),
+      ])
+    );
+    return { text, extractedUrls: combinedUrls };
   }
 
-  return buf.toString('utf8').trim();
+  const text = buf.toString('utf8').trim();
+  return { text, extractedUrls: extractUrlsFromText(text) };
 }
 
 const KNOWN_TECH_SKILLS = [
@@ -1071,10 +1236,92 @@ const KNOWN_TECH_SKILLS = [
   'Go', 'Java', 'C++', 'SQL', 'Git', 'FastAPI', 'Express', 'n8n', 'Figma',
 ];
 
-function regexFallbackResumeParse(text: string) {
+function reconcileResumeLinks(
+  discoveredUrls: string[],
+  aiResumeUrl?: string,
+  aiGithubUrl?: string,
+  aiOtherLinks?: Array<{ url?: string; label?: string; description?: string }>
+): { resumeUrl: string; githubUrl: string; otherLinks: ParsedOtherLink[] } {
+  const pool: string[] = [];
+  const seen = new Set<string>();
+  const addUrl = (raw?: string) => {
+    const norm = normalizeCandidateUrl(raw || '');
+    if (!norm) return;
+    const key = norm.toLowerCase().replace(/\/$/, '');
+    if (!seen.has(key)) {
+      seen.add(key);
+      pool.push(norm);
+    }
+  };
+
+  addUrl(aiResumeUrl);
+  addUrl(aiGithubUrl);
+  if (Array.isArray(aiOtherLinks)) {
+    for (const item of aiOtherLinks) addUrl(item?.url);
+  }
+  for (const u of discoveredUrls) addUrl(u);
+
+  const isGithub = (u: string) => /^https?:\/\/(?:www\.)?github\.com\//i.test(u);
+  const isLinkedin = (u: string) => /^https?:\/\/(?:[\w-]+\.)?linkedin\.com\//i.test(u);
+  const isDocResume = (u: string) => /drive\.google\.com|dropbox\.com|docs\.google\.com|\.pdf($|\?)/i.test(u);
+
+  const githubCandidates = pool.filter(isGithub);
+  const githubProfile = githubCandidates.find((u) => {
+    try {
+      const parts = new URL(u).pathname.split('/').filter(Boolean);
+      return parts.length === 1;
+    } catch {
+      return false;
+    }
+  });
+  const githubUrl = normalizeCandidateUrl(aiGithubUrl || '') && isGithub(normalizeCandidateUrl(aiGithubUrl || ''))
+    ? normalizeCandidateUrl(aiGithubUrl || '')
+    : githubProfile || githubCandidates[0] || '';
+
+  const aiCleanResume = normalizeCandidateUrl(aiResumeUrl || '');
+  const resumeUrl =
+    (aiCleanResume && !isGithub(aiCleanResume) ? aiCleanResume : '') ||
+    pool.find(isLinkedin) ||
+    pool.find(isDocResume) ||
+    '';
+
+  const usedKeys = new Set(
+    [githubUrl, resumeUrl].filter(Boolean).map((u) => u.toLowerCase().replace(/\/$/, ''))
+  );
+
+  const aiMetaByKey = new Map<string, { label: string; description: string }>();
+  if (Array.isArray(aiOtherLinks)) {
+    for (const item of aiOtherLinks) {
+      const norm = normalizeCandidateUrl(item?.url || '');
+      if (!norm) continue;
+      aiMetaByKey.set(norm.toLowerCase().replace(/\/$/, ''), {
+        label: String(item?.label || '').trim(),
+        description: String(item?.description || '').trim(),
+      });
+    }
+  }
+
+  const otherLinks: ParsedOtherLink[] = [];
+  for (const url of pool) {
+    const key = url.toLowerCase().replace(/\/$/, '');
+    if (usedKeys.has(key)) continue;
+    const base = describeCandidateLink(url);
+    const aiMeta = aiMetaByKey.get(key);
+    otherLinks.push({
+      url,
+      label: aiMeta?.label || base.label,
+      description: aiMeta?.description || base.description,
+    });
+    if (otherLinks.length >= 10) break;
+  }
+
+  return { resumeUrl, githubUrl, otherLinks };
+}
+
+function regexFallbackResumeParse(text: string, extractedUrls: string[] = []) {
   const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   const phoneMatch = text.match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/);
-  const urlMatch = text.match(/https?:\/\/(?:www\.)?(?:linkedin\.com|github\.com|drive\.google\.com|[\w.-]+)[^\s),>]+/i);
+  const { resumeUrl, githubUrl, otherLinks } = reconcileResumeLinks(extractedUrls);
   const firstLines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -1089,7 +1336,9 @@ function regexFallbackResumeParse(text: string) {
     email: emailMatch?.[0] || '',
     phone: phoneMatch?.[0]?.trim() || '',
     location: '',
-    resumeUrl: urlMatch?.[0] || '',
+    resumeUrl,
+    githubUrl,
+    otherLinks,
     role: skills.some((s) => ['PyTorch', 'TensorFlow', 'LangChain'].includes(s))
       ? 'AI Systems Engineering Intern'
       : 'Full-Stack Engineering Intern',
@@ -1103,8 +1352,11 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
   const { fileBase64, fileName, mimeType, rawText } = req.body || {};
 
   let extractedText = '';
+  let extractedUrls: string[] = [];
   try {
-    extractedText = await extractResumeText({ fileBase64, fileName, mimeType, rawText });
+    const content = await extractResumeContent({ fileBase64, fileName, mimeType, rawText });
+    extractedText = content.text;
+    extractedUrls = content.extractedUrls;
   } catch (err) {
     return res.status(400).json({
       status: 'error',
@@ -1121,27 +1373,39 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
   }
 
   const snippet = trimmed.slice(0, 12000);
+  const linksHint = extractedUrls.length
+    ? `\n\nExtracted Hyperlinks / URLs from document:\n${extractedUrls.slice(0, 20).map((u) => `- ${u}`).join('\n')}`
+    : '';
+
   const live = await AiService.generateJson<{
     name?: string;
     email?: string;
     phone?: string;
     location?: string;
     resumeUrl?: string;
+    githubUrl?: string;
+    otherLinks?: Array<{ url?: string; label?: string; description?: string }>;
     role?: string;
     experienceYears?: string;
     skills?: string[];
     summary?: string;
   }>(
-    `Resume Text:\n"""\n${snippet}\n"""`,
-    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and return JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn, GitHub, or portfolio URL if present, else empty string), role (best-fit engineering or product role title inferred from resume), experienceYears (concise string like "Intern", "1-2 yrs", "3-5 yrs"), skills (array of up to 10 concise technical/domain skill strings), summary (1-2 sentence objective candidate highlight grounded strictly in the resume). Never invent facts not present in the resume.',
+    `Resume Text:\n"""\n${snippet}\n"""${linksHint}`,
+    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and extracted URLs, returning JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn or resume document URL if present, else empty string — do NOT put GitHub here), githubUrl (GitHub profile or repository URL if present, else empty string), otherLinks (array of objects { url, label, description } for all OTHER URLs in the resume such as LeetCode, Codeforces, Kaggle, personal portfolio website, live deployed projects, Medium/Dev.to blog, X/Twitter, etc., where label is a short 1-3 word platform/project name and description explains in 1 concise phrase what/where the link belongs to), role (best-fit role title), experienceYears (concise string like "Intern", "0-1 yr", "3-5 yrs"), skills (array of up to 10 concise technical/domain skills), summary (1-2 sentence candidate highlight grounded strictly in the resume). Never invent URLs or facts.',
     (d) => Boolean(d && (d.name || d.email || Array.isArray(d.skills)))
   );
 
-  const fallback = regexFallbackResumeParse(snippet);
+  const fallback = regexFallbackResumeParse(snippet, extractedUrls);
   if (live) {
     const parsedSkills = Array.isArray(live.data.skills)
       ? Array.from(new Set(live.data.skills.map((s) => String(s).trim()).filter(Boolean))).slice(0, 10)
       : fallback.skills;
+    const links = reconcileResumeLinks(
+      extractedUrls,
+      live.data.resumeUrl,
+      live.data.githubUrl,
+      live.data.otherLinks
+    );
 
     return res.json({
       status: 'success',
@@ -1150,7 +1414,9 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
       email: String(live.data.email || fallback.email || '').trim(),
       phone: String(live.data.phone || fallback.phone || '').trim(),
       location: String(live.data.location || '').trim(),
-      resumeUrl: String(live.data.resumeUrl || fallback.resumeUrl || '').trim(),
+      resumeUrl: links.resumeUrl,
+      githubUrl: links.githubUrl,
+      otherLinks: links.otherLinks,
       role: String(live.data.role || fallback.role || 'Full-Stack Engineering Intern').trim(),
       experienceYears: String(live.data.experienceYears || 'Entry / Intern').trim(),
       skills: parsedSkills,

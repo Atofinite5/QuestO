@@ -83,6 +83,12 @@ export type ApplicantStage =
 
 export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
 
+export interface CandidateLink {
+  url: string;
+  label: string;
+  description: string;
+}
+
 export interface ApplicantItem {
   appId: string;
   name: string;
@@ -90,6 +96,8 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
@@ -216,6 +224,8 @@ export interface ParsedResumeResult {
   phone: string;
   location: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   role: string;
   experienceYears: string;
   skills: string[];
@@ -793,6 +803,8 @@ export class ApiService {
       role: app.role || 'Software Engineering Intern',
       skills: app.skills || '',
       resumeUrl: app.resumeUrl || '',
+      githubUrl: app.githubUrl || '',
+      otherLinks: Array.isArray(app.otherLinks) ? app.otherLinks : [],
       decision: app.decision || 'Application Received',
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),

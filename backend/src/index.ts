@@ -930,6 +930,17 @@ app.post('/api/applicants', async (req, res) => {
   const initialDecision = VALID_APPLICANT_DECISIONS.includes(appItem.decision)
     ? appItem.decision
     : ('Application Received' as const);
+  const rawLinks = Array.isArray(appItem.otherLinks)
+    ? appItem.otherLinks
+        .filter((l: any) => l && typeof l.url === 'string' && l.url.trim())
+        .slice(0, 12)
+        .map((l: any) => ({
+          url: String(l.url).trim().slice(0, 500),
+          label: String(l.label || 'Link').trim().slice(0, 60),
+          description: String(l.description || 'External candidate resource').trim().slice(0, 220),
+        }))
+    : [];
+
   const newApp = {
     appId: appItem.appId ? String(appItem.appId).trim() : `APP-${randomIdSuffix(3)}`,
     orgId: orgId || '',
@@ -938,6 +949,8 @@ app.post('/api/applicants', async (req, res) => {
     role: String(appItem.role || 'Software Engineering Intern').trim(),
     skills: String(appItem.skills || '').trim(),
     resumeUrl: String(appItem.resumeUrl || '').trim(),
+    githubUrl: String(appItem.githubUrl || '').trim(),
+    otherLinks: rawLinks,
     decision: initialDecision,
     feedback: String(appItem.feedback || '').trim(),
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
