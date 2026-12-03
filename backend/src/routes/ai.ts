@@ -80,8 +80,8 @@ aiRouter.post('/agent', async (req, res) => {
   const myOpenTasks = userEmail
     ? openTasks.filter(
         (t) =>
-          t.assigneeEmail.toLowerCase() === userEmail ||
-          (userName && t.assignee.toLowerCase().includes(userName.toLowerCase()))
+          (t.assigneeEmail || '').toLowerCase() === userEmail ||
+          (userName && (t.assignee || '').toLowerCase().includes(userName.toLowerCase()))
       )
     : [];
 
@@ -141,12 +141,14 @@ aiRouter.post('/agent', async (req, res) => {
     });
   }
 
+  let addedReassignAction = false;
   if (canManageTasks && blockedTasks.length > 0) {
     const targetTask = blockedTasks[0];
     const backupMember = [...team]
-      .filter((m) => m.email.toLowerCase() !== targetTask.assigneeEmail.toLowerCase() && (m.role === 'ENGINEER' || m.role === 'TEAM_LEAD'))
+      .filter((m) => m.email.toLowerCase() !== (targetTask.assigneeEmail || '').toLowerCase() && (m.role === 'ENGINEER' || m.role === 'TEAM_LEAD'))
       .sort((a, b) => b.deliveryReliability - a.deliveryReliability)[0];
     if (backupMember) {
+      addedReassignAction = true;
       proposedActions.push({
         id: `act-reassign-${targetTask.taskId}`,
         type: 'reassign_task',
@@ -160,7 +162,8 @@ aiRouter.post('/agent', async (req, res) => {
         },
       });
     }
-  } else if (tasks.some((t) => t.status === 'In Review') && canManageTasks) {
+  }
+  if (!addedReassignAction && tasks.some((t) => t.status === 'In Review') && canManageTasks) {
     const reviewTask = tasks.find((t) => t.status === 'In Review')!;
     proposedActions.push({
       id: `act-done-${reviewTask.taskId}`,
@@ -434,8 +437,21 @@ aiRouter.post('/agent/execute', async (req, res) => {
   }
 
   if (actionType === 'move_task') {
+    const VALID_TASK_STATUSES = ['Backlog', 'Ready', 'In Progress', 'In Review', 'Done'] as const;
     const taskId = String(payload?.taskId || '');
-    const status = String(payload?.status || 'Done') as any;
+    const status = String(payload?.status || 'Done') as (typeof VALID_TASK_STATUSES)[number];
+    if (!VALID_TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        status: 'error',
+        message: `Invalid task status. Must be one of: ${VALID_TASK_STATUSES.join(', ')}`,
+      });
+    }
+    if (status === 'Done' && !['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Leadership or Team Lead clearance required to approve quests as Done.',
+      });
+    }
     const result = await DataService.updateTaskStatus(taskId, status);
     if (!result.task) return res.status(404).json({ status: 'error', message: `Quest ${taskId} not found.` });
     return res.json({
@@ -845,15 +861,35 @@ const PRIORITY_RANK: Record<string, number> = {
   'P3 - Low': 3,
 };
 
-const leaveImpactCache = new Map<
-  string,
-  {
-    provider: string;
-    riskLevel: 'High' | 'Medium' | 'Low';
-    recommendation: string;
-    impactedTasks: Array<{ taskId: string; title: string; priority: string; status: string }>;
+interface LeaveImpactCacheEntry {
+  provider: string;
+  riskLevel: 'High' | 'Medium' | 'Low';
+  recommendation: string;
+  impactedTasks: Array<{ taskId: string; title: string; priority: string; status: string }>;
+  cachedAt: number;
+}
+
+const leaveImpactCache = new Map<string, LeaveImpactCacheEntry>();
+const LEAVE_IMPACT_TTL_MS = 5 * 60_000;
+
+function getLeaveImpactCached(key: string): Omit<LeaveImpactCacheEntry, 'cachedAt'> | null {
+  const entry = leaveImpactCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > LEAVE_IMPACT_TTL_MS) {
+    leaveImpactCache.delete(key);
+    return null;
   }
->();
+  const { cachedAt: _ignored, ...rest } = entry;
+  return rest;
+}
+
+function setLeaveImpactCached(key: string, val: Omit<LeaveImpactCacheEntry, 'cachedAt'>): void {
+  if (leaveImpactCache.size >= 200 && !leaveImpactCache.has(key)) {
+    const oldest = leaveImpactCache.keys().next().value;
+    if (oldest) leaveImpactCache.delete(oldest);
+  }
+  leaveImpactCache.set(key, { ...val, cachedAt: Date.now() });
+}
 
 aiRouter.post('/leaves/impact', async (req, res) => {
   const { employeeEmail, employeeName, daysCount } = req.body || {};
@@ -864,8 +900,8 @@ aiRouter.post('/leaves/impact', async (req, res) => {
     .filter(
       (t) =>
         t.status !== 'Done' &&
-        ((employeeEmail && t.assigneeEmail.toLowerCase() === String(employeeEmail).toLowerCase()) ||
-          (employeeName && t.assignee.toLowerCase().includes(String(employeeName).toLowerCase())))
+        ((employeeEmail && (t.assigneeEmail || '').toLowerCase() === String(employeeEmail).toLowerCase()) ||
+          (employeeName && (t.assignee || '').toLowerCase().includes(String(employeeName).toLowerCase())))
     )
     .sort((a, b) => {
       const rankDiff = (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
@@ -901,7 +937,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
     ...openTasks.map((t) => `${t.taskId}:${t.status}:${t.priority}:${t.deadline}`),
   ].join('|');
 
-  const cached = leaveImpactCache.get(fingerprint);
+  const cached = getLeaveImpactCached(fingerprint);
   if (cached) {
     return res.json({ status: 'success', ...cached });
   }
@@ -913,7 +949,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
       recommendation: `Zero open tasks assigned to ${employeeName || 'this team member'} — safe to approve and freeze streak immediately.`,
       impactedTasks: [],
     };
-    leaveImpactCache.set(fingerprint, emptyPayload);
+    setLeaveImpactCached(fingerprint, emptyPayload);
     return res.json({ status: 'success', ...emptyPayload });
   }
 
@@ -932,7 +968,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
       recommendation: live.data.recommendation,
       impactedTasks: authoritativeTasks,
     };
-    leaveImpactCache.set(fingerprint, payload);
+    setLeaveImpactCached(fingerprint, payload);
     return res.json({ status: 'success', ...payload });
   }
 
@@ -949,7 +985,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
     recommendation,
     impactedTasks: authoritativeTasks,
   };
-  leaveImpactCache.set(fingerprint, fallbackPayload);
+  setLeaveImpactCached(fingerprint, fallbackPayload);
 
   res.json({
     status: 'success',
@@ -1097,7 +1133,7 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
     (d) => Boolean(d && (d.name || d.email || Array.isArray(d.skills)))
   );
 
-  const fallback = regexFallbackResumeParse(trimmed);
+  const fallback = regexFallbackResumeParse(snippet);
   if (live) {
     const parsedSkills = Array.isArray(live.data.skills)
       ? Array.from(new Set(live.data.skills.map((s) => String(s).trim()).filter(Boolean))).slice(0, 10)
