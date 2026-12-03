@@ -559,43 +559,41 @@ export const MeetingsPage: React.FC = () => {
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
                   placeholder="Search workspace members..."
-                  className="w-full px-3 py-1.5 mb-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
-                <div className="max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
-                  {filteredInvitees.length === 0 ? (
-                    <p className="p-3 text-xs text-zinc-400">
-                      {eligibleInvitees.length === 0
-                        ? 'No other active workspace members found — invite users in User Management.'
-                        : 'No matching eligible platform members.'}
-                    </p>
-                  ) : (
-                    filteredInvitees.map((member) => {
-                      const checked = selectedEmails.includes(member.email);
-                      return (
-                        <label
-                          key={member.email}
-                          className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleRecipient(member.email)}
-                              className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-                            />
-                            <div className="truncate">
-                              <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
-                              <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
+                {(filteredInvitees.length > 0 || memberSearch.trim().length > 0) && (
+                  <div className="mt-2 max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
+                    {filteredInvitees.length === 0 ? (
+                      <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
+                    ) : (
+                      filteredInvitees.map((member) => {
+                        const checked = selectedEmails.includes(member.email);
+                        return (
+                          <label
+                            key={member.email}
+                            className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleRecipient(member.email)}
+                                className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <div className="truncate">
+                                <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
+                                <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
+                              </div>
                             </div>
-                          </div>
-                          <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
-                            {member.role}
-                          </span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
+                            <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+                              {member.role}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
                 {!isExecutive && (
                   <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
                     CTO / Executive leadership accounts are hidden from member invites.
