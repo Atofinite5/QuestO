@@ -38,6 +38,14 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function RequireTenantWorkspace({ children }: { children: React.ReactNode }) {
+  const { isGoverningMode } = useAuth();
+  if (isGoverningMode) {
+    return <Navigate to="/app/platform" replace />;
+  }
+  return <>{children}</>;
+}
+
 function RequireRole({ 
   allowedRoles, 
   featureTitle, 
@@ -80,59 +88,65 @@ export const RootRouter: React.FC = () => {
           </RequireAuth>
         }
       >
-        <Route index element={<DashboardHome />} />
-        <Route path="standups" element={<StandupsPage />} />
-        <Route path="tasks" element={<TasksPage />} />
-        <Route path="roadmaps" element={<RoadmapsPage />} />
-        <Route path="team" element={<TeamPage />} />
+        <Route index element={<RequireTenantWorkspace><DashboardHome /></RequireTenantWorkspace>} />
+        <Route path="standups" element={<RequireTenantWorkspace><StandupsPage /></RequireTenantWorkspace>} />
+        <Route path="tasks" element={<RequireTenantWorkspace><TasksPage /></RequireTenantWorkspace>} />
+        <Route path="roadmaps" element={<RequireTenantWorkspace><RoadmapsPage /></RequireTenantWorkspace>} />
+        <Route path="team" element={<RequireTenantWorkspace><TeamPage /></RequireTenantWorkspace>} />
         
-        {/* Talent Pipeline — restricted to Leadership & Team Leads */}
+        {/* Talent Pipeline — restricted to Leadership & Team Leads within a Tenant Org */}
         <Route 
           path="talent" 
           element={
-            <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
-              featureTitle="Talent & Candidate Evaluation Pipeline"
-            >
-              <TalentPage />
-            </RequireRole>
+            <RequireTenantWorkspace>
+              <RequireRole 
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
+                featureTitle="Talent & Candidate Evaluation Pipeline"
+              >
+                <TalentPage />
+              </RequireRole>
+            </RequireTenantWorkspace>
           } 
         />
         
-        <Route path="leaves" element={<LeavesPage />} />
-        <Route path="meetings" element={<MeetingsPage />} />
+        <Route path="leaves" element={<RequireTenantWorkspace><LeavesPage /></RequireTenantWorkspace>} />
+        <Route path="meetings" element={<RequireTenantWorkspace><MeetingsPage /></RequireTenantWorkspace>} />
         <Route
           path="analytics"
           element={
-            <RequireRole
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']}
-              featureTitle="Organization Velocity & Analytics"
-            >
-              <AnalyticsPage />
-            </RequireRole>
+            <RequireTenantWorkspace>
+              <RequireRole
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']}
+                featureTitle="Organization Velocity & Analytics"
+              >
+                <AnalyticsPage />
+              </RequireRole>
+            </RequireTenantWorkspace>
           }
         />
         
-        {/* Settings — restricted to Super Admin, CEO, and CTO */}
+        {/* Settings — restricted to Tenant Leadership (and Super Admin inside a Tenant Org) */}
         <Route 
           path="settings" 
           element={
-            <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
-              featureTitle="System Infrastructure & Integration Settings"
-            >
-              <AppSettingsPage />
-            </RequireRole>
+            <RequireTenantWorkspace>
+              <RequireRole 
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
+                featureTitle="System Infrastructure & Integration Settings"
+              >
+                <AppSettingsPage />
+              </RequireRole>
+            </RequireTenantWorkspace>
           } 
         />
 
-        {/* Platform Control Plane — restricted exclusively to SUPER_ADMIN */}
+        {/* Governing Organization Control Plane — restricted exclusively to SUPER_ADMIN */}
         <Route 
           path="platform" 
           element={
             <RequireRole 
               allowedRoles={['SUPER_ADMIN']} 
-              featureTitle="Platform Control Plane & Multi-Tenant Management"
+              featureTitle="Governing Organization Control Plane & Tenant Limits"
             >
               <PlatformAdminPage />
             </RequireRole>

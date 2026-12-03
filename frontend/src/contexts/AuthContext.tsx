@@ -2,7 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { Session } from '@supabase/supabase-js';
 import type { User, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { ApiService } from '../services/api';
+import { ApiService, TenantOrgItem } from '../services/api';
+
+export const GOVERNING_ORG_ID = 'questo-global-platform';
+const ACTIVE_TENANT_STORAGE_KEY = 'questo_active_tenant_org';
 
 export interface DevAccount {
   id: string;
@@ -25,17 +28,22 @@ export const DEV_ACCOUNTS: DevAccount[] = [
     password: 'demo',
     name: 'Vikram Singhania',
     role: 'SUPER_ADMIN',
-    roleTitle: 'Platform Super Administrator',
+    roleTitle: 'Governing Organization Root Admin',
     category: 'Platform Admin',
-    companyId: 'questo-global-platform',
+    companyId: GOVERNING_ORG_ID,
     companyName: 'Questo Global HQ',
-    description: 'Control plane, multi-tenant governance, system limits & global telemetry',
+    description: 'Governing Organization control plane: provision tenant orgs, enforce plans/limits & assume tenant workspaces',
     avatarColor: 'from-rose-500 to-amber-600',
   },
 ];
 
 interface AuthContextType {
   user: User | null;
+  baseUser: User | null;
+  activeTenantOrg: TenantOrgItem | null;
+  isGoverningMode: boolean;
+  enterTenantOrg: (org: TenantOrgItem) => void;
+  exitToGoverningOrg: () => void;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
@@ -112,9 +120,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
       if (saved) {
         try {
-          return JSON.parse(saved);
+          const parsed = JSON.parse(saved) as User;
+          if (parsed?.role && parsed.role !== 'SUPER_ADMIN') {
+            ApiService.setActiveOrgId(parsed.companyId);
+          }
+          return parsed;
         } catch {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+        }
+      }
+    }
+    return null;
+  });
+  const [activeTenantOrg, setActiveTenantOrg] = useState<TenantOrgItem | null>(() => {
+    if (typeof window !== 'undefined') {
+      const savedOrg = localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+      if (savedOrg) {
+        try {
+          const parsedOrg = JSON.parse(savedOrg) as TenantOrgItem;
+          if (parsedOrg?.id && parsedOrg.id !== GOVERNING_ORG_ID) {
+            ApiService.setActiveOrgId(parsedOrg.id);
+            return parsedOrg;
+          }
+        } catch {
+          localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         }
       }
     }
@@ -153,7 +182,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const companyUser = await loadCompanyUser(session);
-        if (active) setUser(companyUser);
+        if (active) {
+          if (companyUser.role !== 'SUPER_ADMIN') {
+            ApiService.setActiveOrgId(companyUser.companyId);
+            setActiveTenantOrg(null);
+          }
+          setUser(companyUser);
+        }
       } catch {
         if (active) setUser(null);
       } finally {
@@ -218,6 +253,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginAsDevUser = useCallback(async (account: DevAccount) => {
     const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
+    if (devUser.role === 'SUPER_ADMIN') {
+      setActiveTenantOrg(null);
+      ApiService.setActiveOrgId('');
+      if (typeof window !== 'undefined') {
+        try { localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY); } catch {}
+      }
+    } else {
+      ApiService.setActiveOrgId(devUser.companyId);
+    }
     setUser(devUser);
     if (typeof window !== 'undefined') {
       try {
@@ -233,6 +277,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
     return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
   }, [user]);
+
+  const enterTenantOrg = useCallback((org: TenantOrgItem) => {
+    if (!user || user.role !== 'SUPER_ADMIN' || !org?.id) return;
+    ApiService.setActiveOrgId(org.id);
+    setActiveTenantOrg(org);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(org));
+      } catch {}
+    }
+    void ApiService.recordSecurityEvent({
+      category: 'AUTH',
+      action: 'TENANT_WORKSPACE_ENTERED',
+      severity: 'INFO',
+      actorEmail: user.email,
+      actorName: user.name,
+      actorRole: user.role,
+      companyId: org.id,
+      method: 'org-switch',
+      metadata: { orgName: org.name, orgSlug: org.slug, plan: org.plan },
+    });
+  }, [user]);
+
+  const exitToGoverningOrg = useCallback(() => {
+    const prevOrg = activeTenantOrg;
+    ApiService.setActiveOrgId('');
+    setActiveTenantOrg(null);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      } catch {}
+    }
+    if (user && prevOrg) {
+      void ApiService.recordSecurityEvent({
+        category: 'AUTH',
+        action: 'RETURNED_TO_GOVERNING_ORG',
+        severity: 'INFO',
+        actorEmail: user.email,
+        actorName: user.name,
+        actorRole: user.role,
+        companyId: GOVERNING_ORG_ID,
+        method: 'org-switch',
+        metadata: { exitedOrgId: prevOrg.id, exitedOrgName: prevOrg.name },
+      });
+    }
+  }, [user, activeTenantOrg]);
 
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -261,6 +351,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const loaded = await loadCompanyUser(data.session);
+        if (loaded.role === 'SUPER_ADMIN') {
+          setActiveTenantOrg(null);
+          ApiService.setActiveOrgId('');
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+          }
+        } else {
+          setActiveTenantOrg(null);
+          ApiService.setActiveOrgId(loaded.companyId);
+        }
         setUser(loaded);
         if (typeof window !== 'undefined') {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
@@ -287,23 +387,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user) {
       recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
     }
+    ApiService.setActiveOrgId('');
+    setActiveTenantOrg(null);
     if (typeof window !== 'undefined') {
-      const keysToClear = [
-        DEMO_USER_STORAGE_KEY,
-        'questo_eods',
-        'questo_applicants',
-        'questo_tasks',
-        'questo_leaves',
-        'questo_meetings',
-        'questo_team',
-        'questo_orgs',
-        'questo_notifications_v3',
-      ];
-      keysToClear.forEach((k) => {
-        try {
-          localStorage.removeItem(k);
-        } catch {}
-      });
+      try {
+        const toRemove: string[] = [ACTIVE_TENANT_STORAGE_KEY, DEMO_USER_STORAGE_KEY, 'questo_notifications_v3'];
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (
+            k &&
+            (k.startsWith('questo_eods') ||
+              k.startsWith('questo_applicants') ||
+              k.startsWith('questo_tasks') ||
+              k.startsWith('questo_leaves') ||
+              k.startsWith('questo_meetings') ||
+              k.startsWith('questo_team') ||
+              k.startsWith('questo_orgs'))
+          ) {
+            toRemove.push(k);
+          }
+        }
+        toRemove.forEach((k) => {
+          try { localStorage.removeItem(k); } catch {}
+        });
+      } catch {}
     }
     if (isSupabaseConfigured) {
       try {
@@ -313,9 +420,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   }, [user]);
 
+  const effectiveUser = useMemo<User | null>(() => {
+    if (!user) return null;
+    if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
+      return {
+        ...user,
+        companyId: activeTenantOrg.id,
+        companyName: activeTenantOrg.name,
+      };
+    }
+    return user;
+  }, [user, activeTenantOrg]);
+
+  const isGoverningMode = Boolean(user?.role === 'SUPER_ADMIN' && !activeTenantOrg);
+
   const contextValue = useMemo(
     () => ({
-      user,
+      user: effectiveUser,
+      baseUser: user,
+      activeTenantOrg: user?.role === 'SUPER_ADMIN' ? activeTenantOrg : null,
+      isGoverningMode,
+      enterTenantOrg,
+      exitToGoverningOrg,
       isAuthenticated: !!user,
       isLoading,
       login,
@@ -324,7 +450,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [user, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, activeTenantOrg, isGoverningMode, enterTenantOrg, exitToGoverningOrg, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

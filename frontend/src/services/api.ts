@@ -71,6 +71,8 @@ export interface RoadmapMilestone {
 
 export interface TenantOrgItem {
   id: string;
+  parentOrgId?: string;
+  rootAdminEmail?: string;
   name: string;
   slug: string;
   status: 'ACTIVE' | 'PROVISIONING' | 'SUSPENDED';
@@ -415,15 +417,40 @@ const DEFAULT_ORGS: TenantOrgItem[] = [];
 export class ApiService {
   public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
   public static readonly DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzfKfERN-CkVpQkVjJ6lTi8tsZPFULo9MnCz4b2N4gebAgbxsoostzHZ1ahlpkzGcPaQg/exec';
+  private static activeOrgId = '';
+
+  public static setActiveOrgId(orgId?: string | null): void {
+    const clean = String(orgId || '').trim();
+    this.activeOrgId = !clean || clean === 'questo-global-platform' ? '' : clean;
+  }
+
+  public static getActiveOrgId(): string {
+    return this.activeOrgId;
+  }
+
+  private static scopedKey(key: string): string {
+    if (!this.activeOrgId || key === STORAGE_ORGS_KEY || key === SETTINGS_KEY) return key;
+    return `${key}::${this.activeOrgId}`;
+  }
+
+  private static buildHeaders(extra?: HeadersInit): Record<string, string> {
+    const base: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (this.activeOrgId) {
+      base['X-Questo-Org-Id'] = this.activeOrgId;
+    }
+    if (extra && !Array.isArray(extra) && !(extra instanceof Headers)) {
+      Object.assign(base, extra);
+    }
+    return base;
+  }
 
   private static async requestBackend<T = any>(path: string, init?: RequestInit): Promise<T | null> {
     try {
       const res = await fetch(`${this.API_BASE_URL}${path}`, {
         ...init,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(init?.headers || {}),
-        },
+        headers: this.buildHeaders(init?.headers),
         signal: init?.signal || AbortSignal.timeout(8000),
       });
       if (!res.ok) return null;
@@ -435,15 +462,16 @@ export class ApiService {
 
   private static writeLocal(key: string, value: unknown): void {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(this.scopedKey(key), JSON.stringify(value));
     } catch {
       /* ignore QuotaExceededError / private mode restrictions */
     }
   }
 
   private static readLocal<T>(key: string, fallback: T[]): T[] {
+    const targetKey = this.scopedKey(key);
     try {
-      const saved = localStorage.getItem(key);
+      const saved = localStorage.getItem(targetKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -887,7 +915,7 @@ export class ApiService {
   ): Promise<{ allowMemberMeetings: boolean; updatedBy: string; updatedAt: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ allowMemberMeetings, actorEmail }),
       signal: AbortSignal.timeout(5000),
     });
@@ -913,7 +941,7 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/meetings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify(meeting),
         signal: AbortSignal.timeout(12000),
       });
@@ -962,7 +990,7 @@ export class ApiService {
   }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/${encodeURIComponent(meetingId)}/invite`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ recipientEmail, actorEmail }),
       signal: AbortSignal.timeout(12000),
     });
@@ -989,7 +1017,7 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/mail/invite`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(12000),
       });
@@ -1041,14 +1069,17 @@ export class ApiService {
   public static async createOrganization(
     name: string,
     plan: TenantOrgItem['plan'],
-    region = 'us-east-1'
+    region = 'us-east-1',
+    rootAdminEmail?: string
   ): Promise<TenantOrgItem> {
     const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>('/api/orgs', {
       method: 'POST',
-      body: JSON.stringify({ name, plan, region }),
+      body: JSON.stringify({ name, plan, region, rootAdminEmail: rootAdminEmail?.trim() || undefined }),
     });
     const newOrg: TenantOrgItem = remote?.org || {
       id: `org-${Date.now()}`,
+      parentOrgId: 'questo-global-platform',
+      rootAdminEmail: rootAdminEmail?.trim() || '',
       name,
       slug: name.toLowerCase().replace(/[^a-z0-9]/g, '-'),
       status: 'ACTIVE',
@@ -1175,7 +1206,7 @@ export class ApiService {
   }): Promise<{ status: string; message: string; executedAt?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/ai/agent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
     });
