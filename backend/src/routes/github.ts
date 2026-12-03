@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { DataService } from '../services/dataService.js';
-import { GitHubSlackNotification, SlackService } from '../services/slackService.js';
+import { GitHubSlackNotification, resolveN8nWebhookUrl, SlackService } from '../services/slackService.js';
+import { WorkVerificationService } from '../services/workVerificationService.js';
 import { PullRequestRecord, store } from '../store/memoryStore.js';
 
 export const githubWebhookRouter = Router();
@@ -13,7 +14,7 @@ const TASK_ID_REGEX = /\b(QST-(?:[A-Z]+-)?\d+)\b/i;
 function verifyGitHubSignature(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {
   if (!signatureHeader) return false;
   const parts = signatureHeader.split('=');
-  if (parts.length !== 2 || parts[0] !== 'sha256') return false;
+  if (parts.length !== 2 || parts[0] !== 'sha256' || !/^[0-9a-f]{64}$/i.test(parts[1])) return false;
 
   const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
   const incomingBuf = Buffer.from(parts[1], 'hex');
@@ -42,7 +43,10 @@ function hoursBetween(startIso?: string, endIso?: string): number | undefined {
 function upsertPullRequest(pr: PullRequestRecord): PullRequestRecord {
   const idx = store.pullRequests.findIndex((item) => item.id === pr.id);
   if (idx >= 0) store.pullRequests[idx] = pr;
-  else store.pullRequests.unshift(pr);
+  else {
+    store.pullRequests.unshift(pr);
+    if (store.pullRequests.length > 250) store.pullRequests.length = 250;
+  }
   return pr;
 }
 
@@ -55,20 +59,35 @@ async function syncTaskFromPullRequest(
   return { taskSynced: Boolean(result.task), xpAwarded: result.xpAwarded };
 }
 
+async function verifyLinkedTaskAsync(linkedTaskId?: string): Promise<void> {
+  if (!linkedTaskId) return;
+  const tasks = await DataService.getTasks();
+  const match = tasks.find((t) => t.taskId.toUpperCase() === linkedTaskId.toUpperCase());
+  if (match) {
+    await WorkVerificationService.verifyTask(match);
+  }
+}
+
 /* ─── GitHub Webhook Receiver (Raw Body for HMAC-SHA256) ────── */
 githubWebhookRouter.post(
   '/',
   express.raw({ type: 'application/json', limit: '5mb' }),
   async (req: Request, res: Response) => {
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(415).json({ status: 'error', message: 'Expected application/json payload' });
+    }
+    const rawBody = req.body;
     const signature = req.headers['x-hub-signature-256'] as string | undefined;
     const deliveryId = String(req.headers['x-github-delivery'] || '');
     const event = String(req.headers['x-github-event'] || '');
+    const webhookSecret = env.githubWebhookSecret || store.oauthApps.github?.webhookSecret || '';
 
-    if (env.githubWebhookSecret) {
-      if (!verifyGitHubSignature(rawBody, signature, env.githubWebhookSecret)) {
+    if (webhookSecret) {
+      if (!verifyGitHubSignature(rawBody, signature, webhookSecret)) {
         return res.status(401).json({ status: 'error', message: 'Invalid GitHub webhook signature' });
       }
+    } else if (env.nodeEnv === 'production') {
+      return res.status(503).json({ status: 'error', message: 'GITHUB_WEBHOOK_SECRET is not configured.' });
     }
 
     if (deliveryId && store.processedDeliveries.has(deliveryId)) {
@@ -82,7 +101,13 @@ githubWebhookRouter.post(
       return res.status(400).json({ status: 'error', message: 'Invalid JSON payload' });
     }
 
-    if (deliveryId) store.processedDeliveries.add(deliveryId);
+    if (deliveryId) {
+      if (store.processedDeliveries.size >= 2000) {
+        const oldest = store.processedDeliveries.values().next().value;
+        if (oldest) store.processedDeliveries.delete(oldest);
+      }
+      store.processedDeliveries.add(deliveryId);
+    }
 
     const repo = String(payload?.repository?.full_name || 'unknown/repo');
 
@@ -146,6 +171,7 @@ githubWebhookRouter.post(
       const sync = targetTaskStatus
         ? await syncTaskFromPullRequest(linkedTaskId, targetTaskStatus)
         : { taskSynced: false };
+      void verifyLinkedTaskAsync(linkedTaskId);
       automationResult = { ...automationResult, action, prId, linkedTaskId, state: nextState, ...sync };
       slackPayload = {
         event,
@@ -205,6 +231,7 @@ githubWebhookRouter.post(
         checksConclusion: existing?.checksConclusion || 'pending',
       };
       upsertPullRequest(record);
+      void verifyLinkedTaskAsync(record.linkedTaskId);
       automationResult = { ...automationResult, prId, reviewState, reviewer, timeToFirstReviewHours: record.timeToFirstReviewHours };
       slackPayload = {
         event,
@@ -248,6 +275,7 @@ githubWebhookRouter.post(
         const existing = store.pullRequests.find((item) => item.id === prId);
         if (existing) {
           existing.checksConclusion = conclusion;
+          void verifyLinkedTaskAsync(existing.linkedTaskId);
         }
       }
       automationResult = { ...automationResult, conclusion, updatedPrs: prs.length };
@@ -256,11 +284,13 @@ githubWebhookRouter.post(
 
     const slack = await SlackService.notifyGitHubEvent(slackPayload);
 
-    if (env.n8nWebhookUrl) {
-      fetch(env.n8nWebhookUrl, {
+    const n8nUrl = resolveN8nWebhookUrl();
+    if (n8nUrl) {
+      fetch(n8nUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source: 'questo-github-webhook', ...automationResult }),
+        signal: AbortSignal.timeout(8000),
       }).catch(() => {});
     }
 
@@ -342,15 +372,16 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
   const trialTasks = tasks.filter(
     (t) =>
       (t.tags?.includes('trial-quest') || t.taskId.startsWith('QST-TRL-')) &&
-      ((email && t.assigneeEmail.toLowerCase() === email) || (name && t.assignee.toLowerCase() === name))
+      ((email && (t.assigneeEmail || '').toLowerCase() === email) || (name && (t.assignee || '').toLowerCase() === name))
   );
   const completedTrialTasks = trialTasks.filter((t) => t.status === 'Done');
   const linkedIds = new Set(trialTasks.map((t) => t.taskId.toUpperCase()));
+  const firstName = name.split(/\s+/)[0] || '';
 
   const candidatePrs = store.pullRequests.filter((p) => {
     const matchTask = Boolean(p.linkedTaskId && linkedIds.has(p.linkedTaskId.toUpperCase()));
     const matchLogin = Boolean(githubLogin && p.authorLogin.toLowerCase() === githubLogin);
-    const matchName = Boolean(name && p.authorLogin.toLowerCase().includes(name.split(' ')[0]));
+    const matchName = Boolean(firstName.length >= 4 && p.authorLogin.toLowerCase().includes(firstName));
     return matchTask || matchLogin || matchName;
   });
 
@@ -388,4 +419,36 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
       pullRequests: candidatePrs,
     },
   });
+});
+
+/* ─── Independent Work, PR Check & Code Quality Verification ── */
+githubApiRouter.get('/verifications', (_req: Request, res: Response) => {
+  res.json({
+    status: 'success',
+    verifications: store.workVerifications,
+    list: Object.values(store.workVerifications),
+  });
+});
+
+githubApiRouter.post('/verify-task/:taskId', async (req: Request, res: Response) => {
+  const { taskId } = req.params;
+  const { prUrl, repo } = (req.body || {}) as { prUrl?: string; repo?: string };
+  const tasks = await DataService.getTasks();
+  const task = tasks.find((t) => t.taskId.toUpperCase() === String(taskId).toUpperCase());
+  if (!task) {
+    return res.status(404).json({ status: 'error', message: `Task ${taskId} not found` });
+  }
+  const result = await WorkVerificationService.verifyTask(task, { prUrl, repo });
+  res.json({ status: 'success', ...result });
+});
+
+githubApiRouter.post('/verify-standup/:updateId', async (req: Request, res: Response) => {
+  const { updateId } = req.params;
+  const eods = await DataService.getEods();
+  const standup = eods.find((e) => e.updateId.toUpperCase() === String(updateId).toUpperCase());
+  if (!standup) {
+    return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found` });
+  }
+  const verification = await WorkVerificationService.verifyStandup(standup);
+  res.json({ status: 'success', verification });
 });

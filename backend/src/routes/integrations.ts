@@ -4,10 +4,24 @@ import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { callGasGateway } from '../services/gasGateway.js';
 import {
+  clearCachedMailbox,
+  getSmtpConfig,
   isHostingerMailConfigured,
+  isMailConfigured,
+  isSmtpConfigured,
   listHostingerInboxMessages,
   resolveHostingerMailbox,
+  SmtpConfig,
+  verifySmtpConnection,
 } from '../services/mailService.js';
+import {
+  assertSafeOutboundUrl,
+  assertSafeSmtpHost,
+  isValidGitHubRepoSlug,
+  sanitizeRelativeRedirect,
+  signOAuthState,
+  verifyOAuthState,
+} from '../utils/security.js';
 import {
   IntegrationProviderId,
   IntegrationSignalRecord,
@@ -23,6 +37,8 @@ const PERSIST_PATH = path.resolve(process.cwd(), '.questo-integrations.json');
 interface PersistedIntegrationsState {
   oauthApps?: typeof store.oauthApps;
   integrationSecrets?: typeof store.integrationSecrets;
+  developerGithubAuth?: typeof store.developerGithubAuth;
+  workspaceSlackAuth?: typeof store.workspaceSlackAuth;
   connectors?: Array<{
     id: IntegrationProviderId;
     enabled: boolean;
@@ -39,6 +55,8 @@ function loadPersistedIntegrations(): void {
     const raw = JSON.parse(fs.readFileSync(PERSIST_PATH, 'utf8')) as PersistedIntegrationsState;
     if (raw.oauthApps) Object.assign(store.oauthApps, raw.oauthApps);
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
+    if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
+    if (raw.workspaceSlackAuth) Object.assign(store.workspaceSlackAuth, raw.workspaceSlackAuth);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
         const target = store.integrations.find((c) => c.id === saved.id);
@@ -56,24 +74,29 @@ function loadPersistedIntegrations(): void {
   }
 }
 
+let persistChain: Promise<void> = Promise.resolve();
+
 function savePersistedIntegrations(): void {
-  try {
-    const data: PersistedIntegrationsState = {
-      oauthApps: store.oauthApps,
-      integrationSecrets: store.integrationSecrets,
-      connectors: store.integrations.map((c) => ({
-        id: c.id,
-        enabled: c.enabled,
-        target: c.target,
-        connectedAccount: c.connectedAccount,
-        eventsIngested: c.eventsIngested,
-        lastSyncAt: c.lastSyncAt,
-      })),
-    };
-    fs.writeFileSync(PERSIST_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
-  } catch (err) {
-    console.warn('[integrations] Could not save persisted state:', err);
-  }
+  const data: PersistedIntegrationsState = {
+    oauthApps: store.oauthApps,
+    integrationSecrets: store.integrationSecrets,
+    developerGithubAuth: store.developerGithubAuth,
+    workspaceSlackAuth: store.workspaceSlackAuth,
+    connectors: store.integrations.map((c) => ({
+      id: c.id,
+      enabled: c.enabled,
+      target: c.target,
+      connectedAccount: c.connectedAccount,
+      eventsIngested: c.eventsIngested,
+      lastSyncAt: c.lastSyncAt,
+    })),
+  };
+  const json = JSON.stringify(data, null, 2);
+  persistChain = persistChain
+    .then(() => fs.promises.writeFile(PERSIST_PATH, json, { mode: 0o600 }))
+    .catch((err) => {
+      console.warn('[integrations] Could not save persisted state:', err);
+    });
 }
 
 loadPersistedIntegrations();
@@ -102,7 +125,7 @@ function getEffectiveToken(id: IntegrationProviderId): string {
   if (mem) return mem;
   if (id === 'github') return env.githubToken || '';
   if (id === 'slack') return env.slackBotToken || '';
-  if (id === 'mail') return env.hostingerMailToken || '';
+  if (id === 'mail') return isSmtpConfigured() ? 'smtp-configured' : env.hostingerMailToken || '';
   if (id === 'sheets') return env.gasWebAppUrl || '';
   if (id === 'n8n') return env.n8nWebhookUrl || '';
   return '';
@@ -110,8 +133,10 @@ function getEffectiveToken(id: IntegrationProviderId): string {
 
 function getOAuthCreds(id: string): { clientId: string; clientSecret: string; appSlug?: string } {
   if (id === 'google' || isGoogleProvider(id)) {
-    const dynGoogle = store.oauthApps.mail || store.oauthApps.calendar || store.oauthApps.sheets;
-    if (dynGoogle?.clientId && dynGoogle?.clientSecret) return dynGoogle;
+    const dynGoogle = [store.oauthApps.mail, store.oauthApps.calendar, store.oauthApps.sheets].find(
+      (c) => c?.clientId && c?.clientSecret
+    );
+    if (dynGoogle) return dynGoogle;
     return { clientId: env.googleClientId, clientSecret: env.googleClientSecret };
   }
   const key = id as IntegrationProviderId;
@@ -119,6 +144,7 @@ function getOAuthCreds(id: string): { clientId: string; clientSecret: string; ap
   if (dyn?.clientId && dyn?.clientSecret) return dyn;
   if (id === 'github') return { clientId: env.githubClientId, clientSecret: env.githubClientSecret };
   if (id === 'slack') return { clientId: env.slackClientId, clientSecret: env.slackClientSecret };
+  if (id === 'teams') return { clientId: env.msTeamsClientId, clientSecret: env.msTeamsClientSecret };
   return { clientId: '', clientSecret: '' };
 }
 
@@ -128,24 +154,39 @@ function isOAuthConfigured(id: IntegrationProviderId): boolean {
 }
 
 function getEnrichedConnectors() {
+  const smtpCfg = getSmtpConfig();
+  const smtpReady = isSmtpConfigured();
   return store.integrations.map((c) => {
     const token = getEffectiveToken(c.id);
-    const hasToken = Boolean(token || (c.id === 'sheets' && c.target) || (c.id === 'n8n' && c.target));
+    const hasToken = Boolean(
+      token ||
+        (c.id === 'mail' && isMailConfigured()) ||
+        (c.id === 'sheets' && c.target) ||
+        (c.id === 'n8n' && c.target)
+    );
     const enabled =
       c.enabled ||
       (c.id === 'github' && Boolean(env.githubToken)) ||
       (c.id === 'slack' && Boolean(env.slackBotToken)) ||
-      (c.id === 'mail' && isHostingerMailConfigured());
+      (c.id === 'mail' && isMailConfigured());
     return {
       ...c,
       enabled,
       connectedAccount:
         store.integrationSecrets[c.id]?.account ||
         c.connectedAccount ||
-        (c.id === 'mail' && isHostingerMailConfigured() ? env.hostingerMailFrom : undefined),
-      target:
-        c.id === 'mail' && isHostingerMailConfigured() && !c.target
+        (c.id === 'mail' && smtpReady
+          ? smtpCfg.from
+          : c.id === 'mail' && isHostingerMailConfigured()
           ? env.hostingerMailFrom
+          : undefined),
+      target:
+        c.id === 'mail' && smtpReady && !c.target
+          ? `${smtpCfg.host}:${smtpCfg.port}`
+          : c.id === 'mail' && isHostingerMailConfigured() && !c.target
+          ? env.hostingerMailFrom
+          : c.id === 'slack' && !c.target
+          ? env.slackChannel
           : c.target,
       oauthReady: isOAuthConfigured(c.id),
       hasToken,
@@ -212,6 +253,7 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
         Accept: 'application/vnd.github+json',
         'User-Agent': 'QuestO',
       },
+      signal: AbortSignal.timeout(10_000),
     });
     const conv = (await convRes.json()) as {
       client_id?: string;
@@ -242,6 +284,114 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
   }
 });
 
+function encodeOAuthState(
+  payload: { email?: string; companyId?: string; returnTo?: string; provider?: string },
+  secret?: string
+): string {
+  return signOAuthState(payload, secret);
+}
+
+function decodeOAuthState(
+  state: string,
+  secret?: string
+): { email?: string; companyId?: string; returnTo?: string; provider?: string } | null {
+  if (!state) return null;
+  return verifyOAuthState<{ email?: string; companyId?: string; returnTo?: string; provider?: string }>(state, secret);
+}
+
+/* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
+integrationsRouter.get('/github/status', async (req: Request, res: Response) => {
+  const email = String(req.query.email || '').trim().toLowerCase();
+  const devAuth = email ? store.developerGithubAuth[email] : undefined;
+  const globalSecret = store.integrationSecrets.github;
+  const fallbackToken = devAuth?.accessToken || globalSecret?.accessToken || env.githubToken || '';
+  const connector = store.integrations.find((c) => c.id === 'github');
+
+  let repos = devAuth?.repos || [];
+  if (repos.length === 0 && fallbackToken) {
+    try {
+      const rRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', {
+        headers: { Authorization: `Bearer ${fallbackToken}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (rRes.ok) {
+        const list = (await rRes.json()) as Array<{ full_name?: string }>;
+        repos = list.map((r) => r.full_name || '').filter(Boolean);
+        if (devAuth) {
+          devAuth.repos = repos;
+          savePersistedIntegrations();
+        }
+      }
+    } catch {
+      /* ignore network timeout */
+    }
+  }
+  if (connector?.target && !repos.includes(connector.target)) {
+    repos = [connector.target, ...repos];
+  }
+
+  res.json({
+    status: 'success',
+    oauthReady: isOAuthConfigured('github'),
+    connected: Boolean(devAuth || globalSecret?.accessToken || env.githubToken),
+    developerConnected: Boolean(devAuth),
+    githubLogin: devAuth?.githubLogin || globalSecret?.account?.replace(/^@/, '') || '',
+    avatarUrl: devAuth?.avatarUrl || '',
+    defaultRepo: connector?.target || repos[0] || 'Atofinite5/QuestO',
+    repos,
+    connectedDevelopers: Object.values(store.developerGithubAuth).map((d) => ({
+      email: d.email,
+      githubLogin: d.githubLogin,
+      connectedAt: d.connectedAt,
+      repoCount: d.repos?.length || 0,
+    })),
+  });
+});
+
+/* ─── Per-Workspace Slack OAuth Status & Channel Switcher ───── */
+integrationsRouter.get('/slack/status', (req: Request, res: Response) => {
+  const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
+  const wsAuth = store.workspaceSlackAuth[companyId] || Object.values(store.workspaceSlackAuth)[0];
+  const globalSecret = store.integrationSecrets.slack;
+  const connector = store.integrations.find((c) => c.id === 'slack');
+  res.json({
+    status: 'success',
+    oauthReady: isOAuthConfigured('slack'),
+    connected: Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
+    teamId: wsAuth?.teamId || '',
+    teamName: wsAuth?.teamName || globalSecret?.account || connector?.connectedAccount || '',
+    workspaceUrl: wsAuth?.workspaceUrl || '',
+    defaultChannelName: wsAuth?.defaultChannelName || connector?.target || env.slackChannel,
+    channels: wsAuth?.channels || [],
+    memberCount: wsAuth?.memberCount || 0,
+    connectedByEmail: wsAuth?.connectedByEmail || '',
+    connectedAt: wsAuth?.connectedAt || connector?.lastSyncAt || '',
+    publicUrl: env.publicUrl,
+  });
+});
+
+integrationsRouter.post('/slack/channel', (req: Request, res: Response) => {
+  const companyId = String(req.body?.companyId || 'default').trim().toLowerCase() || 'default';
+  const rawChannel = String(req.body?.channel || '').trim();
+  if (!rawChannel) {
+    return res.status(400).json({ status: 'error', message: 'channel is required' });
+  }
+  const normalized = rawChannel.startsWith('#') ? rawChannel : `#${rawChannel}`;
+  const connector = store.integrations.find((c) => c.id === 'slack');
+  if (connector) {
+    connector.target = normalized;
+    connector.lastSyncAt = nowTimestamp();
+  }
+  const wsAuth = store.workspaceSlackAuth[companyId] || Object.values(store.workspaceSlackAuth)[0];
+  if (wsAuth) {
+    wsAuth.defaultChannelName = normalized;
+    const match = wsAuth.channels.find((c) => `#${c.name}`.toLowerCase() === normalized.toLowerCase());
+    if (match) wsAuth.defaultChannelId = match.id;
+  }
+  savePersistedIntegrations();
+  return res.json({ status: 'success', channel: normalized });
+});
+
 /* ─── OAuth2 Start Redirect (GitHub / Slack / Google Unified) ─ */
 integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   const id = String(req.params.id);
@@ -251,23 +401,33 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     if (!creds.clientId) {
       return res.status(400).json({ status: 'error', message: 'GitHub OAuth is not initialized yet. Use Connect GitHub Directly in Settings.' });
     }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const safeReturnTo = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
     const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
     const url = new URL('https://github.com/login/oauth/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('scope', 'repo read:user read:org');
+    url.searchParams.set('state', encodeOAuthState({ email, returnTo: safeReturnTo, provider: 'github' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
   if (id === 'slack') {
-    if (!creds.clientId) {
-      return res.status(400).json({ status: 'error', message: 'Slack OAuth is not initialized yet.' });
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=slack`);
     }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
     const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
     const url = new URL('https://slack.com/oauth/v2/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('scope', 'channels:read,channels:history,users:read,chat:write');
+    url.searchParams.set(
+      'scope',
+      'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read'
+    );
+    url.searchParams.set('state', encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'slack' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -290,7 +450,28 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     url.searchParams.set('scope', scopes);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
-    url.searchParams.set('state', id === 'google' ? 'mail' : id);
+    url.searchParams.set('state', encodeOAuthState({ provider: id === 'google' ? 'mail' : id }, creds.clientSecret));
+    return res.redirect(url.toString());
+  }
+
+  if (id === 'teams') {
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=teams`);
+    }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
+    const redirectUri = `${env.publicUrl}/api/integrations/teams/oauth/callback`;
+    const url = new URL('https://login.microsoftonline.com/common/oauth2/v2.0/authorize');
+    url.searchParams.set('client_id', creds.clientId);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('response_mode', 'query');
+    url.searchParams.set(
+      'scope',
+      'User.Read Team.ReadBasic.All Channel.ReadBasic.All OnlineMeetings.ReadWrite Calendars.ReadWrite offline_access'
+    );
+    url.searchParams.set('state', encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'teams' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -302,7 +483,12 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
   const id = String(req.params.id);
   const code = String(req.query.code || '');
   const state = String(req.query.state || '');
+  const oauthError = String(req.query.error || '');
   const creds = getOAuthCreds(id);
+
+  if (oauthError) {
+    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=${encodeURIComponent(oauthError)}`);
+  }
 
   if (!code) {
     return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=missing_code`);
@@ -310,6 +496,10 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
 
   try {
     if (id === 'github') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (state && !decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const connector = store.integrations.find((c) => c.id === 'github')!;
       const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
       const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
@@ -321,22 +511,36 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
           code,
           redirect_uri: redirectUri,
         }),
+        signal: AbortSignal.timeout(10_000),
       });
       const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'GitHub OAuth failed');
 
-      const userRes = await fetch('https://api.github.com/user', {
-        headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
-      });
-      const userJson = (await userRes.json()) as { login?: string };
-      const account = userJson.login ? `@${userJson.login}` : 'GitHub Account';
+      const ghHeaders = { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' };
+      const [userRes, reposRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+        fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      ]);
+      const userJson = (await userRes.json()) as { login?: string; email?: string; avatar_url?: string };
+      const githubLogin = userJson.login || '';
+      const account = githubLogin ? `@${githubLogin}` : 'GitHub Account';
 
-      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=1', {
-        headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
-      });
-      const reposJson = (await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>;
-      if (Array.isArray(reposJson) && reposJson[0]?.full_name) {
-        connector.target = reposJson[0].full_name;
+      const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
+      const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
+      if (repoNames[0]) {
+        connector.target = repoNames[0];
+      }
+
+      const boundEmail = (decodedState?.email || userJson.email || '').trim().toLowerCase();
+      if (boundEmail && githubLogin) {
+        store.developerGithubAuth[boundEmail] = {
+          email: boundEmail,
+          githubLogin,
+          accessToken: tokenJson.access_token,
+          avatarUrl: userJson.avatar_url,
+          repos: repoNames,
+          connectedAt: nowTimestamp(),
+        };
       }
 
       store.integrationSecrets.github = { accessToken: tokenJson.access_token, account };
@@ -349,14 +553,19 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         provider: 'github',
         kind: 'acp_pull',
         title: `GitHub Connected via OAuth`,
-        summary: `Verified live connection as ${account} (${connector.target}).`,
+        summary: `Verified live connection as ${account}${boundEmail ? ` for ${boundEmail}` : ''} (${connector.target}).`,
         author: account,
         severity: 'info',
       });
-      return res.redirect(`${env.frontendUrl}/app/settings?connected=github`);
+      const returnPath = sanitizeRelativeRedirect(decodedState?.returnTo, '/app/settings');
+      return res.redirect(`${env.frontendUrl}${returnPath}?connected=github&githubLogin=${encodeURIComponent(githubLogin)}`);
     }
 
     if (id === 'slack') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const connector = store.integrations.find((c) => c.id === 'slack')!;
       const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
       const form = new URLSearchParams({
@@ -369,29 +578,183 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
-      const tokenJson = (await tokenRes.json()) as { ok: boolean; access_token?: string; team?: { name?: string }; error?: string };
+      const tokenJson = (await tokenRes.json()) as {
+        ok: boolean;
+        access_token?: string;
+        bot_user_id?: string;
+        authed_user?: { id?: string };
+        team?: { id?: string; name?: string };
+        error?: string;
+      };
       if (!tokenJson.ok || !tokenJson.access_token) throw new Error(tokenJson.error || 'Slack OAuth failed');
 
-      const account = tokenJson.team?.name || 'Slack Workspace';
-      store.integrationSecrets.slack = { accessToken: tokenJson.access_token, account };
+      const botToken = tokenJson.access_token;
+      const authHeaders = { Authorization: `Bearer ${botToken}` };
+
+      // Automatically pull workspace metadata, channels, and human team member count
+      const [authInfoRes, channelsRes, usersRes] = await Promise.all([
+        fetch('https://slack.com/api/auth.test', { method: 'POST', headers: authHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        fetch('https://slack.com/api/conversations.list?types=public_channel,private_channel&exclude_archived=true&limit=50', {
+          headers: authHeaders,
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
+        fetch('https://slack.com/api/users.list?limit=100', { headers: authHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+      ]);
+
+      const authInfo = authInfoRes?.ok
+        ? ((await authInfoRes.json().catch(() => ({}))) as { url?: string; team_id?: string; team?: string })
+        : {};
+      const chJson = channelsRes?.ok
+        ? ((await channelsRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            channels?: Array<{ id: string; name: string; is_private?: boolean }>;
+          })
+        : {};
+      const usrJson = usersRes?.ok
+        ? ((await usersRes.json().catch(() => ({}))) as {
+            members?: Array<{ id?: string; deleted?: boolean; is_bot?: boolean; id_bot?: boolean }>;
+          })
+        : {};
+
+      const channels = (chJson.channels || []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        isPrivate: Boolean(c.is_private),
+      }));
+      const preferredOrder = ['questo-alerts', 'alerts', 'engineering', 'standups', 'general'];
+      const chosenChannel =
+        channels.find((c) => preferredOrder.includes(c.name.toLowerCase())) || channels[0];
+
+      // Auto-join chosen public channel & pull initial messages
+      let pulledMessages = 0;
+      if (chosenChannel) {
+        if (!chosenChannel.isPrivate) {
+          await fetch('https://slack.com/api/conversations.join', {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({ channel: chosenChannel.id }),
+            signal: AbortSignal.timeout(6000),
+          }).catch(() => {});
+        }
+        const histRes = await fetch(`https://slack.com/api/conversations.history?channel=${chosenChannel.id}&limit=10`, {
+          headers: authHeaders,
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => null);
+        if (histRes?.ok) {
+          const histJson = (await histRes.json().catch(() => ({}))) as { ok?: boolean; messages?: unknown[] };
+          if (histJson.ok && Array.isArray(histJson.messages)) {
+            pulledMessages = histJson.messages.length;
+          }
+        }
+      }
+
+      const memberCount = Array.isArray(usrJson.members)
+        ? usrJson.members.filter((m) => !m.deleted && !m.is_bot && m.id !== 'USLACKBOT').length
+        : 0;
+
+      const teamId = tokenJson.team?.id || authInfo.team_id || '';
+      const teamName = tokenJson.team?.name || authInfo.team || 'Slack Workspace';
+      const defaultChannelName = chosenChannel ? `#${chosenChannel.name}` : env.slackChannel || '#general';
+      const companyId = (decodedState.companyId || 'default').trim().toLowerCase() || 'default';
+
+      store.workspaceSlackAuth[companyId] = {
+        companyId,
+        teamId,
+        teamName,
+        workspaceUrl: authInfo.url,
+        accessToken: botToken,
+        authedUserId: tokenJson.authed_user?.id,
+        botUserId: tokenJson.bot_user_id,
+        connectedByEmail: decodedState.email,
+        defaultChannelId: chosenChannel?.id,
+        defaultChannelName,
+        channels,
+        memberCount,
+        connectedAt: nowTimestamp(),
+      };
+
+      store.integrationSecrets.slack = { accessToken: botToken, account: teamName };
       connector.enabled = true;
-      connector.connectedAccount = account;
+      connector.connectedAccount = teamName;
+      connector.target = defaultChannelName;
+      connector.eventsIngested += pulledMessages;
       connector.lastSyncAt = nowTimestamp();
       savePersistedIntegrations();
 
       pushSignal({
         provider: 'slack',
         kind: 'acp_pull',
-        title: `Slack Connected via OAuth`,
-        summary: `Verified live workspace connection: ${account}.`,
+        title: `Slack Logged In & Synced (${teamName})`,
+        summary: `Authorized via Slack OAuth — pulled ${channels.length} channel(s), ${memberCount} member(s), and ${pulledMessages} message(s) (${defaultChannelName}).`,
+        author: teamName,
+        severity: 'info',
+      });
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
+      return res.redirect(
+        `${env.frontendUrl}${returnPath}?connected=slack&team=${encodeURIComponent(teamName)}&channels=${channels.length}&members=${memberCount}`
+      );
+    }
+
+    if (id === 'teams') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
+      const connector = store.integrations.find((c) => c.id === 'teams')!;
+      const redirectUri = `${env.publicUrl}/api/integrations/teams/oauth/callback`;
+      const form = new URLSearchParams({
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        code,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      });
+      const tokenRes = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
+      if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Microsoft Teams OAuth failed');
+
+      const msHeaders = { Authorization: `Bearer ${tokenJson.access_token}` };
+      const [meRes, teamsRes] = await Promise.all([
+        fetch('https://graph.microsoft.com/v1.0/me', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        fetch('https://graph.microsoft.com/v1.0/me/joinedTeams', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+      ]);
+      const meJson = meRes?.ok ? ((await meRes.json().catch(() => ({}))) as { userPrincipalName?: string; mail?: string; displayName?: string }) : {};
+      const teamsJson = teamsRes?.ok ? ((await teamsRes.json().catch(() => ({}))) as { value?: Array<{ id?: string; displayName?: string }> }) : {};
+
+      const account = meJson.mail || meJson.userPrincipalName || meJson.displayName || 'Microsoft Teams Account';
+      const joinedTeams = Array.isArray(teamsJson.value) ? teamsJson.value : [];
+      store.integrationSecrets.teams = { accessToken: tokenJson.access_token, account };
+      connector.enabled = true;
+      connector.connectedAccount = account;
+      connector.target = joinedTeams[0]?.displayName || 'OnlineMeetings';
+      connector.eventsIngested += joinedTeams.length;
+      connector.lastSyncAt = nowTimestamp();
+      savePersistedIntegrations();
+
+      pushSignal({
+        provider: 'teams',
+        kind: 'acp_pull',
+        title: `Microsoft Teams Connected via OAuth`,
+        summary: `Authorized ${account} (${joinedTeams.length} Teams group(s) synced).`,
         author: account,
         severity: 'info',
       });
-      return res.redirect(`${env.frontendUrl}/app/settings?connected=slack`);
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
+      return res.redirect(`${env.frontendUrl}${returnPath}?connected=teams&teams=${joinedTeams.length}`);
     }
 
     if (id === 'google' || isGoogleProvider(id)) {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const redirectUri =
         id === 'google'
           ? `${env.publicUrl}/api/integrations/google/oauth/callback`
@@ -407,12 +770,14 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
       const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Google OAuth failed');
 
       const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(10_000),
       });
       const userJson = (await userRes.json()) as { email?: string };
       const account = userJson.email || 'Google Account';
@@ -430,7 +795,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       }
       savePersistedIntegrations();
 
-      const primary = (isGoogleProvider(state) ? state : 'mail') as IntegrationProviderId;
+      const primary = (isGoogleProvider(decodedState.provider || '') ? decodedState.provider : 'mail') as IntegrationProviderId;
       pushSignal({
         provider: primary,
         kind: 'acp_pull',
@@ -457,12 +822,13 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
     return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
   }
 
-  const { enabled, token, target } = req.body || {};
+  const { enabled, token, target, email } = req.body || {};
 
   if (enabled === false) {
     connector.enabled = false;
     connector.connectedAccount = undefined;
     delete store.integrationSecrets[id];
+    if (id === 'mail') clearCachedMailbox();
     savePersistedIntegrations();
     return res.json({ status: 'success', connector });
   }
@@ -475,18 +841,37 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       if (!candidateToken) {
         return res.status(400).json({ status: 'error', message: 'GitHub token or OAuth connection is required.' });
       }
+      if (trimmedTarget && !isValidGitHubRepoSlug(trimmedTarget)) {
+        return res.status(400).json({ status: 'error', message: 'Invalid GitHub repository format. Expected owner/repo.' });
+      }
       const ghHeaders = { Authorization: `Bearer ${candidateToken}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' };
-      const uRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
-      const uJson = (await uRes.json()) as { login?: string; message?: string };
+      const [uRes, rRes, reposRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+        trimmedTarget
+          ? fetch(`https://api.github.com/repos/${trimmedTarget}`, { headers: ghHeaders, signal: AbortSignal.timeout(10_000) })
+          : Promise.resolve(null),
+        fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      ]);
+      const uJson = (await uRes.json()) as { login?: string; avatar_url?: string; message?: string };
       if (!uRes.ok || !uJson.login) {
         return res.status(401).json({ status: 'error', message: `GitHub verification failed: ${uJson.message || `HTTP ${uRes.status}`}` });
       }
-      if (trimmedTarget) {
-        const rRes = await fetch(`https://api.github.com/repos/${trimmedTarget}`, { headers: ghHeaders });
-        if (!rRes.ok) {
-          const rErr = (await rRes.json().catch(() => ({}))) as { message?: string };
-          return res.status(400).json({ status: 'error', message: `Repository "${trimmedTarget}" error: ${rErr.message || `HTTP ${rRes.status}`}` });
-        }
+      if (rRes && !rRes.ok) {
+        const rErr = (await rRes.json().catch(() => ({}))) as { message?: string };
+        return res.status(400).json({ status: 'error', message: `Repository "${trimmedTarget}" error: ${rErr.message || `HTTP ${rRes.status}`}` });
+      }
+      const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
+      const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      if (cleanEmail) {
+        store.developerGithubAuth[cleanEmail] = {
+          email: cleanEmail,
+          githubLogin: uJson.login,
+          accessToken: candidateToken,
+          avatarUrl: uJson.avatar_url,
+          repos: repoNames,
+          connectedAt: nowTimestamp(),
+        };
       }
       store.integrationSecrets.github = { accessToken: candidateToken, account: `@${uJson.login}` };
       connector.connectedAccount = `@${uJson.login}`;
@@ -499,6 +884,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       const sRes = await fetch('https://slack.com/api/auth.test', {
         method: 'POST',
         headers: { Authorization: `Bearer ${candidateToken}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(10_000),
       });
       const sJson = (await sRes.json()) as { ok: boolean; team?: string; user?: string; error?: string };
       if (!sJson.ok) {
@@ -510,29 +896,103 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       connector.target = trimmedTarget;
       connector.enabled = true;
     } else if (id === 'mail') {
-      if (!candidateToken) {
-        return res.status(400).json({ status: 'error', message: 'Hostinger Mail API token or Google OAuth sign-in is required.' });
-      }
-      if (!candidateToken.startsWith('ya29.')) {
-        const mb = await resolveHostingerMailbox(candidateToken);
-        if (!mb) {
-          return res.status(401).json({ status: 'error', message: 'Hostinger Mail verification failed: invalid token.' });
+      const smtpBody = req.body?.smtp as Partial<SmtpConfig> | undefined;
+      const explicitToken = typeof token === 'string' && token.trim() ? token.trim() : '';
+      if (smtpBody && typeof smtpBody === 'object') {
+        const currentSmtp = getSmtpConfig();
+        const rawHost = String(smtpBody.host ?? currentSmtp.host).trim();
+        await assertSafeSmtpHost(rawHost);
+        const parsedPort = Number(smtpBody.port ?? currentSmtp.port ?? 587);
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+          return res.status(400).json({ status: 'error', message: 'Invalid SMTP port (must be 1-65535).' });
         }
-        store.integrationSecrets.mail = { accessToken: candidateToken, account: mb.address };
-        connector.connectedAccount = mb.address;
-        connector.target = mb.address;
+        const mergedSmtp: SmtpConfig = {
+          host: rawHost,
+          port: parsedPort,
+          secure: typeof smtpBody.secure === 'boolean' ? smtpBody.secure : parsedPort === 465,
+          user: String(smtpBody.user ?? currentSmtp.user).trim(),
+          pass: typeof smtpBody.pass === 'string' && smtpBody.pass ? smtpBody.pass : currentSmtp.pass,
+          from: String(smtpBody.from || smtpBody.user || currentSmtp.from).trim(),
+          fromName: String(smtpBody.fromName || currentSmtp.fromName || 'QuestO').trim() || 'QuestO',
+        };
+        const check = await verifySmtpConnection(mergedSmtp);
+        if (!check.ok) {
+          return res.status(401).json({ status: 'error', message: `SMTP verification failed: ${check.error}` });
+        }
+        store.integrationSecrets.mail = {
+          accessToken: 'smtp-configured',
+          account: check.from,
+          smtp: mergedSmtp,
+        };
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
+        connector.enabled = true;
+      } else if (!explicitToken && isSmtpConfigured()) {
+        const check = await verifySmtpConnection();
+        if (!check.ok) {
+          return res.status(401).json({ status: 'error', message: `SMTP verification failed: ${check.error}` });
+        }
+        store.integrationSecrets.mail = {
+          ...(store.integrationSecrets.mail || {}),
+          accessToken: 'smtp-configured',
+          account: check.from,
+        };
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
         connector.enabled = true;
       } else {
-        const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${candidateToken}` },
-        });
-        const gJson = (await gRes.json()) as { email?: string; error_description?: string };
-        if (!gRes.ok || !gJson.email) {
-          return res.status(401).json({ status: 'error', message: `Google verification failed: ${gJson.error_description || `HTTP ${gRes.status}`}` });
+        if (!candidateToken) {
+          return res.status(400).json({ status: 'error', message: 'SMTP credentials, Hostinger Mail API token, or Google OAuth sign-in is required.' });
         }
-        store.integrationSecrets.mail = { accessToken: candidateToken, account: gJson.email };
-        connector.connectedAccount = gJson.email;
-        connector.target = trimmedTarget || gJson.email;
+        if (!candidateToken.startsWith('ya29.')) {
+          const mb = await resolveHostingerMailbox(candidateToken);
+          if (!mb) {
+            return res.status(401).json({ status: 'error', message: 'Hostinger Mail verification failed: invalid token.' });
+          }
+          store.integrationSecrets.mail = { accessToken: candidateToken, account: mb.address };
+          connector.connectedAccount = mb.address;
+          connector.target = mb.address;
+          connector.enabled = true;
+        } else {
+          const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${candidateToken}` },
+            signal: AbortSignal.timeout(10_000),
+          });
+          const gJson = (await gRes.json()) as { email?: string; error_description?: string };
+          if (!gRes.ok || !gJson.email) {
+            return res.status(401).json({ status: 'error', message: `Google verification failed: ${gJson.error_description || `HTTP ${gRes.status}`}` });
+          }
+          store.integrationSecrets.mail = { accessToken: candidateToken, account: gJson.email };
+          connector.connectedAccount = gJson.email;
+          connector.target = trimmedTarget || gJson.email;
+          connector.enabled = true;
+        }
+      }
+    } else if (id === 'teams') {
+      const targetUrl = trimmedTarget.startsWith('http') ? trimmedTarget : '';
+      const tokenVal = candidateToken;
+      if (!tokenVal && !targetUrl) {
+        return res.status(400).json({ status: 'error', message: 'Sign in with Microsoft Teams OAuth or provide a Teams Incoming Webhook / Meeting URL.' });
+      }
+      if (targetUrl) {
+        const parsed = await assertSafeOutboundUrl(targetUrl);
+        store.integrationSecrets.teams = { accessToken: parsed.toString(), account: parsed.host };
+        connector.connectedAccount = parsed.host;
+        connector.target = parsed.toString();
+        connector.enabled = true;
+      } else {
+        const meRes = await fetch('https://graph.microsoft.com/v1.0/me', {
+          headers: { Authorization: `Bearer ${tokenVal}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        const meJson = (await meRes.json().catch(() => ({}))) as { mail?: string; userPrincipalName?: string; error?: { message?: string } };
+        if (!meRes.ok) {
+          return res.status(401).json({ status: 'error', message: meJson.error?.message || `Microsoft Graph failed (HTTP ${meRes.status})` });
+        }
+        const acct = meJson.mail || meJson.userPrincipalName || 'Microsoft Teams';
+        store.integrationSecrets.teams = { accessToken: tokenVal, account: acct };
+        connector.connectedAccount = acct;
+        connector.target = trimmedTarget || 'OnlineMeetings';
         connector.enabled = true;
       }
     } else if (id === 'calendar') {
@@ -541,6 +1001,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       }
       const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${candidateToken}` },
+        signal: AbortSignal.timeout(10_000),
       });
       const gJson = (await gRes.json()) as { email?: string; error_description?: string };
       if (!gRes.ok || !gJson.email) {
@@ -565,10 +1026,11 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       connector.enabled = true;
     } else if (id === 'n8n') {
       const webhookUrl = trimmedTarget || env.n8nWebhookUrl;
-      if (!webhookUrl || !/^https?:\/\//i.test(webhookUrl)) {
+      if (!webhookUrl) {
         return res.status(400).json({ status: 'error', message: 'A valid n8n webhook URL (https://...) is required.' });
       }
-      const nRes = await fetch(webhookUrl, {
+      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
+      const nRes = await fetch(parsedWebhook.toString(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event: 'questo.verify', timestamp: nowTimestamp() }),
@@ -577,9 +1039,9 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       if (!nRes.ok) {
         return res.status(502).json({ status: 'error', message: `n8n webhook returned HTTP ${nRes.status}` });
       }
-      store.integrationSecrets.n8n = { accessToken: webhookUrl, account: new URL(webhookUrl).host };
-      connector.connectedAccount = new URL(webhookUrl).host;
-      connector.target = webhookUrl;
+      store.integrationSecrets.n8n = { accessToken: parsedWebhook.toString(), account: parsedWebhook.host };
+      connector.connectedAccount = parsedWebhook.host;
+      connector.target = parsedWebhook.toString();
       connector.enabled = true;
     }
 
@@ -624,8 +1086,12 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
 
     if (id === 'github') {
       const repo = connector.target || 'Atofinite5/QuestO';
+      if (!isValidGitHubRepoSlug(repo)) {
+        return res.status(400).json({ status: 'error', message: 'Invalid GitHub repository format. Expected owner/repo.' });
+      }
       const prRes = await fetch(`https://api.github.com/repos/${repo}/pulls?state=all&per_page=10`, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
+        signal: AbortSignal.timeout(10_000),
       });
       const prs = (await prRes.json()) as any[];
       if (!prRes.ok || !Array.isArray(prs)) {
@@ -634,6 +1100,7 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
 
       for (const pr of prs) {
         const prId = `${repo}#${pr.number}`;
+        const existing = store.pullRequests.find((p) => p.id === prId);
         const createdAt = String(pr.created_at || new Date().toISOString());
         const mergedAt = pr.merged_at ? String(pr.merged_at) : undefined;
         const closedAt = pr.closed_at ? String(pr.closed_at) : undefined;
@@ -647,20 +1114,23 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
           branch: String(pr.head?.ref || ''),
           url: String(pr.html_url || ''),
           authorLogin: String(pr.user?.login || 'unknown'),
-          linkedTaskId: match ? match[1].toUpperCase() : undefined,
+          linkedTaskId: existing?.linkedTaskId || (match ? match[1].toUpperCase() : undefined),
           state: mergedAt ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open',
-          additions: 0,
-          deletions: 0,
-          changedFiles: 0,
+          additions: existing?.additions ?? 0,
+          deletions: existing?.deletions ?? 0,
+          changedFiles: existing?.changedFiles ?? 0,
           createdAt,
           mergedAt,
           closedAt,
           cycleTimeHours: cycleMs && cycleMs > 0 ? Math.round((cycleMs / 3_600_000) * 100) / 100 : undefined,
-          reviewers: [],
+          reviewers: existing?.reviewers ?? [],
         };
         const idx = store.pullRequests.findIndex((p) => p.id === prId);
         if (idx >= 0) store.pullRequests[idx] = { ...store.pullRequests[idx], ...record };
-        else store.pullRequests.unshift(record);
+        else {
+          store.pullRequests.unshift(record);
+          if (store.pullRequests.length > 250) store.pullRequests.length = 250;
+        }
       }
 
       connector.enabled = true;
@@ -683,18 +1153,33 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
       if (!chJson.ok || !chJson.channels) {
         return res.status(502).json({ status: 'error', message: `Slack conversations.list failed: ${chJson.error}` });
       }
-      const wanted = connector.target.replace(/#/g, '').split(',')[0]?.trim().toLowerCase();
+      const wanted = (connector.target || env.slackChannel || '').replace(/#/g, '').split(',')[0]?.trim().toLowerCase();
       const targetChannel =
         chJson.channels.find((c) => c.name.toLowerCase() === wanted) || chJson.channels[0];
       if (!targetChannel) {
         return res.status(404).json({ status: 'error', message: 'No accessible Slack channels found for this bot token.' });
       }
-      const histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
+      let histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      let histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      if (!histJson.ok && histJson.error === 'not_in_channel') {
+        await fetch('https://slack.com/api/conversations.join', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ channel: targetChannel.id }),
+        }).catch(() => {});
+        histRes = await fetch(`https://slack.com/api/conversations.history?channel=${targetChannel.id}&limit=8`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        histJson = (await histRes.json()) as { ok: boolean; messages?: Array<{ text?: string }>; error?: string };
+      }
       if (!histJson.ok) {
-        return res.status(502).json({ status: 'error', message: `Slack history failed (${targetChannel.name}): ${histJson.error}` });
+        const hint =
+          histJson.error === 'not_in_channel'
+            ? ` — In Slack, open #${targetChannel.name} → Integrations → Add an App → QuestO`
+            : '';
+        return res.status(502).json({ status: 'error', message: `Slack history failed (#${targetChannel.name}): ${histJson.error}${hint}` });
       }
       const msgs = histJson.messages || [];
       const blockerMsgs = msgs.filter((m) => /block|p0|urgent|stuck|down/i.test(m.text || ''));
@@ -714,7 +1199,26 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
         severity: blockerMsgs.length > 0 ? 'critical' : 'info',
       });
     } else if (id === 'mail') {
-      if (!token.startsWith('ya29.')) {
+      if (token === 'smtp-configured' || (!token.startsWith('ya29.') && isSmtpConfigured())) {
+        const check = await verifySmtpConnection();
+        if (!check.ok) {
+          return res.status(502).json({ status: 'error', message: `SMTP connection failed: ${check.error}` });
+        }
+        connector.enabled = true;
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
+        connector.eventsIngested += 1;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'mail',
+          kind: 'acp_pull',
+          title: `SMTP Mail Verified (${check.from})`,
+          summary: `SMTP handshake succeeded against ${check.host}:${check.port} (sender: ${check.from}).`,
+          author: check.from,
+          severity: 'info',
+        });
+      } else if (!token.startsWith('ya29.')) {
         const inbox = await listHostingerInboxMessages(5);
         connector.enabled = true;
         connector.connectedAccount = inbox.address;
@@ -761,6 +1265,42 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
           title: `Gmail Synced (${connector.connectedAccount || 'Inbox'})`,
           summary: `Fetched ${ids.length} recent thread(s). Latest: "${firstSubject.slice(0, 90)}"`,
           author: connector.connectedAccount || 'Gmail API',
+          severity: 'info',
+        });
+      }
+    } else if (id === 'teams') {
+      if (token.startsWith('http')) {
+        connector.enabled = true;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'teams',
+          kind: 'acp_pull',
+          title: 'Microsoft Teams Room Active',
+          summary: `Connected Microsoft Teams endpoint (${connector.connectedAccount || 'Teams URL'}).`,
+          author: connector.connectedAccount || 'Microsoft Teams',
+          severity: 'info',
+        });
+      } else {
+        const tRes = await fetch('https://graph.microsoft.com/v1.0/me/joinedTeams', {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        const tJson = (await tRes.json().catch(() => ({}))) as { value?: Array<{ displayName?: string }>; error?: { message?: string } };
+        if (!tRes.ok) {
+          return res.status(tRes.status).json({ status: 'error', message: tJson.error?.message || 'Microsoft Teams Graph API pull failed' });
+        }
+        const teamsList = tJson.value || [];
+        connector.enabled = true;
+        connector.eventsIngested += teamsList.length;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'teams',
+          kind: 'acp_pull',
+          title: 'Microsoft Teams Synced',
+          summary: `Loaded ${teamsList.length} team(s)${teamsList[0]?.displayName ? `: ${teamsList.map((t) => t.displayName).slice(0, 3).join(', ')}` : ''}.`,
+          author: connector.connectedAccount || 'Microsoft Teams',
           severity: 'info',
         });
       }
@@ -830,10 +1370,12 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
       }
     } else {
       const webhookUrl = token || connector.target;
-      const nRes = await fetch(webhookUrl, {
+      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
+      const nRes = await fetch(parsedWebhook.toString(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event: 'questo.sync_ping', timestamp: nowTimestamp() }),
+        signal: AbortSignal.timeout(8000),
       });
       if (!nRes.ok) {
         return res.status(502).json({ status: 'error', message: `n8n returned HTTP ${nRes.status}` });

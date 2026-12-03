@@ -45,10 +45,21 @@ export const env = {
   slackChannel: process.env.SLACK_CHANNEL || '#questo-alerts',
   slackClientId: process.env.SLACK_CLIENT_ID || '',
   slackClientSecret: process.env.SLACK_CLIENT_SECRET || '',
+  msTeamsClientId: process.env.MS_TEAMS_CLIENT_ID || '',
+  msTeamsClientSecret: process.env.MS_TEAMS_CLIENT_SECRET || '',
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   dailyApiKey: process.env.DAILY_API_KEY || '',
+  smtpHost: process.env.SMTP_HOST || '',
+  smtpPort: Number(process.env.SMTP_PORT || 587),
+  smtpSecure: process.env.SMTP_SECURE
+    ? process.env.SMTP_SECURE.toLowerCase() === 'true'
+    : Number(process.env.SMTP_PORT || 587) === 465,
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: process.env.SMTP_PASS || '',
+  smtpFrom: process.env.SMTP_FROM || process.env.SMTP_USER || process.env.HOSTINGER_MAIL_FROM || 'team@questo.sbs',
+  smtpFromName: process.env.SMTP_FROM_NAME || 'Questo',
   hostingerMailToken: process.env.HOSTINGER_MAIL_TOKEN || '',
-  hostingerMailFrom: process.env.HOSTINGER_MAIL_FROM || 'bhargav@questo.sbs',
+  hostingerMailFrom: process.env.HOSTINGER_MAIL_FROM || 'tech@questo.sbs',
   hostingerMailboxId: process.env.HOSTINGER_MAILBOX_ID || '',
 };

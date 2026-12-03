@@ -244,6 +244,10 @@ export interface BackendHealth {
     n8nConfigured: boolean;
     githubWebhookConfigured?: boolean;
     slackConfigured?: boolean;
+    mailConfigured?: boolean;
+    smtpConfigured?: boolean;
+    mailProvider?: string;
+    mailFrom?: string;
   };
 }
 
@@ -313,7 +317,45 @@ export interface TrialScorecardResponse {
   };
 }
 
-export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
+export interface GitHubDeveloperStatus {
+  status: string;
+  oauthReady: boolean;
+  connected: boolean;
+  developerConnected: boolean;
+  githubLogin: string;
+  avatarUrl?: string;
+  defaultRepo: string;
+  repos: string[];
+}
+
+export interface WorkVerificationReport {
+  key: string;
+  targetType: 'task' | 'standup';
+  targetId: string;
+  verdict: 'VERIFIED_DONE' | 'PARTIAL_NEEDS_REVIEW' | 'FAILED_QUALITY' | 'UNVERIFIED';
+  score: number;
+  codeQualityScore: number;
+  requirementMatchPct?: number;
+  linkedPrId?: string;
+  prUrl?: string;
+  prState?: string;
+  repo?: string;
+  checks: {
+    prLinked: boolean;
+    prMerged: boolean;
+    ciPassed: 'pass' | 'fail' | 'pending' | 'unknown';
+    peerApproved: boolean;
+    testsIncluded: boolean;
+    smallBatch: boolean;
+    cleanDiff: boolean;
+  };
+  findings: string[];
+  aiSummary?: string;
+  provider?: string;
+  verifiedAt: string;
+}
+
+export type IntegrationProviderId = 'github' | 'slack' | 'teams' | 'mail' | 'calendar' | 'sheets' | 'n8n';
 
 export interface IntegrationConnectorItem {
   id: IntegrationProviderId;
@@ -345,6 +387,17 @@ export interface IntegrationSignalItem {
   severity: 'info' | 'warning' | 'critical';
 }
 
+export interface WorkspaceTeamGroup {
+  teamId: string;
+  name: string;
+  department: string;
+  domain?: string;
+  leadEmail?: string;
+  memberEmails: string[];
+  kind: 'track' | 'custom';
+  createdAt?: string;
+}
+
 export interface IntegrationsOverviewResponse {
   status: string;
   connectors: IntegrationConnectorItem[];
@@ -355,6 +408,21 @@ export interface IntegrationsOverviewResponse {
     totalSignalsIngested: number;
     criticalSignals: number;
   };
+}
+
+export interface SlackWorkspaceStatus {
+  status: string;
+  oauthReady: boolean;
+  connected: boolean;
+  teamId: string;
+  teamName: string;
+  workspaceUrl?: string;
+  defaultChannelName: string;
+  channels: Array<{ id: string; name: string; isPrivate?: boolean }>;
+  memberCount: number;
+  connectedByEmail?: string;
+  connectedAt?: string;
+  publicUrl?: string;
 }
 
 const SETTINGS_KEY = 'questo_backend_settings';
@@ -382,7 +450,7 @@ export class ApiService {
           'Content-Type': 'application/json',
           ...(init?.headers || {}),
         },
-        signal: init?.signal || AbortSignal.timeout(2500),
+        signal: init?.signal || AbortSignal.timeout(8000),
       });
       if (!res.ok) return null;
       return (await res.json()) as T;
@@ -391,15 +459,23 @@ export class ApiService {
     }
   }
 
+  private static writeLocal(key: string, value: unknown): void {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* ignore QuotaExceededError / private mode restrictions */
+    }
+  }
+
   private static readLocal<T>(key: string, fallback: T[]): T[] {
-    const saved = localStorage.getItem(key);
-    if (saved) {
-      try {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch { /* ignore */ }
-    }
-    localStorage.setItem(key, JSON.stringify(fallback));
+      }
+    } catch { /* ignore */ }
+    this.writeLocal(key, fallback);
     return fallback;
   }
 
@@ -410,7 +486,7 @@ export class ApiService {
         const parsed = JSON.parse(saved);
         if (parsed.geminiKey) {
           delete parsed.geminiKey;
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+          this.writeLocal(SETTINGS_KEY, parsed);
         }
         if (!parsed.webAppUrl) parsed.webAppUrl = this.DEFAULT_GAS_URL;
         parsed.useLiveBackend = true;
@@ -432,7 +508,7 @@ export class ApiService {
 
   public static saveSettings(settings: BackendSettings) {
     const { geminiKey: _legacySecret, ...safeSettings } = settings as BackendSettings & { geminiKey?: string };
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(safeSettings));
+    this.writeLocal(SETTINGS_KEY, safeSettings);
   }
 
   public static async getBackendHealth(): Promise<BackendHealth | null> {
@@ -458,7 +534,7 @@ export class ApiService {
   public static async getRecentEods(): Promise<InternEodItem[]> {
     const remote = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods');
     if (remote?.status === 'success' && Array.isArray(remote.eods)) {
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(remote.eods));
+      this.writeLocal(STORAGE_EOD_KEY, remote.eods);
       return remote.eods;
     }
     return this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
@@ -472,6 +548,7 @@ export class ApiService {
     hasBlocker: boolean;
     suggestedAdvice: string;
     riskLevel: string;
+    verification?: WorkVerificationReport;
   }> {
     const remote = await this.requestBackend<{ status: string; result?: any }>('/api/eods', {
       method: 'POST',
@@ -480,7 +557,7 @@ export class ApiService {
 
     if (remote?.status === 'success' && remote.result) {
       const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([remote.result, ...current.filter(x => x.updateId !== remote.result.updateId)]));
+      this.writeLocal(STORAGE_EOD_KEY, [remote.result, ...current.filter(x => x.updateId !== remote.result.updateId)]);
       return remote.result;
     }
 
@@ -495,7 +572,9 @@ export class ApiService {
     const riskLevel = hasBlocker ? '🔴 High Risk' : '🟢 Low';
     const sentimentMap: Record<string, string> = {
       'High Velocity': '9/10 - High velocity momentum and strong sprint delivery',
+      'On Track': '8/10 - Solid sprint progress on active deliverables',
       'Steady Pace': '7/10 - Steady sprint progress on active deliverables',
+      Overloaded: '5/10 - High friction / overloaded, needs async technical guidance',
       Struggling: '5/10 - Experiencing friction, needs async technical guidance',
       Blocked: '4/10 - Blocked on external dependency, requires CTO triage',
     };
@@ -531,7 +610,7 @@ export class ApiService {
     };
 
     const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
-    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([newItem, ...current]));
+    this.writeLocal(STORAGE_EOD_KEY, [newItem, ...current]);
 
     return { updateId, sentimentHealth, extractedRisks, hasBlocker, suggestedAdvice, riskLevel };
   }
@@ -547,7 +626,7 @@ export class ApiService {
     if (item) {
       item.reviewStatus = '✅ Acknowledged & Unblocked by CTO';
       item.ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_EOD_KEY, list);
       return true;
     }
     return false;
@@ -585,7 +664,7 @@ export class ApiService {
 
     const list = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
     const updated = [newItem, ...list.filter(x => x.internEmail.toLowerCase() !== email.toLowerCase())];
-    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(updated));
+    this.writeLocal(STORAGE_EOD_KEY, updated);
     return newItem;
   }
 
@@ -593,7 +672,7 @@ export class ApiService {
   public static async getApplicants(): Promise<ApplicantItem[]> {
     const remote = await this.requestBackend<{ status: string; applicants?: ApplicantItem[] }>('/api/applicants');
     if (remote?.status === 'success' && Array.isArray(remote.applicants)) {
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(remote.applicants));
+      this.writeLocal(STORAGE_APPS_KEY, remote.applicants);
       return remote.applicants;
     }
     return this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
@@ -609,7 +688,7 @@ export class ApiService {
     if (target) {
       target.decision = decision;
       target.feedback = feedback;
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_APPS_KEY, list);
       return true;
     }
     return false;
@@ -632,7 +711,7 @@ export class ApiService {
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     };
-    localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify([newApp, ...list]));
+    this.writeLocal(STORAGE_APPS_KEY, [newApp, ...list]);
     return newApp;
   }
 
@@ -668,7 +747,7 @@ export class ApiService {
     const remote = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks');
     if (remote?.status === 'success' && Array.isArray(remote.tasks)) {
       const normalized = remote.tasks.map(t => this.normalizeTask(t));
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(normalized));
+      this.writeLocal(STORAGE_TASKS_KEY, normalized);
       return normalized;
     }
     return this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS).map(t => this.normalizeTask(t));
@@ -683,7 +762,7 @@ export class ApiService {
     const idx = list.findIndex(t => t.taskId === task.taskId);
     if (idx >= 0) list[idx] = task;
     else list.unshift(task);
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
   }
 
   public static async saveTasksBatch(newTasks: import('../types').TaskItem[]): Promise<void> {
@@ -697,19 +776,21 @@ export class ApiService {
       if (idx >= 0) list[idx] = task;
       else list.unshift(task);
     }
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
   }
 
   public static async updateTaskStatus(taskId: string, status: import('../types').TaskItem['status']): Promise<{
     task?: import('../types').TaskItem;
     xpAwarded?: number;
     assigneeName?: string;
+    verification?: WorkVerificationReport;
   }> {
     const remote = await this.requestBackend<{
       status: string;
       task?: import('../types').TaskItem;
       xpAwarded?: number;
       assigneeName?: string;
+      verification?: WorkVerificationReport;
     }>(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -726,7 +807,7 @@ export class ApiService {
     } else if (status !== 'Done') {
       task.completedAt = undefined;
     }
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
 
     let xpDiff = 0;
     if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
@@ -742,12 +823,17 @@ export class ApiService {
         if (xpDiff > 0) member.tasksCompleted = (member.tasksCompleted || 0) + 1;
         else member.tasksCompleted = Math.max(0, (member.tasksCompleted || 0) - 1);
         member.level = Math.floor(Math.sqrt(member.totalXp / 50)) + 1;
-        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(team));
+        this.writeLocal(STORAGE_TEAM_KEY, team);
       }
     }
 
     return remote?.task
-      ? { task: remote.task, xpAwarded: remote.xpAwarded, assigneeName: remote.assigneeName }
+      ? {
+          task: remote.task,
+          xpAwarded: remote.xpAwarded,
+          assigneeName: remote.assigneeName,
+          verification: remote.verification,
+        }
       : { task, xpAwarded: xpDiff > 0 ? task.xpBounty : undefined, assigneeName: task.assignee };
   }
 
@@ -758,7 +844,7 @@ export class ApiService {
   public static async getLeaves(): Promise<import('../types').LeaveRequest[]> {
     const remote = await this.requestBackend<{ status: string; leaves?: import('../types').LeaveRequest[] }>('/api/leaves');
     if (remote?.status === 'success' && Array.isArray(remote.leaves)) {
-      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(remote.leaves));
+      this.writeLocal(STORAGE_LEAVES_KEY, remote.leaves);
       return remote.leaves;
     }
     return this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
@@ -771,7 +857,7 @@ export class ApiService {
     });
     const list = this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
     list.unshift(leave);
-    localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_LEAVES_KEY, list);
   }
 
   public static async updateLeaveStatus(leaveId: string, status: 'Approved' | 'Rejected', approverEmail: string): Promise<void> {
@@ -788,7 +874,7 @@ export class ApiService {
         item.tasksRescheduled = 2;
         item.approverEmail = approverEmail;
       }
-      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_LEAVES_KEY, list);
     }
   }
 
@@ -799,36 +885,38 @@ export class ApiService {
   public static async getMeetings(): Promise<import('../types').MeetingItem[]> {
     const remote = await this.requestBackend<{ status: string; meetings?: import('../types').MeetingItem[] }>('/api/meetings');
     if (remote?.status === 'success' && Array.isArray(remote.meetings)) {
-      localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(remote.meetings));
+      this.writeLocal(STORAGE_MEETINGS_KEY, remote.meetings);
       return remote.meetings;
     }
     return this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
   }
 
-  public static async getMeetingPolicy(): Promise<{
+  public static async getMeetingPolicy(workspaceId?: string): Promise<{
     policy: { allowMemberMeetings: boolean; updatedBy: string; updatedAt: string };
     directory: Array<{ name: string; email: string; role: string }>;
   }> {
+    const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
     const remote = await this.requestBackend<{
       status: string;
       policy?: { allowMemberMeetings: boolean; updatedBy: string; updatedAt: string };
       directory?: Array<{ name: string; email: string; role: string }>;
-    }>('/api/meetings/policy');
+    }>(`/api/meetings/policy${query}`);
 
     return {
-      policy: remote?.policy || { allowMemberMeetings: false, updatedBy: 'cto@questo.app', updatedAt: '' },
+      policy: remote?.policy || { allowMemberMeetings: false, updatedBy: '', updatedAt: '' },
       directory: remote?.directory || [],
     };
   }
 
   public static async updateMeetingPolicy(
     allowMemberMeetings: boolean,
-    actorEmail: string
+    actorEmail: string,
+    workspaceId?: string
   ): Promise<{ allowMemberMeetings: boolean; updatedBy: string; updatedAt: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ allowMemberMeetings, actorEmail }),
+      body: JSON.stringify({ allowMemberMeetings, actorEmail, workspaceId }),
       signal: AbortSignal.timeout(5000),
     });
     const data = await res.json().catch(() => null);
@@ -838,13 +926,180 @@ export class ApiService {
     return data.policy;
   }
 
+  public static async createWorkspace(payload: {
+    name: string;
+    email: string;
+    password: string;
+    workspaceName: string;
+    role: string;
+  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Workspace creation failed (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace };
+  }
+
+  public static async joinWorkspace(payload: {
+    inviteCode: string;
+    name: string;
+    email: string;
+    password: string;
+    role: string;
+  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Unable to join workspace (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace };
+  }
+
+  public static async loginWorkspaceAccount(payload: {
+    email: string;
+    password: string;
+  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Invalid credentials (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace };
+  }
+
+  public static async getCurrentWorkspace(
+    workspaceId: string,
+    email: string
+  ): Promise<import('../types').WorkspaceSummary | null> {
+    const remote = await this.requestBackend<{ status: string; workspace?: import('../types').WorkspaceSummary }>(
+      `/api/workspaces/current?workspaceId=${encodeURIComponent(workspaceId)}&email=${encodeURIComponent(email)}`
+    );
+    return remote?.workspace || null;
+  }
+
+  public static async rotateWorkspaceInviteCode(
+    workspaceId: string,
+    actorEmail: string
+  ): Promise<import('../types').WorkspaceSummary> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/invite-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorEmail }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Failed to rotate invite code (HTTP ${res.status})`);
+    return data.workspace;
+  }
+
+  public static async inviteWorkspaceMember(
+    workspaceId: string,
+    payload: { actorEmail: string; email: string; name?: string; role: string; customNote?: string }
+  ): Promise<{
+    inviteCode: string;
+    inviteLink: string;
+    emailSent: boolean;
+    from?: string;
+    emailError?: string;
+    workspace: import('../types').WorkspaceSummary;
+  }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Failed to send workspace invite (HTTP ${res.status})`);
+    return data;
+  }
+
+  public static async switchFunctionalRole(
+    workspaceId: string,
+    actorEmail: string,
+    role: 'DEVELOPER' | 'MARKETER' | 'OTHER'
+  ): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/member-role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorEmail, role }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Failed to switch role (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace };
+  }
+
+  public static async getWorkspaceTeams(workspaceId?: string): Promise<{ domain: string; teams: WorkspaceTeamGroup[] }> {
+    if (!workspaceId) return { domain: 'questo.sbs', teams: [] };
+    const remote = await this.requestBackend<{ status: string; domain?: string; teams?: WorkspaceTeamGroup[] }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/teams`
+    );
+    return {
+      domain: remote?.domain || 'questo.sbs',
+      teams: Array.isArray(remote?.teams) ? remote.teams : [],
+    };
+  }
+
+  public static async saveWorkspaceTeam(
+    workspaceId: string,
+    payload: { actorEmail: string; name: string; department?: string; domain?: string; memberEmails: string[] }
+  ): Promise<{ domain: string; team: WorkspaceTeamGroup; teams: WorkspaceTeamGroup[] }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/teams`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Failed to save team (HTTP ${res.status})`);
+    return { domain: data.domain, team: data.team, teams: data.teams || [] };
+  }
+
+  public static async updateWorkspaceDomain(
+    workspaceId: string,
+    actorEmail: string,
+    domain: string
+  ): Promise<{ domain: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/domain`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorEmail, domain }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Failed to update domain (HTTP ${res.status})`);
+    return { domain: data.domain };
+  }
+
   public static async saveMeeting(
-    meeting: import('../types').MeetingItem
-  ): Promise<import('../types').MeetingItem & { emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string } }> {
+    meeting: import('../types').MeetingItem & {
+      workspaceId?: string;
+      targetTeams?: string[];
+      preferredProvider?: string;
+      customMeetLink?: string;
+    }
+  ): Promise<
+    import('../types').MeetingItem & {
+      teamsInvited?: string[];
+      emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
+    }
+  > {
     let remote: {
       status: string;
       meeting?: import('../types').MeetingItem;
-      provider?: 'google-meet' | 'daily' | 'jitsi';
+      provider?: 'msteams' | 'google-meet' | 'daily' | 'jitsi' | 'custom';
+      teamsInvited?: string[];
       calendarEventUrl?: string;
       emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
       message?: string;
@@ -869,11 +1124,13 @@ export class ApiService {
     }
 
     const finalMeeting: import('../types').MeetingItem & {
+      teamsInvited?: string[];
       emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
     } = remote?.meeting
       ? {
           ...remote.meeting,
           provider: remote.provider || meeting.provider,
+          teamsInvited: remote.teamsInvited,
           calendarEventUrl: remote.calendarEventUrl || meeting.calendarEventUrl,
           emailInvites: remote.emailInvites,
         }
@@ -887,7 +1144,7 @@ export class ApiService {
 
     const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
     list.unshift(finalMeeting);
-    localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_MEETINGS_KEY, list);
     return finalMeeting;
   }
 
@@ -942,7 +1199,7 @@ export class ApiService {
         const idx = list.findIndex((m) => m.email.toLowerCase() === data.member.email.toLowerCase());
         if (idx >= 0) list[idx] = data.member;
         else list.push(data.member);
-        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(list));
+        this.writeLocal(STORAGE_TEAM_KEY, list);
       }
       return data;
     } catch (err) {
@@ -961,7 +1218,7 @@ export class ApiService {
   public static async getTeam(): Promise<import('../types').TeamMember[]> {
     const remote = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team');
     if (remote?.status === 'success' && Array.isArray(remote.team)) {
-      localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(remote.team));
+      this.writeLocal(STORAGE_TEAM_KEY, remote.team);
       return remote.team;
     }
     return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
@@ -972,7 +1229,7 @@ export class ApiService {
   public static async getOrganizations(): Promise<TenantOrgItem[]> {
     const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
     if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
-      localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(remote.orgs));
+      this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
       return remote.orgs;
     }
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
@@ -1000,7 +1257,7 @@ export class ApiService {
       region,
     };
     const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
-    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify([newOrg, ...list]));
+    this.writeLocal(STORAGE_ORGS_KEY, [newOrg, ...list]);
     return newOrg;
   }
 
@@ -1019,7 +1276,7 @@ export class ApiService {
     const updatedList = list.map((o) =>
       o.id === orgId ? { ...o, ...(remote?.org || patch) } : o
     );
-    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(updatedList));
+    this.writeLocal(STORAGE_ORGS_KEY, updatedList);
     return remote?.org || updatedList.find((o) => o.id === orgId) || null;
   }
 
@@ -1040,6 +1297,7 @@ export class ApiService {
         headers: { 'Content-Type': 'application/json' },
         body: payload,
         keepalive: true,
+        signal: AbortSignal.timeout(4000),
       });
     } catch {
       // Security telemetry must never block UI flows if offline
@@ -1330,13 +1588,13 @@ export class ApiService {
 
     if (target && updatedFeedback) {
       target.feedback = updatedFeedback;
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(apps));
+      this.writeLocal(STORAGE_APPS_KEY, apps);
     }
 
     if (remote?.trialTasks?.length) {
       const existingTasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
       const merged = [...remote.trialTasks, ...existingTasks.filter((t) => !remote.trialTasks!.some((rt) => rt.taskId === t.taskId))];
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(merged));
+      this.writeLocal(STORAGE_TASKS_KEY, merged);
     } else if (target) {
       const now = new Date();
       const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
@@ -1433,7 +1691,8 @@ export class ApiService {
       connectors: [
         { id: 'github', name: 'GitHub', category: 'Code & CI', mode: 'Webhook + ACP Tool', acpTool: 'github.fetch_pr_flow', webhookPath: '/api/webhooks/github', enabled: false, target: 'Atofinite5/QuestO', eventsIngested: 0, lastSyncAt: '', description: 'Auto-updates quests, XP & PR velocity from your real GitHub repositories.' },
         { id: 'slack', name: 'Slack', category: 'Messaging', mode: 'Webhook + ACP Tool', acpTool: 'slack.fetch_channel_signals', webhookPath: '/api/integrations/slack/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Pulls real standup messages & blocker alerts from your Slack workspace channels.' },
-        { id: 'mail', name: 'Gmail / Email', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Reads recent escalation & candidate threads from Gmail via Google OAuth.' },
+        { id: 'teams', name: 'Microsoft Teams', category: 'Messaging', mode: 'ACP Pull + Webhook', acpTool: 'teams.fetch_channels_and_meetings', webhookPath: '/api/integrations/teams/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Creates live Microsoft Teams meetings & manages workspace team channels from Questo.' },
+        { id: 'mail', name: 'Email (SMTP / Gmail)', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Dispatches workspace invites & meeting alerts via SMTP and reads Gmail threads.' },
         { id: 'calendar', name: 'Google Calendar', category: 'Scheduling', mode: 'ACP Pull + Webhook', acpTool: 'calendar.fetch_today_meetings', webhookPath: '/api/meetings', enabled: false, target: 'primary', eventsIngested: 0, lastSyncAt: '', description: 'Syncs upcoming Google Calendar meetings into QuestO schedule & focus load.' },
         { id: 'sheets', name: 'Google Sheets (GAS)', category: 'Spreadsheets', mode: 'ACP Pull + Webhook', acpTool: 'sheets.sync_status', webhookPath: '/api/gas/proxy', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Two-way sync with your live Google Apps Script spreadsheet ledger.' },
         { id: 'n8n', name: 'n8n Automation', category: 'Automation', mode: 'Webhook Dispatcher', acpTool: 'n8n.dispatch_automation', webhookPath: '/api/integrations/n8n/test', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Triggers live n8n workflows when P0 blockers or stale PRs occur.' },
@@ -1445,7 +1704,20 @@ export class ApiService {
 
   public static async connectIntegration(
     id: IntegrationProviderId,
-    payload: { enabled?: boolean; token?: string; target?: string }
+    payload: {
+      enabled?: boolean;
+      token?: string;
+      target?: string;
+      smtp?: {
+        host: string;
+        port: number;
+        secure: boolean;
+        user: string;
+        pass: string;
+        from?: string;
+        fromName?: string;
+      };
+    }
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/connect`, {
@@ -1530,5 +1802,117 @@ export class ApiService {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  }
+
+  public static async testSmtpMail(to?: string): Promise<{
+    status: string;
+    mail?: {
+      verified?: boolean;
+      sent?: boolean;
+      provider?: string;
+      host?: string;
+      port?: number;
+      from?: string;
+      reason?: string;
+    };
+  } | null> {
+    return this.requestBackend('/api/mail/test', {
+      method: 'POST',
+      body: JSON.stringify(to ? { to } : {}),
+    });
+  }
+
+  public static async getWorkVerifications(): Promise<Record<string, WorkVerificationReport>> {
+    const remote = await this.requestBackend<{
+      status: string;
+      verifications?: Record<string, WorkVerificationReport>;
+    }>('/api/github/verifications');
+    return remote?.verifications || {};
+  }
+
+  public static async verifyTaskWork(
+    taskId: string,
+    options?: { prUrl?: string; repo?: string }
+  ): Promise<{ verification?: WorkVerificationReport; pullRequest?: GitHubPrItem | null } | null> {
+    return this.requestBackend(`/api/github/verify-task/${encodeURIComponent(taskId)}`, {
+      method: 'POST',
+      body: JSON.stringify(options || {}),
+      signal: AbortSignal.timeout(20000),
+    });
+  }
+
+  public static async verifyStandupWork(
+    updateId: string
+  ): Promise<{ verification?: WorkVerificationReport } | null> {
+    return this.requestBackend(`/api/github/verify-standup/${encodeURIComponent(updateId)}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(20000),
+    });
+  }
+
+  public static async getGitHubDeveloperStatus(email?: string): Promise<GitHubDeveloperStatus> {
+    const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+    const remote = await this.requestBackend<GitHubDeveloperStatus>(`/api/integrations/github/status${qs}`);
+    return (
+      remote || {
+        status: 'offline',
+        oauthReady: false,
+        connected: false,
+        developerConnected: false,
+        githubLogin: '',
+        defaultRepo: 'Atofinite5/QuestO',
+        repos: ['Atofinite5/QuestO'],
+      }
+    );
+  }
+
+  public static getGitHubOAuthUrl(email?: string, returnTo = '/app/standups'): string {
+    const qs = new URLSearchParams();
+    if (email) qs.set('email', email);
+    if (returnTo) qs.set('returnTo', returnTo);
+    return `${this.API_BASE_URL}/api/integrations/github/oauth/start?${qs.toString()}`;
+  }
+
+  public static getSlackOAuthUrl(companyId?: string, email?: string, returnTo = '/app/settings'): string {
+    const qs = new URLSearchParams();
+    if (companyId) qs.set('companyId', companyId);
+    if (email) qs.set('email', email);
+    if (returnTo) qs.set('returnTo', returnTo);
+    return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static async getSlackStatus(companyId?: string): Promise<SlackWorkspaceStatus> {
+    const qs = companyId ? `?companyId=${encodeURIComponent(companyId)}` : '';
+    const remote = await this.requestBackend<SlackWorkspaceStatus>(`/api/integrations/slack/status${qs}`);
+    return (
+      remote || {
+        status: 'offline',
+        oauthReady: false,
+        connected: false,
+        teamId: '',
+        teamName: '',
+        defaultChannelName: '#questo-alerts',
+        channels: [],
+        memberCount: 0,
+      }
+    );
+  }
+
+  public static async selectSlackChannel(
+    channel: string,
+    companyId?: string
+  ): Promise<{ success: boolean; channel?: string; message?: string }> {
+    const res = await this.requestBackend<{ status: string; channel?: string; message?: string }>(
+      '/api/integrations/slack/channel',
+      {
+        method: 'POST',
+        body: JSON.stringify({ channel, companyId }),
+      }
+    );
+    if (!res || res.status !== 'success') {
+      return { success: false, message: res?.message || 'Failed to update Slack channel' };
+    }
+    return { success: true, channel: res.channel };
   }
 }

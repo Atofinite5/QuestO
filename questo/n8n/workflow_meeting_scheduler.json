@@ -1,5 +1,5 @@
 {
-  "name": "Questo - Smart Meeting Scheduler with Google Meet & AI Agendas",
+  "name": "QuestO - Smart Meeting Scheduler & Agenda Builder",
   "nodes": [
     {
       "parameters": {
@@ -12,103 +12,113 @@
       "name": "Meeting Request Ingestion",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300]
+      "webhookId": "questo-schedule-meet",
+      "position": [220, 300]
     },
     {
       "parameters": {
-        "model": "deepseek/deepseek-flash",
-        "options": {
-          "temperature": 0.2
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst title = String(b.title || 'QuestO Engineering & Blocker Sync').trim();\nconst meetingType = String(b.meetingType || b.type || '1-on-1 Mentorship').trim();\nconst createdBy = String(b.createdBy || b.host || 'cto@questo.app').trim();\nconst attendees = Array.isArray(b.attendees)\n  ? b.attendees.map(String).filter(Boolean)\n  : String(b.attendees || 'rohan.intern@company.com').split(',').map((s) => s.trim()).filter(Boolean);\nconst scheduledAt = String(b.scheduledAt || b.startTime || new Date(Date.now() + 3600000).toISOString().replace('T', ' ').slice(0, 19));\nconst duration = Number(b.duration || 30);\n\nconst agendaMap = {\n  'Incident Triage': [\n    `1. Reproduce critical blocker & inspect CI/PR failure logs`,\n    '2. Identify root cause and isolate hotfix branch',\n    '3. Assign owner & SLA checkpoint'\n  ],\n  'Sprint Planning': [\n    '1. Review carried-over quests and XP velocity',\n    '2. Scope P0/P1 sprint milestones and dependencies',\n    '3. Lock target deadlines across team members'\n  ],\n  'Demo / Review': [\n    '1. Walkthrough completed PRs and live staging environment',\n    '2. Verify acceptance criteria and UX polish',\n    '3. Approve XP bounty minting & next milestone'\n  ]\n};\n\nconst agenda = agendaMap[meetingType] || [\n  `1. Active blocker diagnosis for ${attendees[0] || 'assignee'}`,\n  '2. Architecture guidance & dependency unblocking',\n  '3. Next milestone action items & verification'\n];\n\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n\nreturn [{\n  json: {\n    hasQuestOCallback: Boolean(questoApiUrl),\n    questoApiUrl,\n    meetingPayload: {\n      meetingId: String(b.meetingId || 'MTG-' + Math.floor(1003 + Math.random() * 8000)),\n      title,\n      attendees,\n      meetLink: '',\n      scheduledAt,\n      duration,\n      type: meetingType,\n      agenda,\n      createdBy,\n      status: 'Scheduled',\n      sendEmailInvites: true\n    }\n  }\n}];"
       },
-      "id": "node-deepseek-agenda",
-      "name": "DeepSeek V4.1 Flash (OpenRouter)",
-      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
-      "typeVersion": 1,
-      "position": [460, 520]
-    },
-    {
-      "parameters": {
-        "promptType": "define",
-        "text": "=Create a structured 3-bullet meeting agenda for a {{ $json.body.meetingType || 'Engineering Sync' }} titled '{{ $json.body.title }}' between {{ $json.body.attendees }}. Emphasize unblocking current milestones and setting action items.",
-        "hasOutputParser": true
-      },
-      "id": "node-ai-agenda-agent",
-      "name": "AI Agenda Generation Agent",
-      "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.7,
+      "id": "node-build-agenda",
+      "name": "Generate Structured Agenda & Meeting Spec",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [460, 300]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://script.google.com/macros/s/AKfycbw-ebxf2XNLaKO1pd7NWEFEsPZxVOPYPZo5KOYfbAP2da4feS6YSrQDLkv6gGCCZH6F3w/exec",
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"action\": \"SCHEDULE_MEETING\",\n  \"token\": $env.QUESTO_AUTH_TOKEN,\n  \"data\": {\n    \"title\": \"{{ $('Meeting Request Ingestion').item.json.body.title }}\",\n    \"meetingType\": \"{{ $('Meeting Request Ingestion').item.json.body.meetingType || '1-on-1 Mentorship' }}\",\n    \"host\": \"{{ $('Meeting Request Ingestion').item.json.body.host }}\",\n    \"attendees\": \"{{ $('Meeting Request Ingestion').item.json.body.attendees }}\",\n    \"startTime\": \"{{ $('Meeting Request Ingestion').item.json.body.startTime }}\",\n    \"endTime\": \"{{ $('Meeting Request Ingestion').item.json.body.endTime }}\"\n  }\n}",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-meet-callback",
+              "leftValue": "={{ $json.hasQuestOCallback }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       },
-      "id": "node-call-gas-meet",
-      "name": "Trigger Google Meet Provisioning in GAS",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "id": "node-if-provision",
+      "name": "Provision via QuestO Backend?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [700, 300]
     },
     {
       "parameters": {
+        "method": "POST",
+        "url": "={{ $('Generate Structured Agenda & Meeting Spec').first().json.questoApiUrl + '/api/meetings' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Generate Structured Agenda & Meeting Spec').first().json.meetingPayload) }}",
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "node-call-questo-meet",
+      "name": "Create Room & Dispatch Mail in QuestO",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [940, 180]
+    },
+    {
+      "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"status\": \"success\",\n  \"meeting\": {{ JSON.stringify($json) }}\n}",
-        "options": {}
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'smart-meeting-scheduler', meeting: $('Generate Structured Agenda & Meeting Spec').first().json.meetingPayload, provisionedRemotely: $('Generate Structured Agenda & Meeting Spec').first().json.hasQuestOCallback }) }}",
+        "options": {
+          "responseCode": 200
+        }
       },
       "id": "node-return-meet-response",
-      "name": "Return Google Meet Details",
+      "name": "Return Meeting & Agenda Details",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [940, 300]
+      "position": [1180, 300]
     }
   ],
   "connections": {
     "Meeting Request Ingestion": {
       "main": [
         [
-          {
-            "node": "AI Agenda Generation Agent",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Generate Structured Agenda & Meeting Spec", "type": "main", "index": 0 }
         ]
       ]
     },
-    "DeepSeek V4.1 Flash (OpenRouter)": {
-      "ai_languageModel": [
-        [
-          {
-            "node": "AI Agenda Generation Agent",
-            "type": "ai_languageModel",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "AI Agenda Generation Agent": {
+    "Generate Structured Agenda & Meeting Spec": {
       "main": [
         [
-          {
-            "node": "Trigger Google Meet Provisioning in GAS",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Provision via QuestO Backend?", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Trigger Google Meet Provisioning in GAS": {
+    "Provision via QuestO Backend?": {
       "main": [
         [
-          {
-            "node": "Return Google Meet Details",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Create Room & Dispatch Mail in QuestO", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Return Meeting & Agenda Details", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Create Room & Dispatch Mail in QuestO": {
+      "main": [
+        [
+          { "node": "Return Meeting & Agenda Details", "type": "main", "index": 0 }
         ]
       ]
     }

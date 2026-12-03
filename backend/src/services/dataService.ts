@@ -70,6 +70,17 @@ const normalizeTaskStatus = (status: unknown): TaskRecord['status'] => {
   return 'Backlog';
 };
 
+const taskRepoCache = new Map<string, string>();
+function cacheTaskRepo(taskId: string, repo?: string): void {
+  if (!repo) return;
+  const key = taskId.toUpperCase();
+  if (taskRepoCache.size >= 500 && !taskRepoCache.has(key)) {
+    const oldest = taskRepoCache.keys().next().value;
+    if (oldest) taskRepoCache.delete(oldest);
+  }
+  taskRepoCache.set(key, repo);
+}
+
 const mapTaskFromDb = (r: any): TaskRecord => ({
   taskId: r.task_id,
   title: r.title,
@@ -83,10 +94,11 @@ const mapTaskFromDb = (r: any): TaskRecord => ({
   deadline: r.deadline,
   completedAt: r.completed_at ?? undefined,
   blockerDetails: r.blocker_details ?? undefined,
+  repo: r.repo ?? taskRepoCache.get(String(r.task_id || '').toUpperCase()) ?? undefined,
   tags: Array.isArray(r.tags) ? r.tags : [],
 });
 
-const mapTaskToDb = (t: TaskRecord) => ({
+const mapTaskToDb = (t: TaskRecord, includeRepo = true) => ({
   task_id: t.taskId,
   title: t.title,
   description: t.description,
@@ -99,6 +111,7 @@ const mapTaskToDb = (t: TaskRecord) => ({
   deadline: t.deadline,
   completed_at: t.completedAt ?? null,
   blocker_details: t.blockerDetails ?? null,
+  ...(includeRepo ? { repo: t.repo ?? null } : {}),
   tags: t.tags || [],
 });
 
@@ -288,7 +301,13 @@ const mapSecurityToDb = (s: SecurityAuditRecord) => ({
   metadata: s.metadata || {},
 });
 
-const seededTables = new Set<string>();
+let taskXpMutex: Promise<unknown> = Promise.resolve();
+
+function withTaskXpLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = taskXpMutex.then(fn, fn);
+  taskXpMutex = next.catch(() => {});
+  return next;
+}
 
 async function execDbWrite(label: string, op: PromiseLike<{ error: { message: string } | null }>): Promise<boolean> {
   const { error } = await op;
@@ -337,14 +356,8 @@ export class DataService {
   public static async getEods(): Promise<StandupRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('standups').select('*').order('timestamp', { ascending: false }).limit(50);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapStandupFromDb);
-        if (!seededTables.has('standups') && store.eods.length > 0) {
-          seededTables.add('standups');
-          await execDbWrite('seed-standups', sb.from('standups').upsert(store.eods.map(mapStandupToDb)));
-        }
-      }
+      const { data, error } = await sb.from('standups').select('*').order('timestamp', { ascending: false }).limit(100);
+      if (!error && data) return data.map(mapStandupFromDb);
     }
     return store.eods;
   }
@@ -354,11 +367,12 @@ export class DataService {
       store.eods = [item, ...store.eods.filter((e) => e.internEmail.toLowerCase() !== item.internEmail.toLowerCase())];
     } else {
       store.eods.unshift(item);
+      if (store.eods.length > 300) store.eods.length = 300;
     }
     const sb = getSupabaseClient();
     if (sb) {
       if (replaceExisting) {
-        await execDbWrite('delete-eod', sb.from('standups').delete().eq('intern_email', item.internEmail));
+        await execDbWrite('delete-eod', sb.from('standups').delete().ilike('intern_email', item.internEmail));
       }
       await execDbWrite('upsert-eod', sb.from('standups').upsert(mapStandupToDb(item)));
     }
@@ -367,6 +381,12 @@ export class DataService {
   public static async acknowledgeEod(updateId: string, feedback: string): Promise<StandupRecord | null> {
     const reviewStatus = '✅ Acknowledged & Unblocked by CTO';
     const ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
+
+    const memItem = store.eods.find((e) => e.updateId === updateId);
+    if (memItem) {
+      memItem.reviewStatus = reviewStatus;
+      memItem.ctoFeedback = ctoFeedback;
+    }
 
     const sb = getSupabaseClient();
     if (sb) {
@@ -379,117 +399,140 @@ export class DataService {
       if (!error && data) return mapStandupFromDb(data);
     }
 
-    const item = store.eods.find((e) => e.updateId === updateId);
-    if (!item) return null;
-    item.reviewStatus = reviewStatus;
-    item.ctoFeedback = ctoFeedback;
-    return item;
+    return memItem || null;
   }
 
   // ── Tasks ──
   public static async getTasks(): Promise<TaskRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('tasks').select('*').order('created_at', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapTaskFromDb);
-        if (!seededTables.has('tasks') && store.tasks.length > 0) {
-          seededTables.add('tasks');
-          await execDbWrite('seed-tasks', sb.from('tasks').upsert(store.tasks.map(mapTaskToDb)));
-        }
-      }
+      const { data, error } = await sb.from('tasks').select('*').order('created_at', { ascending: false }).limit(250);
+      if (!error && data) return data.map(mapTaskFromDb);
     }
     return store.tasks;
   }
 
   public static async upsertTask(task: TaskRecord): Promise<void> {
+    cacheTaskRepo(task.taskId, task.repo);
     const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
     if (idx >= 0) store.tasks[idx] = task;
-    else store.tasks.unshift(task);
+    else {
+      store.tasks.unshift(task);
+      if (store.tasks.length > 500) store.tasks.length = 500;
+    }
 
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task)));
+    if (sb) {
+      const ok = await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task, true)));
+      if (!ok) {
+        await execDbWrite('upsert-task-legacy', sb.from('tasks').upsert(mapTaskToDb(task, false)));
+      }
+    }
   }
 
   public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<void> {
     for (const task of tasks) {
+      cacheTaskRepo(task.taskId, task.repo);
       const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
       if (idx >= 0) store.tasks[idx] = task;
       else store.tasks.unshift(task);
     }
+    if (store.tasks.length > 500) store.tasks.length = 500;
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map(mapTaskToDb)));
+    if (sb) {
+      const ok = await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, true))));
+      if (!ok) {
+        await execDbWrite('upsert-tasks-batch-legacy', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, false))));
+      }
+    }
   }
 
   public static async updateTaskStatus(
     taskId: string,
     status: TaskRecord['status']
   ): Promise<{ task?: TaskRecord; xpAwarded?: number; assigneeName?: string }> {
-    const tasks = await this.getTasks();
-    const task = tasks.find((t) => t.taskId === taskId);
-    if (!task) return {};
+    return withTaskXpLock(async () => {
+      const sb = getSupabaseClient();
+      let task: TaskRecord | undefined;
+      if (sb) {
+        const { data, error } = await sb.from('tasks').select('*').eq('task_id', taskId).maybeSingle();
+        if (!error && data) task = mapTaskFromDb(data);
+      }
+      if (!task) {
+        task = store.tasks.find((t) => t.taskId === taskId);
+      }
+      if (!task) return {};
 
-    const prevStatus = task.status;
-    task.status = status;
-    task.completedAt = status === 'Done' && prevStatus !== 'Done'
-      ? new Date().toISOString().replace('T', ' ').substring(0, 19)
-      : status === 'Done'
-      ? task.completedAt
-      : undefined;
+      const prevStatus = task.status;
+      task.status = status;
+      task.completedAt =
+        status === 'Done' && prevStatus !== 'Done'
+          ? new Date().toISOString().replace('T', ' ').substring(0, 19)
+          : status === 'Done'
+          ? task.completedAt
+          : undefined;
 
-    await this.upsertTask(task);
+      await this.upsertTask(task);
 
-    let xpDiff = 0;
-    if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
-    else if (status !== 'Done' && prevStatus === 'Done') xpDiff = -task.xpBounty;
+      let xpDiff = 0;
+      if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
+      else if (status !== 'Done' && prevStatus === 'Done') xpDiff = -task.xpBounty;
 
-    if (xpDiff !== 0) {
-      const team = await this.getTeam();
-      const member = team.find(
-        (m) =>
-          m.email.toLowerCase() === task.assigneeEmail.toLowerCase() ||
-          m.name.toLowerCase() === task.assignee.toLowerCase()
-      );
-      if (member) {
-        member.totalXp = Math.max(0, (member.totalXp || 0) + xpDiff);
-        member.tasksCompleted = xpDiff > 0 ? (member.tasksCompleted || 0) + 1 : Math.max(0, (member.tasksCompleted || 0) - 1);
-        member.level = Math.floor(Math.sqrt(member.totalXp / 50)) + 1;
-        const sb = getSupabaseClient();
-        if (sb) {
-          await execDbWrite(
-            'update-team-xp',
-            sb
-              .from('team_members')
-              .update({
-                total_xp: member.totalXp,
-                tasks_completed: member.tasksCompleted,
-                level: member.level,
-              })
-              .eq('email', member.email)
-          );
+      if (xpDiff !== 0) {
+        const team = await this.getTeam();
+        const assigneeEmail = (task.assigneeEmail || '').toLowerCase();
+        const assigneeName = (task.assignee || '').toLowerCase();
+        const member = team.find(
+          (m) =>
+            (assigneeEmail && m.email.toLowerCase() === assigneeEmail) ||
+            (assigneeName && m.name.toLowerCase() === assigneeName)
+        );
+        if (member) {
+          const nextXp = Math.max(0, (member.totalXp || 0) + xpDiff);
+          const nextCompleted =
+            xpDiff > 0 ? (member.tasksCompleted || 0) + 1 : Math.max(0, (member.tasksCompleted || 0) - 1);
+          const nextLevel = Math.floor(Math.sqrt(nextXp / 50)) + 1;
+          member.totalXp = nextXp;
+          member.tasksCompleted = nextCompleted;
+          member.level = nextLevel;
+
+          const memIdx = store.team.findIndex((m) => m.email.toLowerCase() === member.email.toLowerCase());
+          if (memIdx >= 0) {
+            store.team[memIdx].totalXp = nextXp;
+            store.team[memIdx].tasksCompleted = nextCompleted;
+            store.team[memIdx].level = nextLevel;
+          }
+
+          if (sb) {
+            await execDbWrite(
+              'update-team-xp',
+              sb
+                .from('team_members')
+                .update({
+                  total_xp: nextXp,
+                  tasks_completed: nextCompleted,
+                  level: nextLevel,
+                })
+                .eq('email', member.email)
+            );
+          }
         }
       }
-    }
 
-    return {
-      task,
-      xpAwarded: xpDiff > 0 ? task.xpBounty : undefined,
-      assigneeName: task.assignee,
-    };
+      return {
+        task,
+        xpAwarded: xpDiff > 0 ? task.xpBounty : undefined,
+        assigneeName: task.assignee,
+      };
+    });
   }
 
   // ── Team ──
   public static async getTeam() {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('team_members').select('*').order('total_xp', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapTeamFromDb);
-        if (!seededTables.has('team_members') && store.team.length > 0) {
-          seededTables.add('team_members');
-          await execDbWrite('seed-team', sb.from('team_members').upsert(store.team.map(mapTeamToDb)));
-        }
-      }
+      const { data, error } = await sb.from('team_members').select('*').order('total_xp', { ascending: false }).limit(250);
+      if (!error && data) return data.map(mapTeamFromDb);
     }
     return store.team;
   }
@@ -507,20 +550,15 @@ export class DataService {
   public static async getLeaves(): Promise<LeaveRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('leaves').select('*').order('submitted_at', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapLeaveFromDb);
-        if (!seededTables.has('leaves') && store.leaves.length > 0) {
-          seededTables.add('leaves');
-          await execDbWrite('seed-leaves', sb.from('leaves').upsert(store.leaves.map((l) => mapLeaveToDb(l))));
-        }
-      }
+      const { data, error } = await sb.from('leaves').select('*').order('submitted_at', { ascending: false }).limit(250);
+      if (!error && data) return data.map(mapLeaveFromDb);
     }
     return store.leaves;
   }
 
   public static async createLeave(leave: LeaveRecord): Promise<void> {
     store.leaves.unshift(leave);
+    if (store.leaves.length > 300) store.leaves.length = 300;
     const sb = getSupabaseClient();
     if (sb) {
       const { error } = await sb.from('leaves').upsert(mapLeaveToDb(leave, true));
@@ -535,8 +573,13 @@ export class DataService {
     status: LeaveRecord['status'],
     approverEmail?: string
   ): Promise<LeaveRecord | null> {
-    const leaves = await this.getLeaves();
-    const item = leaves.find((l) => l.leaveId === leaveId);
+    const sb = getSupabaseClient();
+    let item: LeaveRecord | undefined;
+    if (sb) {
+      const { data, error } = await sb.from('leaves').select('*').eq('leave_id', leaveId).maybeSingle();
+      if (!error && data) item = mapLeaveFromDb(data);
+    }
+    if (!item) item = store.leaves.find((l) => l.leaveId === leaveId);
     if (!item) return null;
 
     item.status = status;
@@ -546,7 +589,9 @@ export class DataService {
       item.approverEmail = approverEmail;
     }
 
-    const sb = getSupabaseClient();
+    const memIdx = store.leaves.findIndex((l) => l.leaveId === leaveId);
+    if (memIdx >= 0) store.leaves[memIdx] = item;
+
     if (sb) await execDbWrite('update-leave-status', sb.from('leaves').upsert(mapLeaveToDb(item)));
     return item;
   }
@@ -555,42 +600,40 @@ export class DataService {
   public static async getMeetings(): Promise<MeetingRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('meetings').select('*').order('scheduled_at', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapMeetingFromDb);
-        if (!seededTables.has('meetings') && store.meetings.length > 0) {
-          seededTables.add('meetings');
-          await execDbWrite('seed-meetings', sb.from('meetings').upsert(store.meetings.map(mapMeetingToDb)));
-        }
-      }
+      const { data, error } = await sb.from('meetings').select('*').order('scheduled_at', { ascending: false }).limit(250);
+      if (!error && data) return data.map(mapMeetingFromDb);
     }
     return store.meetings;
   }
 
   public static async createMeeting(meeting: MeetingRecord): Promise<void> {
-    store.meetings.unshift(meeting);
+    const idx = store.meetings.findIndex((m) => m.meetingId === meeting.meetingId);
+    if (idx >= 0) store.meetings[idx] = meeting;
+    else {
+      store.meetings.unshift(meeting);
+      if (store.meetings.length > 300) store.meetings.length = 300;
+    }
     const sb = getSupabaseClient();
     if (sb) await execDbWrite('upsert-meeting', sb.from('meetings').upsert(mapMeetingToDb(meeting)));
+  }
+
+  public static async updateMeeting(meeting: MeetingRecord): Promise<void> {
+    return this.createMeeting(meeting);
   }
 
   // ── Applicants ──
   public static async getApplicants(): Promise<ApplicantRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('applicants').select('*').order('timestamp', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapApplicantFromDb);
-        if (!seededTables.has('applicants') && store.applicants.length > 0) {
-          seededTables.add('applicants');
-          await execDbWrite('seed-applicants', sb.from('applicants').upsert(store.applicants.map(mapApplicantToDb)));
-        }
-      }
+      const { data, error } = await sb.from('applicants').select('*').order('timestamp', { ascending: false }).limit(250);
+      if (!error && data) return data.map(mapApplicantFromDb);
     }
     return store.applicants;
   }
 
   public static async createApplicant(appItem: ApplicantRecord): Promise<void> {
     store.applicants.unshift(appItem);
+    if (store.applicants.length > 300) store.applicants.length = 300;
     const sb = getSupabaseClient();
     if (sb) await execDbWrite('upsert-applicant', sb.from('applicants').upsert(mapApplicantToDb(appItem)));
   }
@@ -600,14 +643,21 @@ export class DataService {
     decision: ApplicantRecord['decision'],
     feedback: string
   ): Promise<ApplicantRecord | null> {
-    const applicants = await this.getApplicants();
-    const target = applicants.find((a) => a.appId === appId);
+    const sb = getSupabaseClient();
+    let target: ApplicantRecord | undefined;
+    if (sb) {
+      const { data, error } = await sb.from('applicants').select('*').eq('app_id', appId).maybeSingle();
+      if (!error && data) target = mapApplicantFromDb(data);
+    }
+    if (!target) target = store.applicants.find((a) => a.appId === appId);
     if (!target) return null;
 
     target.decision = decision;
     target.feedback = feedback || '';
 
-    const sb = getSupabaseClient();
+    const memIdx = store.applicants.findIndex((a) => a.appId === appId);
+    if (memIdx >= 0) store.applicants[memIdx] = target;
+
     if (sb) await execDbWrite('decide-applicant', sb.from('applicants').upsert(mapApplicantToDb(target)));
     return target;
   }
@@ -616,14 +666,8 @@ export class DataService {
   public static async getOrgs(): Promise<OrganizationRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('organizations').select('*').order('created_at', { ascending: false });
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapOrgFromDb);
-        if (!seededTables.has('organizations') && store.orgs.length > 0) {
-          seededTables.add('organizations');
-          await execDbWrite('seed-orgs', sb.from('organizations').upsert(store.orgs.map(mapOrgToDb)));
-        }
-      }
+      const { data, error } = await sb.from('organizations').select('*').order('created_at', { ascending: false }).limit(200);
+      if (!error && data) return data.map(mapOrgFromDb);
     }
     return store.orgs;
   }
@@ -638,8 +682,13 @@ export class DataService {
     orgId: string,
     patch: Partial<Pick<OrganizationRecord, 'plan' | 'status' | 'memberCount'>>
   ): Promise<OrganizationRecord | null> {
-    const orgs = await this.getOrgs();
-    const target = orgs.find((o) => o.id === orgId);
+    const sb = getSupabaseClient();
+    let target: OrganizationRecord | undefined;
+    if (sb) {
+      const { data, error } = await sb.from('organizations').select('*').eq('id', orgId).maybeSingle();
+      if (!error && data) target = mapOrgFromDb(data);
+    }
+    if (!target) target = store.orgs.find((o) => o.id === orgId);
     if (!target) return null;
 
     if (patch.plan) target.plan = patch.plan;
@@ -648,7 +697,9 @@ export class DataService {
       target.memberCount = Math.max(1, Math.round(patch.memberCount));
     }
 
-    const sb = getSupabaseClient();
+    const memIdx = store.orgs.findIndex((o) => o.id === orgId);
+    if (memIdx >= 0) store.orgs[memIdx] = target;
+
     if (sb) await execDbWrite('update-org', sb.from('organizations').upsert(mapOrgToDb(target)));
     return target;
   }

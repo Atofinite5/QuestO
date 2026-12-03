@@ -70,14 +70,15 @@ async function callOpenAiCompatible<T>(
     ? { ...bodyBase, reasoning_effort: 'low' }
     : { ...bodyBase, response_format: { type: 'json_object' } };
 
+  const cleanKey = apiKey.trim();
   let res = await fetch(endpointUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${cleanKey}`,
     },
     body: JSON.stringify(requestBody),
-    signal: AbortSignal.timeout(35000),
+    signal: AbortSignal.timeout(20000),
   });
 
   if (res.status === 400) {
@@ -85,10 +86,10 @@ async function callOpenAiCompatible<T>(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${cleanKey}`,
       },
       body: JSON.stringify(bodyBase),
-      signal: AbortSignal.timeout(35000),
+      signal: AbortSignal.timeout(20000),
     });
   }
 
@@ -255,7 +256,10 @@ export class AiService {
     }
 
     if (isValidKey(env.openAiApiKey)) {
-      const model = status.model.includes('gpt') ? status.model : 'gpt-4o-mini';
+      const model =
+        status.model.startsWith('gpt-') || (status.model.includes('gpt') && !status.model.includes('/'))
+          ? status.model
+          : 'gpt-4o-mini';
       const hit = await tryOpenAiCompatible('openai', 'https://api.openai.com/v1/chat/completions', env.openAiApiKey, model);
       if (hit) return hit;
     }
@@ -264,10 +268,13 @@ export class AiService {
       try {
         const geminiModel = status.model.includes('gemini') ? status.model : 'gemini-2.5-flash';
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': env.geminiApiKey.trim(),
+            },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: `${systemInstruction}\nRespond ONLY with valid raw JSON.` }] },
               contents: [{ role: 'user', parts: [{ text: promptText }] }],

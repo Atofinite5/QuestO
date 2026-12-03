@@ -1,20 +1,28 @@
 import express from 'express';
 import cors from 'cors';
 import { env } from './config/env.js';
-import { store, TaskRecord } from './store/memoryStore.js';
+import { MeetingRecord, store, TaskRecord } from './store/memoryStore.js';
 import { callGasGateway } from './services/gasGateway.js';
 import { AiService } from './services/aiService.js';
 import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
-import { SlackService } from './services/slackService.js';
+import { workspacesRouter } from './routes/workspaces.js';
+import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, resolveTeamMemberEmails } from './services/workspaceService.js';
+import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
+import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
 import {
-  isHostingerMailConfigured,
+  getMailProviderName,
+  getMailSenderAddress,
+  isMailConfigured,
+  isSmtpConfigured,
   renderQuestOEmailTemplate,
-  sendHostingerEmail,
+  sendEmail,
+  verifySmtpConnection,
 } from './services/mailService.js';
+import { isValidEmail, randomIdSuffix } from './utils/security.js';
 
 const app = express();
 
@@ -23,8 +31,7 @@ const allowedOrigins = Array.from(
     [
       ...env.frontendUrl.split(',').map((u) => u.trim().replace(/\/$/, '')),
       env.frontendUrl.includes('://questo.sbs') ? 'https://www.questo.sbs' : '',
-      'http://localhost:5173',
-      'http://localhost:4173',
+      ...(env.nodeEnv !== 'production' ? ['http://localhost:5173', 'http://localhost:4173'] : []),
     ].filter(Boolean)
   )
 );
@@ -37,7 +44,9 @@ app.use(
 );
 app.use('/api/webhooks/github', githubWebhookRouter);
 app.use('/webhook/github', githubWebhookRouter);
-app.use(express.json({ limit: '15mb' }));
+app.use('/api/ai/transcribe', express.json({ limit: '15mb' }));
+app.use('/api/ai/talent/parse-resume', express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 /* ─── Root & Health Service Discovery ──────────────────────── */
 app.get('/', (_req, res) => {
@@ -61,7 +70,7 @@ app.get('/health', async (_req, res) => {
     integrations: {
       supabaseConfigured: dbHealth.configured,
       supabaseConnected: dbHealth.connected,
-      supabaseNote: dbHealth.message,
+      supabaseNote: env.nodeEnv === 'production' && !dbHealth.connected ? 'Database check failed' : dbHealth.message,
       gasConfigured: Boolean(env.gasWebAppUrl),
       aiConfigured: aiStatus.isLive,
       aiProvider: aiStatus.provider,
@@ -69,9 +78,13 @@ app.get('/health', async (_req, res) => {
       audioConfigured: aiStatus.isAudioLive,
       audioProvider: aiStatus.audioProvider,
       audioModel: aiStatus.audioModel,
-      n8nConfigured: Boolean(env.n8nWebhookUrl),
+      n8nConfigured: Boolean(resolveN8nWebhookUrl()),
       githubWebhookConfigured: Boolean(env.githubWebhookSecret),
       slackConfigured: SlackService.isConfigured(),
+      mailConfigured: isMailConfigured(),
+      smtpConfigured: isSmtpConfigured(),
+      mailProvider: getMailProviderName(),
+      mailFrom: getMailSenderAddress(),
     },
     timestamp: new Date().toISOString(),
   });
@@ -105,8 +118,8 @@ app.post('/api/eods', async (req, res) => {
     sentiment,
     isHardBlocker,
   } = req.body || {};
-  if (!internEmail || !tasksCompleted) {
-    return res.status(400).json({ status: 'error', message: 'internEmail and tasksCompleted are required' });
+  if (!isValidEmail(internEmail) || typeof tasksCompleted !== 'string' || !tasksCompleted.trim()) {
+    return res.status(400).json({ status: 'error', message: 'Valid internEmail and tasksCompleted are required' });
   }
 
   const blockerText = String(blockers || '').trim();
@@ -118,7 +131,9 @@ app.post('/api/eods', async (req, res) => {
 
   const sentimentMap: Record<string, string> = {
     'High Velocity': '9/10 - High velocity momentum and strong sprint delivery',
+    'On Track': '8/10 - Solid sprint progress on active deliverables',
     'Steady Pace': '7/10 - Steady sprint progress on active deliverables',
+    Overloaded: '5/10 - High friction / overloaded, needs async technical guidance',
     Struggling: '5/10 - Experiencing friction, needs async technical guidance',
     Blocked: '4/10 - Blocked on external dependency, requires CTO triage',
   };
@@ -135,11 +150,12 @@ app.post('/api/eods', async (req, res) => {
       : ''
   }`;
 
+  const cleanInternEmail = internEmail.trim();
   const newItem = {
-    updateId: 'EOD-' + Math.floor(3100 + Math.random() * 899),
+    updateId: `EOD-${randomIdSuffix(3)}`,
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-    internEmail: String(internEmail),
-    internName: String(internName || internEmail.split('@')[0]),
+    internEmail: cleanInternEmail,
+    internName: String(internName || cleanInternEmail.split('@')[0]).trim(),
     doneYesterday: formattedDone,
     plannedToday: String(tomorrowPlan || ''),
     blockers: resolvedBlockers,
@@ -152,6 +168,7 @@ app.post('/api/eods', async (req, res) => {
   };
 
   await DataService.createEod(newItem, Boolean(replaceExisting));
+  const verification = await WorkVerificationService.verifyStandup(newItem);
 
   if (hasBlocker) {
     void SlackService.notifyOperationalEvent({
@@ -167,6 +184,7 @@ app.post('/api/eods', async (req, res) => {
     status: 'success',
     result: {
       ...newItem,
+      verification,
       suggestedAdvice: hasBlocker
         ? 'CTO intervention recommended: Unblock dependency or allocate infra quota.'
         : 'Maintain current velocity and milestone pacing.',
@@ -198,10 +216,26 @@ app.get('/api/tasks', async (_req, res) => {
 });
 
 app.post('/api/tasks', async (req, res) => {
-  const task = req.body as TaskRecord;
-  if (!task?.taskId || !task?.title) {
+  const raw = req.body || {};
+  if (!raw?.taskId || !raw?.title) {
     return res.status(400).json({ status: 'error', message: 'taskId and title are required' });
   }
+  const task: TaskRecord = {
+    taskId: String(raw.taskId).trim(),
+    title: String(raw.title).trim(),
+    description: String(raw.description || ''),
+    assignee: String(raw.assignee || 'Unassigned').trim(),
+    assigneeEmail: String(raw.assigneeEmail || '').trim(),
+    priority: raw.priority || 'P2 - Medium',
+    status: VALID_TASK_STATUSES.includes(raw.status) ? raw.status : 'Backlog',
+    xpBounty: Number.isFinite(Number(raw.xpBounty)) ? Math.max(0, Number(raw.xpBounty)) : 30,
+    createdAt: String(raw.createdAt || new Date().toISOString().replace('T', ' ').substring(0, 19)),
+    deadline: String(raw.deadline || ''),
+    completedAt: raw.completedAt ? String(raw.completedAt) : undefined,
+    blockerDetails: raw.blockerDetails ? String(raw.blockerDetails) : undefined,
+    repo: raw.repo ? String(raw.repo).trim() : undefined,
+    tags: Array.isArray(raw.tags) ? raw.tags.map((t: unknown) => String(t)).slice(0, 12) : [],
+  };
   await DataService.upsertTask(task);
   if (task.priority === 'P0 - Blocker') {
     void SlackService.notifyOperationalEvent({
@@ -220,9 +254,31 @@ app.post('/api/tasks/batch', async (req, res) => {
   if (incoming.length === 0) {
     return res.status(400).json({ status: 'error', message: 'tasks array is required' });
   }
-  await DataService.upsertTasksBatch(incoming);
+  if (incoming.length > 100) {
+    return res.status(400).json({ status: 'error', message: 'Batch limit exceeded (max 100 tasks per request)' });
+  }
+  const normalized: TaskRecord[] = incoming
+    .filter((t) => t?.taskId && t?.title)
+    .map((raw) => ({
+      taskId: String(raw.taskId).trim(),
+      title: String(raw.title).trim(),
+      description: String(raw.description || ''),
+      assignee: String(raw.assignee || 'Unassigned').trim(),
+      assigneeEmail: String(raw.assigneeEmail || '').trim(),
+      priority: raw.priority || 'P2 - Medium',
+      status: VALID_TASK_STATUSES.includes(raw.status) ? raw.status : 'Backlog',
+      xpBounty: Number.isFinite(Number(raw.xpBounty)) ? Math.max(0, Number(raw.xpBounty)) : 30,
+      createdAt: String(raw.createdAt || new Date().toISOString().replace('T', ' ').substring(0, 19)),
+      deadline: String(raw.deadline || ''),
+      tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)).slice(0, 12) : [],
+      ...(raw.repo ? { repo: String(raw.repo).trim() } : {}),
+    }));
+  if (normalized.length === 0) {
+    return res.status(400).json({ status: 'error', message: 'Each task requires taskId and title' });
+  }
+  await DataService.upsertTasksBatch(normalized);
   const tasks = await DataService.getTasks();
-  res.status(201).json({ status: 'success', count: incoming.length, tasks });
+  res.status(201).json({ status: 'success', count: normalized.length, tasks });
 });
 
 const VALID_TASK_STATUSES: TaskRecord['status'][] = ['Backlog', 'In Progress', 'Ready', 'In Review', 'Done'];
@@ -251,6 +307,10 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   if (!result.task) {
     return res.status(404).json({ status: 'error', message: 'Task not found' });
   }
+  const verification =
+    status === 'In Review' || status === 'Done'
+      ? (await WorkVerificationService.verifyTask(result.task)).verification
+      : undefined;
   if (status === 'Done') {
     void SlackService.notifyOperationalEvent({
       type: 'TASK_COMPLETED',
@@ -260,7 +320,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
       xpAwarded: result.xpAwarded,
     });
   }
-  res.json({ status: 'success', ...result });
+  res.json({ status: 'success', ...result, ...(verification ? { verification } : {}) });
 });
 
 /* ─── Team ─────────────────────────────────────────────────── */
@@ -276,19 +336,35 @@ app.get('/api/leaves', async (_req, res) => {
 });
 
 app.post('/api/leaves', async (req, res) => {
-  const leave = req.body;
-  if (!leave?.leaveId || !leave?.employeeEmail) {
-    return res.status(400).json({ status: 'error', message: 'leaveId and employeeEmail are required' });
+  const raw = req.body || {};
+  if (!raw?.leaveId || !isValidEmail(raw?.employeeEmail)) {
+    return res.status(400).json({ status: 'error', message: 'leaveId and valid employeeEmail are required' });
   }
+  const leave = {
+    leaveId: String(raw.leaveId).trim(),
+    employeeEmail: String(raw.employeeEmail).trim(),
+    employeeName: String(raw.employeeName || String(raw.employeeEmail).split('@')[0]).trim(),
+    leaveType: String(raw.leaveType || 'PTO').trim(),
+    startDate: String(raw.startDate || '').trim(),
+    endDate: String(raw.endDate || '').trim(),
+    daysCount: Math.max(1, Number(raw.daysCount || 1) || 1),
+    reason: String(raw.reason || '').trim(),
+    status: (VALID_LEAVE_STATUSES.includes(raw.status) ? raw.status : 'Pending') as 'Pending' | 'Approved' | 'Rejected',
+    streakProtected: Boolean(raw.streakProtected),
+    tasksRescheduled: Number(raw.tasksRescheduled || 0) || 0,
+    submittedAt: String(raw.submittedAt || new Date().toISOString().replace('T', ' ').substring(0, 19)),
+    ...(typeof raw.documentName === 'string' ? { documentName: raw.documentName.slice(0, 160) } : {}),
+    ...(typeof raw.documentUrl === 'string' && raw.documentUrl.length <= 3_000_000 ? { documentUrl: raw.documentUrl } : {}),
+  };
   await DataService.createLeave(leave);
   void SlackService.notifyOperationalEvent({
     type: 'LEAVE_REQUESTED',
-    leaveId: String(leave.leaveId),
-    employeeName: String(leave.employeeName || leave.employeeEmail),
-    leaveType: String(leave.leaveType || 'PTO'),
-    startDate: String(leave.startDate || ''),
-    endDate: String(leave.endDate || ''),
-    daysCount: Number(leave.daysCount || 1),
+    leaveId: leave.leaveId,
+    employeeName: leave.employeeName,
+    leaveType: leave.leaveType,
+    startDate: leave.startDate,
+    endDate: leave.endDate,
+    daysCount: leave.daysCount,
   });
   res.status(201).json({ status: 'success', leave });
 });
@@ -316,34 +392,34 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
   res.json({ status: 'success', leave: item });
 });
 
-const EXECUTIVE_HIERARCHY_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+const EXECUTIVE_HIERARCHY_ROLES = HIERARCHY_ROLES;
 
-const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string }> = [
-  { name: 'Admin Root', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
-  { name: 'Aarav Mehta', email: 'ceo@questo.app', role: 'CEO' },
-  { name: 'Arjun CTO', email: 'cto@questo.app', role: 'CTO' },
-  { name: 'Bhargav (CTO Mail)', email: 'bhargav@questo.sbs', role: 'CTO' },
-  { name: 'Vikram Singh', email: 'lead@questo.app', role: 'TEAM_LEAD' },
-  { name: 'Priya Nair', email: 'engineer@questo.app', role: 'ENGINEER' },
-  { name: 'Rohan Das', email: 'intern@questo.app', role: 'INTERN' },
-];
-
-async function getWorkspaceDirectory(): Promise<Array<{ name: string; email: string; role: string }>> {
-  const team = await DataService.getTeam();
+async function getWorkspaceDirectory(workspaceId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
   const byEmail = new Map<string, { name: string; email: string; role: string }>();
 
-  for (const dev of DEV_WORKSPACE_DIRECTORY) {
-    byEmail.set(dev.email.toLowerCase(), { ...dev });
-  }
-  for (const member of team) {
-    const email = String(member.email || '').trim();
-    if (!email) continue;
-    byEmail.set(email.toLowerCase(), {
-      name: member.name || email.split('@')[0],
-      email,
-      role: String(member.role || 'ENGINEER').toUpperCase(),
+  for (const wsMember of getAllWorkspaceDirectoryEntries(workspaceId)) {
+    byEmail.set(wsMember.email.toLowerCase(), {
+      name: wsMember.name,
+      email: wsMember.email,
+      role: String(wsMember.role || 'DEVELOPER').toUpperCase(),
     });
   }
+
+  if (!workspaceId) {
+    const team = await DataService.getTeam();
+    for (const member of team) {
+      const email = String(member.email || '').trim();
+      if (!email) continue;
+      if (!byEmail.has(email.toLowerCase())) {
+        byEmail.set(email.toLowerCase(), {
+          name: member.name || email.split('@')[0],
+          email,
+          role: String(member.role || 'DEVELOPER').toUpperCase(),
+        });
+      }
+    }
+  }
+
   return Array.from(byEmail.values());
 }
 
@@ -353,21 +429,22 @@ app.get('/api/meetings', async (_req, res) => {
   res.json({ status: 'success', meetings });
 });
 
-app.get('/api/meetings/policy', async (_req, res) => {
-  const directory = await getWorkspaceDirectory();
+app.get('/api/meetings/policy', async (req, res) => {
+  const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : undefined;
+  const directory = await getWorkspaceDirectory(workspaceId || undefined);
   res.json({ status: 'success', policy: store.meetingPolicy, directory });
 });
 
 app.patch('/api/meetings/policy', async (req, res) => {
-  const { allowMemberMeetings, actorEmail } = req.body || {};
+  const { allowMemberMeetings, actorEmail, workspaceId } = req.body || {};
   const cleanActor = String(actorEmail || '').trim().toLowerCase();
-  const directory = await getWorkspaceDirectory();
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
   const actor = directory.find((u) => u.email.toLowerCase() === cleanActor);
 
   if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
     return res.status(403).json({
       status: 'error',
-      message: 'Only CTO or Executive Leadership (CTO / CEO / Super Admin) can change meeting policy.',
+      message: 'Only Executive Hierarchy Leadership (CEO, CTO, CMO, CBO, HR) can change meeting policy.',
     });
   }
 
@@ -386,7 +463,7 @@ app.post('/api/meetings', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
 
-  const directory = await getWorkspaceDirectory();
+  const directory = await getWorkspaceDirectory(meeting.workspaceId ? String(meeting.workspaceId) : undefined);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
   const organizer = dirMap.get(organizerEmail);
@@ -407,14 +484,23 @@ app.post('/api/meetings', async (req, res) => {
   }
 
   const rawAttendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const requestedTeams: string[] = Array.isArray(meeting.targetTeams) ? meeting.targetTeams.map(String) : [];
+  const teamResolution = requestedTeams.length > 0
+    ? resolveTeamMemberEmails(meeting.workspaceId ? String(meeting.workspaceId) : undefined, requestedTeams)
+    : { emails: [], teamLabels: [] };
+
   const cleanAttendees = Array.from(
-    new Set(rawAttendees.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
+    new Set(
+      [...rawAttendees, ...teamResolution.emails]
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => Boolean(e) && e !== organizerEmail)
+    )
   );
 
   if (cleanAttendees.length === 0) {
     return res.status(400).json({
       status: 'error',
-      message: 'Please select at least one existing platform member to invite.',
+      message: 'Please select at least one team or platform member to invite.',
     });
   }
 
@@ -439,18 +525,50 @@ app.post('/api/meetings', async (req, res) => {
     }
   }
 
+  const safeAgenda = Array.isArray(meeting.agenda) ? meeting.agenda.map((a: unknown) => String(a)) : [];
+  const safeDuration = Math.max(5, Number(meeting.duration || 30) || 30);
+  const safeMeetingId = String(meeting.meetingId).replace(/[^A-Za-z0-9_.-]/g, '') || `MTG-${randomIdSuffix(2)}`;
   const canonicalAttendees = cleanAttendees.map((e) => dirMap.get(e)!.email);
-  const provisioned = await provisionRealMeetingRoom({
-    meetingId: String(meeting.meetingId),
-    title: String(meeting.title),
-    attendees: canonicalAttendees,
-    scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
-    duration: Number(meeting.duration || 30),
-    agenda: Array.isArray(meeting.agenda) ? meeting.agenda : [],
-  });
+  let provisioned;
+  try {
+    provisioned = await provisionRealMeetingRoom({
+      meetingId: safeMeetingId,
+      title: String(meeting.title).trim(),
+      attendees: canonicalAttendees,
+      scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
+      duration: safeDuration,
+      agenda: safeAgenda,
+      preferredProvider: meeting.preferredProvider,
+      customMeetLink: meeting.customMeetLink,
+    });
+  } catch (err) {
+    const code = typeof (err as any)?.statusCode === 'number' ? (err as any).statusCode : 502;
+    return res.status(code).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Failed to provision meeting room.',
+    });
+  }
 
-  const savedMeeting = {
-    ...meeting,
+  const validMeetingTypes: MeetingRecord['type'][] = [
+    '1-on-1 Mentorship',
+    'Sprint Planning',
+    'Blocker Triage',
+    'Executive Review',
+  ];
+  const resolvedType: MeetingRecord['type'] = validMeetingTypes.includes(meeting.type)
+    ? meeting.type
+    : '1-on-1 Mentorship';
+  const resolvedMeetingStatus: MeetingRecord['status'] =
+    meeting.status === 'Completed' ? 'Completed' : 'Scheduled';
+
+  const savedMeeting: MeetingRecord = {
+    meetingId: safeMeetingId,
+    title: String(meeting.title).trim(),
+    scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
+    duration: safeDuration,
+    type: resolvedType,
+    agenda: safeAgenda,
+    status: resolvedMeetingStatus,
     attendees: canonicalAttendees,
     createdBy: organizer.email,
     meetLink: provisioned.meetLink,
@@ -467,7 +585,16 @@ app.post('/api/meetings', async (req, res) => {
   });
 
   let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } | undefined;
-  if (req.body?.sendEmailInvites !== false && isHostingerMailConfigured()) {
+  if (req.body?.sendEmailInvites !== false && isMailConfigured()) {
+    const teamLabel = teamResolution.teamLabels.length > 0 ? teamResolution.teamLabels.join(', ') : undefined;
+    const providerLabel =
+      provisioned.provider === 'msteams'
+        ? 'Microsoft Teams'
+        : provisioned.provider === 'google-meet'
+        ? 'Google Meet'
+        : provisioned.provider === 'custom'
+        ? 'Custom Meeting Room'
+        : 'Questo Video';
     const rendered = renderQuestOEmailTemplate('meeting_invite', {
       meetingTitle: savedMeeting.title,
       scheduledAt: savedMeeting.scheduledAt,
@@ -477,13 +604,16 @@ app.post('/api/meetings', async (req, res) => {
       organizerName: organizer.name,
       organizerEmail: organizer.email,
       isExecutiveOrganizer: isExecutive,
+      teamLabel,
+      providerLabel,
     });
-    const sent = await sendHostingerEmail({
+    const sent = await sendEmail({
       to: canonicalAttendees,
+      replyTo: isExecutive ? undefined : organizer.email,
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
-      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via QuestO`,
+      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via Questo`,
     });
     emailResult = {
       sent: sent.sent,
@@ -497,20 +627,21 @@ app.post('/api/meetings', async (req, res) => {
     status: 'success',
     meeting: savedMeeting,
     provider: provisioned.provider,
+    teamsInvited: teamResolution.teamLabels,
     calendarEventUrl: provisioned.calendarEventUrl,
     emailInvites: emailResult,
   });
 });
 
 app.post('/api/meetings/:id/invite', async (req, res) => {
-  const { recipientEmail, actorEmail } = req.body || {};
+  const { recipientEmail, actorEmail, workspaceId } = req.body || {};
   const meetings = await DataService.getMeetings();
   const targetMeeting = meetings.find((m) => m.meetingId === req.params.id);
   if (!targetMeeting) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
 
-  const directory = await getWorkspaceDirectory();
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
 
@@ -547,15 +678,16 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
 
   if (!targetMeeting.attendees.some((e) => e.toLowerCase() === recipient.email.toLowerCase())) {
     targetMeeting.attendees.push(recipient.email);
+    await DataService.updateMeeting(targetMeeting);
   }
 
   let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } = {
     sent: false,
     to: [recipient.email],
-    error: 'Hostinger Mail API is not configured.',
+    error: 'Email provider (SMTP) is not configured.',
   };
 
-  if (isHostingerMailConfigured()) {
+  if (isMailConfigured()) {
     const rendered = renderQuestOEmailTemplate('meeting_invite', {
       meetingTitle: targetMeeting.title,
       scheduledAt: targetMeeting.scheduledAt,
@@ -566,8 +698,9 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
       organizerEmail: actor.email,
       isExecutiveOrganizer: isExecutive,
     });
-    const sent = await sendHostingerEmail({
+    const sent = await sendEmail({
       to: [recipient.email],
+      replyTo: isExecutive ? undefined : actor.email,
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
@@ -588,22 +721,29 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   });
 });
 
-/* ─── Direct Member / Intern Invite Pipeline (Hostinger Mail) ─ */
+/* ─── Direct Member / Intern Invite Pipeline (SMTP / Mail) ──── */
 app.post('/api/mail/invite', async (req, res) => {
-  const { name, email, role, department, title, customNote, enrollInTeam } = req.body || {};
+  const { name, email, role, department, title, customNote, enrollInTeam, actorEmail, workspaceId } = req.body || {};
   const cleanEmail = String(email || '').trim();
-  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
-  if (!cleanEmail || !cleanEmail.includes('@')) {
+  if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
   }
+  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
 
-  const normalizedRole = (String(role || 'INTERN').toUpperCase() || 'INTERN') as
-    | 'CEO'
-    | 'CTO'
-    | 'TEAM_LEAD'
-    | 'ENGINEER'
-    | 'INTERN'
-    | 'TRIAL_CANDIDATE';
+  if (actorEmail) {
+    const dir = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
+    const actor = dir.find((u) => u.email.toLowerCase() === String(actorEmail).trim().toLowerCase());
+    if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Only hierarchy leadership (CEO, CTO, CMO, CBO, HR) can send workspace invites.',
+      });
+    }
+  }
+
+  const requestedRole = String(role || 'DEVELOPER').toUpperCase();
+  const ALLOWED_INVITE_ROLES = new Set(['DEVELOPER', 'MARKETER', 'OTHER', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+  const normalizedRole = ALLOWED_INVITE_ROLES.has(requestedRole) ? requestedRole : 'DEVELOPER';
 
   const initials =
     cleanName
@@ -619,9 +759,9 @@ app.post('/api/mail/invite', async (req, res) => {
       email: cleanEmail,
       name: cleanName,
       role: normalizedRole,
-      title: String(title || '').trim() || (normalizedRole === 'INTERN' ? 'Engineering Intern' : normalizedRole.replace('_', ' ')),
+      title: String(title || '').trim() || normalizedRole.replace('_', ' '),
       department: String(department || 'Engineering').trim(),
-      reportsTo: 'lead@questo.app',
+      reportsTo: String(actorEmail || ''),
       totalXp: 0,
       level: 1,
       streakDays: 0,
@@ -644,7 +784,7 @@ app.post('/api/mail/invite', async (req, res) => {
     customNote: String(customNote || '').trim(),
   });
 
-  const mailResult = await sendHostingerEmail({
+  const mailResult = await sendEmail({
     to: [cleanEmail],
     subject: rendered.subject,
     text: rendered.text,
@@ -662,6 +802,7 @@ app.post('/api/mail/invite', async (req, res) => {
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       severity: 'info',
     });
+    if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
   }
 
   return res.status(201).json({
@@ -681,8 +822,9 @@ app.get('/api/meetings/:id/ics', async (req, res) => {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
   const ics = buildMeetingIcs(target);
+  const safeFilename = String(target.meetingId || 'meeting').replace(/[^A-Za-z0-9_.-]/g, '') || 'meeting';
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${target.meetingId}.ics"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}.ics"`);
   return res.send(ics);
 });
 
@@ -701,7 +843,7 @@ app.post('/api/applicants', async (req, res) => {
     ? appItem.decision
     : ('Application Received' as const);
   const newApp = {
-    appId: appItem.appId || 'APP-' + Math.floor(1004 + Math.random() * 8000),
+    appId: appItem.appId ? String(appItem.appId).trim() : `APP-${randomIdSuffix(3)}`,
     name: String(appItem.name).trim(),
     email: String(appItem.email || '').trim(),
     role: String(appItem.role || 'Software Engineering Intern').trim(),
@@ -734,7 +876,7 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Applicant not found' });
   }
-  if (decision === 'Selected' && target.email) {
+  if ((decision === 'Selected' || decision === 'Offer Extended') && target.email) {
     const team = await DataService.getTeam();
     const existingMember = team.find((m) => m.email.toLowerCase() === target.email.toLowerCase());
     if (existingMember && existingMember.role === 'TRIAL_CANDIDATE') {
@@ -744,14 +886,14 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
         title: target.role || existingMember.title,
       });
     }
-    if (isHostingerMailConfigured()) {
+    if (isMailConfigured()) {
       const offerTpl = renderQuestOEmailTemplate('offer_invite', {
         name: target.name,
         email: target.email,
         role: target.role,
         customNote: feedback,
       });
-      sendHostingerEmail({
+      sendEmail({
         to: [target.email],
         subject: offerTpl.subject,
         text: offerTpl.text,
@@ -783,7 +925,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   const now = new Date();
   const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
   const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
-  const suffix = String(target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4) || Math.floor(100 + Math.random() * 900));
+  const suffix = `${target.appId.replace(/[^A-Z0-9]/gi, '').slice(-4)}${randomIdSuffix(1)}`;
 
   const trialTasks: TaskRecord[] = [
     {
@@ -829,7 +971,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
     role: 'TRIAL_CANDIDATE',
     title: `${target.role} (3-Day Trial)`,
     department: 'Talent Trial',
-    reportsTo: 'lead@questo.app',
+    reportsTo: '',
     totalXp: 0,
     level: 1,
     streakDays: 0,
@@ -847,7 +989,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
 
   let emailStatus: { sent: boolean; from?: string; error?: string } | undefined;
-  if (target.email && isHostingerMailConfigured()) {
+  if (target.email && isMailConfigured()) {
     const trialTpl = renderQuestOEmailTemplate('trial_invite', {
       name: target.name,
       email: target.email,
@@ -859,7 +1001,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
         deadline: t.deadline,
       })),
     });
-    const sent = await sendHostingerEmail({
+    const sent = await sendEmail({
       to: [target.email],
       subject: trialTpl.subject,
       text: trialTpl.text,
@@ -947,7 +1089,7 @@ app.post('/api/orgs', async (req, res) => {
   };
   await DataService.createOrg(newOrg);
   pushRuntimeAudit({
-    actor: 'super-admin@questo.app',
+    actor: String(req.body?.actorEmail || 'system'),
     category: 'TENANT',
     severity: 'INFO',
     action: 'TENANT_PROVISIONED',
@@ -971,6 +1113,12 @@ app.patch('/api/orgs/:id', async (req, res) => {
   if (status !== undefined && !allowedStatuses.includes(status)) {
     return res.status(400).json({ status: 'error', message: 'Invalid tenant status' });
   }
+  if (memberCount !== undefined) {
+    const parsedCount = Number(memberCount);
+    if (!Number.isFinite(parsedCount) || parsedCount < 1) {
+      return res.status(400).json({ status: 'error', message: 'memberCount must be a positive number' });
+    }
+  }
 
   const updated = await DataService.updateOrg(id, {
     ...(plan !== undefined ? { plan } : {}),
@@ -982,7 +1130,7 @@ app.patch('/api/orgs/:id', async (req, res) => {
   }
 
   pushRuntimeAudit({
-    actor: 'super-admin@questo.app',
+    actor: String(req.body?.actorEmail || 'system'),
     category: status === 'SUSPENDED' ? 'SECURITY' : 'TENANT',
     severity: status === 'SUSPENDED' ? 'WARN' : 'INFO',
     action: plan ? 'TENANT_PLAN_UPDATED' : 'TENANT_STATUS_UPDATED',
@@ -1134,7 +1282,7 @@ app.get('/api/platform/audit', async (_req, res) => {
       category: 'HIRING' as const,
       severity: 'INFO' as const,
       action:
-        a.decision === 'Selected'
+        a.decision === 'Selected' || a.decision === 'Offer Extended'
           ? 'OFFER_EXTENDED'
           : a.decision === 'Rejected'
           ? 'CANDIDATE_ARCHIVED'
@@ -1177,6 +1325,9 @@ app.use('/api/github', githubApiRouter);
 /* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
 app.use('/api/integrations', integrationsRouter);
 
+/* ─── Multi-Tenant Workspace & Invite Infrastructure ───────── */
+app.use('/api', workspacesRouter);
+
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
   const { name, email, channelHint } = req.body || {};
@@ -1203,7 +1354,46 @@ app.post('/api/slack/test', async (_req, res) => {
     '✅ QuestO Slack Integration Active',
     'Test alert triggered from QuestO Settings & Cloud Gateway.'
   );
-  res.json({ status: slack.sent ? 'success' : 'unconfigured', slack });
+  res.status(slack.sent ? 200 : 503).json({ status: slack.sent ? 'success' : 'unconfigured', slack });
+});
+
+app.post('/api/mail/test', async (req, res) => {
+  const to = String(req.body?.to || '').trim();
+  if (to) {
+    if (!isValidEmail(to)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid recipient email address.' });
+    }
+    const result = await sendEmail({
+      to: [to],
+      subject: 'QuestO SMTP Email Integration Active',
+      text: 'This is a test email from your QuestO backend confirming that SMTP email delivery is working.',
+      html: '<p>This is a test email from your <strong>QuestO</strong> backend confirming that SMTP email delivery is working.</p>',
+    });
+    return res.status(result.sent ? 200 : 502).json({
+      status: result.sent ? 'success' : 'error',
+      mail: {
+        sent: result.sent,
+        provider: result.provider || getMailProviderName(),
+        from: result.from,
+        to: result.to,
+        messageId: result.messageId,
+        reason: result.error,
+      },
+    });
+  }
+
+  const check = await verifySmtpConnection();
+  return res.status(check.ok ? 200 : 503).json({
+    status: check.ok ? 'success' : 'unconfigured',
+    mail: {
+      verified: check.ok,
+      provider: getMailProviderName(),
+      host: check.host,
+      port: check.port,
+      from: check.from,
+      reason: check.error,
+    },
+  });
 });
 
 /* ─── Secure GAS Proxy Endpoint ────────────────────────────── */
@@ -1227,6 +1417,15 @@ app.post('/api/gas/proxy', async (req, res) => {
       message: err instanceof Error ? err.message : 'GAS gateway request failed',
     });
   }
+});
+
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[backend] Unhandled route error:', err);
+  if (res.headersSent) return;
+  res.status(500).json({
+    status: 'error',
+    message: env.nodeEnv === 'production' ? 'Internal server error' : err instanceof Error ? err.message : 'Internal server error',
+  });
 });
 
 app.listen(env.port, env.host, async () => {

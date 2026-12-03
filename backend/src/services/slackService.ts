@@ -1,4 +1,12 @@
 import { env } from '../config/env.js';
+import { store } from '../store/memoryStore.js';
+export function resolveN8nWebhookUrl(): string {
+  const dyn = store.integrationSecrets.n8n?.accessToken;
+  if (dyn && /^https?:\/\//i.test(dyn)) return dyn;
+  const conn = store.integrations.find((c) => c.id === 'n8n' && c.enabled)?.target;
+  if (conn && /^https?:\/\//i.test(conn)) return conn;
+  return env.n8nWebhookUrl || '';
+}
 
 export interface SlackSendResult {
   sent: boolean;
@@ -44,17 +52,23 @@ function truncate(value: string, max = 180): string {
 }
 
 function forwardToN8n(source: string, payload: Record<string, unknown>): void {
-  if (!env.n8nWebhookUrl) return;
-  fetch(env.n8nWebhookUrl, {
+  const n8nUrl = resolveN8nWebhookUrl();
+  if (!n8nUrl) return;
+  fetch(n8nUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source, timestamp: new Date().toISOString(), ...payload }),
+    signal: AbortSignal.timeout(8000),
   }).catch(() => {});
+}
+
+function getSlackBotToken(): string {
+  return store.integrationSecrets.slack?.accessToken || env.slackBotToken || '';
 }
 
 export const SlackService = {
   isConfigured(): boolean {
-    return Boolean(env.slackWebhookUrl || (env.slackBotToken && env.slackChannel));
+    return Boolean(env.slackWebhookUrl || (getSlackBotToken() && env.slackChannel));
   },
 
   async sendMessage(text: string, blocks?: unknown[]): Promise<SlackSendResult> {
@@ -64,6 +78,7 @@ export const SlackService = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(blocks ? { text, blocks } : { text }),
+          signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) {
           const body = await res.text().catch(() => '');
@@ -75,19 +90,21 @@ export const SlackService = {
       }
     }
 
-    if (env.slackBotToken && env.slackChannel) {
+    const botToken = getSlackBotToken();
+    if (botToken && env.slackChannel) {
       try {
         const res = await fetch('https://slack.com/api/chat.postMessage', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            Authorization: `Bearer ${env.slackBotToken}`,
+            Authorization: `Bearer ${botToken}`,
           },
           body: JSON.stringify({
             channel: env.slackChannel,
             text,
             ...(blocks ? { blocks } : {}),
           }),
+          signal: AbortSignal.timeout(8000),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {

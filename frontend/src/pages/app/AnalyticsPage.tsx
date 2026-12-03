@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, ShieldCheck, Sparkles, Flame, Users, RefreshCw,
   Video, Award, Activity, Zap, Download, TrendingUp, Layers, CheckCircle2, GitPullRequest
 } from 'lucide-react';
-import { ApiService, GitHubMetricsResponse, IntegrationsOverviewResponse, InternEodItem } from '../../services/api';
+import { ApiService, GitHubMetricsResponse, InternEodItem } from '../../services/api';
 import { TaskItem, TeamMember } from '../../types';
 
 interface MemberDeepDive {
@@ -67,41 +67,38 @@ export const AnalyticsPage: React.FC = () => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [eods, setEods] = useState<InternEodItem[]>([]);
   const [githubMetrics, setGithubMetrics] = useState<GitHubMetricsResponse | null>(null);
-  const [integrationsOverview, setIntegrationsOverview] = useState<IntegrationsOverviewResponse | null>(null);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [praiseSent, setPraiseSent] = useState<string | null>(null);
   const [exported, setExported] = useState(false);
 
   const loadAnalytics = async () => {
-    const [tm, tk, ed, gh, intg] = await Promise.all([
+    const [tm, tk, ed, gh] = await Promise.all([
       ApiService.getTeam(),
       ApiService.getTasks(),
       ApiService.getRecentEods(),
       ApiService.getGitHubMetrics(),
-      ApiService.getIntegrations(),
     ]);
     setTeam(tm);
     setTasks(tk);
     setEods(ed);
     setGithubMetrics(gh);
-    setIntegrationsOverview(intg);
   };
 
   useEffect(() => {
     loadAnalytics();
   }, []);
 
-  const scopedTasks = tasks.filter((t) => {
+  const scopedTasks = useMemo(() => tasks.filter((t) => {
     if (scope === 'active') return t.status !== 'Done';
     if (scope === 'priority') return t.priority === 'P0 - Blocker' || t.priority === 'P1 - High';
     return true;
-  });
+  }), [tasks, scope]);
 
-  const membersData: MemberDeepDive[] = team.map((m) => {
+  const membersData: MemberDeepDive[] = useMemo(() => team.map((m) => {
     const memberTasks = scopedTasks.filter(
       (t) =>
-        t.assigneeEmail.toLowerCase() === m.email.toLowerCase() ||
-        t.assignee.toLowerCase() === m.name.toLowerCase()
+        (t.assigneeEmail || '').toLowerCase() === m.email.toLowerCase() ||
+        (t.assignee || '').toLowerCase() === m.name.toLowerCase()
     );
     const doneTasks = memberTasks.filter((t) => t.status === 'Done').length;
     const openTasks = memberTasks.filter((t) => t.status !== 'Done').length;
@@ -111,7 +108,7 @@ export const AnalyticsPage: React.FC = () => {
     const inReviewTasks = memberTasks.filter((t) => t.status === 'In Review').length;
     const inProgressTasks = memberTasks.filter((t) => t.status === 'In Progress').length;
 
-    const memberEods = eods.filter((e) => e.internEmail.toLowerCase() === m.email.toLowerCase());
+    const memberEods = eods.filter((e) => (e.internEmail || '').toLowerCase() === m.email.toLowerCase());
     const openStandupBlocker = memberEods.find(
       (e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')
     );
@@ -153,13 +150,15 @@ export const AnalyticsPage: React.FC = () => {
       aiFeedback: feedback,
       recentBlocker,
     };
-  });
+  }), [team, scopedTasks, eods]);
 
-  const selectedMember =
-    membersData.find((m) => m.email === selectedEmail) || membersData[0] || null;
+  const selectedMember = useMemo(
+    () => membersData.find((m) => m.email === selectedEmail) || membersData[0] || null,
+    [membersData, selectedEmail]
+  );
 
   // Stage metrics
-  const stageStats = STAGE_CONFIG.map((cfg) => {
+  const stageStats = useMemo(() => STAGE_CONFIG.map((cfg) => {
     const items = scopedTasks.filter((t) => t.status === cfg.key);
     const blockedInStage = items.filter((t) => Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker').length;
     const xpSum = items.reduce((s, t) => s + (t.xpBounty || 0), 0);
@@ -169,52 +168,66 @@ export const AnalyticsPage: React.FC = () => {
       blockedCount: blockedInStage,
       xp: xpSum,
     };
-  });
+  }), [scopedTasks]);
 
   const totalScopedTasks = scopedTasks.length;
-  const totalScopedXp = stageStats.reduce((s, st) => s + st.xp, 0);
+  const totalScopedXp = useMemo(() => stageStats.reduce((s, st) => s + st.xp, 0), [stageStats]);
   const maxStageVal = Math.max(
     1,
     ...stageStats.map((st) => (stageMetric === 'count' ? st.count : st.xp))
   );
 
   // Priority Donut metrics
-  const priorityStats = PRIORITY_CONFIG.map((cfg) => {
+  const priorityStats = useMemo(() => PRIORITY_CONFIG.map((cfg) => {
     const count = scopedTasks.filter((t) => t.priority === cfg.key).length;
     return { ...cfg, count };
-  });
+  }), [scopedTasks]);
   const donutRadius = 44;
   const donutCircumference = 2 * Math.PI * donutRadius;
   let runningOffset = 0;
 
   // Workload bar scaling across engineers with tasks (or top team members)
-  const workloadRows = [...membersData].sort(
-    (a, b) => b.workloadTasks + b.completedTasks - (a.workloadTasks + a.completedTasks)
+  const workloadRows = useMemo(
+    () =>
+      [...membersData].sort(
+        (a, b) => b.workloadTasks + b.completedTasks - (a.workloadTasks + a.completedTasks)
+      ),
+    [membersData]
   );
   const maxWorkloadBar = Math.max(
     1,
     ...workloadRows.map((m) => m.workloadTasks + m.completedTasks)
   );
 
-  const totalDone = scopedTasks.filter((t) => t.status === 'Done').length;
-  const completionPct = totalScopedTasks > 0 ? Math.round((totalDone / totalScopedTasks) * 100) : 0;
-  const totalBlockers =
-    eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length +
-    scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
-  const totalOrgXp = membersData.reduce((s, m) => s + m.xpTotal, 0);
-  const avgReliability =
-    membersData.length > 0
-      ? Math.round(membersData.reduce((s, m) => s + m.reliabilityScore, 0) / membersData.length)
-      : 0;
-  const avgSentiment =
-    eods.length > 0
-      ? (
-          eods.reduce((sum, e) => {
-            const match = (e.sentimentHealth || '').match(/(\d+(?:\.\d+)?)\s*\/\s*10/);
-            return sum + (match ? Number(match[1]) : 8);
-          }, 0) / eods.length
-        ).toFixed(1)
-      : '0.0';
+  const { totalDone, completionPct, totalBlockers, totalOrgXp, avgReliability, avgSentiment } = useMemo(() => {
+    const done = scopedTasks.filter((t) => t.status === 'Done').length;
+    const pct = totalScopedTasks > 0 ? Math.round((done / totalScopedTasks) * 100) : 0;
+    const blockers =
+      eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length +
+      scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
+    const orgXp = membersData.reduce((s, m) => s + m.xpTotal, 0);
+    const reliability =
+      membersData.length > 0
+        ? Math.round(membersData.reduce((s, m) => s + m.reliabilityScore, 0) / membersData.length)
+        : 0;
+    const sentiment =
+      eods.length > 0
+        ? (
+            eods.reduce((sum, e) => {
+              const match = (e.sentimentHealth || '').match(/(\d+(?:\.\d+)?)\s*\/\s*10/);
+              return sum + (match ? Number(match[1]) : 8);
+            }, 0) / eods.length
+          ).toFixed(1)
+        : '0.0';
+    return {
+      totalDone: done,
+      completionPct: pct,
+      totalBlockers: blockers,
+      totalOrgXp: orgXp,
+      avgReliability: reliability,
+      avgSentiment: sentiment,
+    };
+  }, [scopedTasks, totalScopedTasks, eods, membersData]);
 
   const handleSendPraise = (name: string) => {
     setPraiseSent(name);
@@ -271,7 +284,7 @@ export const AnalyticsPage: React.FC = () => {
                   onClick={() => setScope(s.id as any)}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                     scope === s.id
-                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-sm'
+                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white '
                       : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
                   }`}
                 >
@@ -300,49 +313,67 @@ export const AnalyticsPage: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
-        {/* KPI Metric Strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {/* Sculpted 4-Cell Apple Hairline Telemetry Strip */}
+        <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
           {[
             {
               label: 'Completion Rate',
               value: `${completionPct}%`,
               sub: `${totalDone} of ${totalScopedTasks} quests shipped`,
-              icon: <CheckCircle2 className="w-4 h-4 text-emerald-500" />,
-              accent: 'bg-emerald-500',
+              icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />,
+              pill: null,
             },
             {
-              label: 'Avg Delivery Reliability',
+              label: 'Avg. Delivery Reliability',
               value: `${avgReliability}%`,
-              sub: `Across ${membersData.length} team member(s)`,
-              icon: <ShieldCheck className="w-4 h-4 text-indigo-500" />,
-              accent: 'bg-indigo-500',
+              sub: `across ${membersData.length} team member(s)`,
+              icon: <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />,
+              pill: null,
             },
             {
               label: 'Active Blockers',
               value: totalBlockers,
-              sub: `${eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length} standup • ${scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length} quest`,
-              icon: <AlertTriangle className="w-4 h-4 text-rose-500" />,
-              accent: 'bg-rose-500',
+              sub: `${eods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).length} standup · ${scopedTasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length} quest`,
+              icon: <AlertTriangle className={`w-3.5 h-3.5 ${totalBlockers > 0 ? 'text-rose-500' : 'text-zinc-400'}`} />,
+              pill: totalBlockers > 0 ? 'Attention' : 'Clear',
+              pillTone:
+                totalBlockers > 0
+                  ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                  : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+              dotTone: totalBlockers > 0 ? 'bg-rose-500' : 'bg-emerald-500',
             },
             {
               label: 'Standup Morale',
               value: `${avgSentiment}/10`,
-              sub: `From ${eods.length} standup check-in(s) · ${totalOrgXp.toLocaleString()} XP`,
-              icon: <Activity className="w-4 h-4 text-amber-500" />,
-              accent: 'bg-amber-500',
+              sub: `${eods.length} check-in(s) · ${totalOrgXp.toLocaleString()} XP`,
+              icon: <Activity className="w-3.5 h-3.5 text-amber-500" />,
+              pill: null,
             },
           ].map((kpi) => (
-            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 overflow-hidden">
-              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
-              <div className="pl-2">
-                <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
-                  {kpi.icon}
-                </div>
-                <p className="text-3xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+            <div
+              key={kpi.label}
+              className="px-5 py-4 flex flex-col justify-between gap-2 bg-white/80 dark:bg-zinc-900"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                  {kpi.label}
+                </span>
+                {kpi.pill ? (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${kpi.pillTone}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${kpi.dotTone}`} />
+                    {kpi.pill}
+                  </span>
+                ) : (
+                  <span className="shrink-0">{kpi.icon}</span>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[26px] leading-none font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
                   {kpi.value}
-                </p>
-                <p className="mt-1 text-xs text-zinc-400 truncate">{kpi.sub}</p>
+                </span>
+                <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
+                  {kpi.sub}
+                </span>
               </div>
             </div>
           ))}
@@ -419,50 +450,6 @@ export const AnalyticsPage: React.FC = () => {
           )}
         </div>
 
-        {/* Cross-Platform ACP & Webhook Connectors Strip */}
-        {integrationsOverview && (
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
-                  Connected Apps & Team Signals
-                </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {integrationsOverview.summary.connectedCount}/{integrationsOverview.summary.totalConnectors} apps connected · {integrationsOverview.summary.totalSignalsIngested} live update(s) synced
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/app/settings')}
-                className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
-              >
-                Manage Connectors →
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {integrationsOverview.connectors.map((c) => (
-                <div
-                  key={c.id}
-                  className="rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{c.name}</span>
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        c.enabled ? 'bg-emerald-500' : 'bg-zinc-300 dark:bg-zinc-700'
-                      }`}
-                    />
-                  </div>
-                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 truncate">
-                    {c.eventsIngested} event(s)
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Visual Charts Row: 1) Pipeline Breakdown + 2) Priority Donut + 3) Team Workload Balance */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
@@ -484,7 +471,7 @@ export const AnalyticsPage: React.FC = () => {
                   type="button"
                   onClick={() => setStageMetric('count')}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    stageMetric === 'count' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-500'
+                    stageMetric === 'count' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-500'
                   }`}
                 >
                   Quests
@@ -493,7 +480,7 @@ export const AnalyticsPage: React.FC = () => {
                   type="button"
                   onClick={() => setStageMetric('xp')}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    stageMetric === 'xp' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-500'
+                    stageMetric === 'xp' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-500'
                   }`}
                 >
                   XP Value
@@ -593,7 +580,7 @@ export const AnalyticsPage: React.FC = () => {
                     >
                       <div className="flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className={`w-5 h-5 rounded-full bg-gradient-to-br ${m.avatarColor} text-white text-[9px] font-bold flex items-center justify-center shrink-0`}>
+                          <span className="w-5 h-5 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] text-white dark:text-[#09090B] text-[9px] font-bold flex items-center justify-center shrink-0">
                             {m.initials}
                           </span>
                           <span className="font-semibold text-zinc-800 dark:text-zinc-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
@@ -742,7 +729,7 @@ export const AnalyticsPage: React.FC = () => {
                     >
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-2.5">
-                          <div className={`w-7 h-7 rounded-full bg-gradient-to-br ${member.avatarColor} flex items-center justify-center text-white font-bold text-[10px] shrink-0`}>
+                          <div className="w-7 h-7 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-[10px] shrink-0">
                             {member.initials}
                           </div>
                           <div>
@@ -791,7 +778,7 @@ export const AnalyticsPage: React.FC = () => {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
             <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${selectedMember.avatarColor} flex items-center justify-center text-white font-bold text-sm`}>
+                <div className="w-9 h-9 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-sm">
                   {selectedMember.initials}
                 </div>
                 <div>
@@ -814,7 +801,7 @@ export const AnalyticsPage: React.FC = () => {
                   </div>
                   <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
                     <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Day Streak</p>
-                    <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.streakDays}d 🔥</p>
+                    <p className="font-mono font-bold text-[#F59E0B] mt-0.5 tabular-nums">{selectedMember.streakDays}d</p>
                   </div>
                   <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
                     <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Completed</p>
@@ -887,8 +874,8 @@ export const AnalyticsPage: React.FC = () => {
                     Manage Leaves
                   </button>
                   {praiseSent && (
-                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                      🎉 Recognition logged for {praiseSent}!
+                    <span className="text-xs font-semibold text-[#16A34A]">
+                      Recognition logged for {praiseSent}
                     </span>
                   )}
                 </div>

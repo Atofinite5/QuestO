@@ -2,88 +2,252 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg: #FAFAFA;
+  --surface: #FFFFFF;
+  --surface-2: #F4F4F5;
+  --border: #E4E4E7;
+  --text: #18181B;
+  --text-muted: #52525B;
+  --text-subtle: #71717A;
+  --primary: #4F46E5;
+  --primary-soft: #EEF2FF;
+  --xp: #F59E0B;
+  --success: #16A34A;
+  --warning: #D97706;
+  --danger: #DC2626;
+}
+
+.dark {
+  --bg: #09090B;
+  --surface: #18181B;
+  --surface-2: #27272A;
+  --border: #27272A;
+  --text: #FAFAFA;
+  --text-muted: #A1A1AA;
+  --text-subtle: #71717A;
+  --primary: #818CF8;
+  --primary-soft: rgba(129, 140, 248, 0.12);
+  --xp: #F59E0B;
+  --success: #16A34A;
+  --warning: #D97706;
+  --danger: #DC2626;
+}
+
 @layer base {
-  html, body, *, code, pre, kbd, samp, input, textarea, select, button {
-    font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  }
-
+  html,
   body {
-    @apply bg-zinc-50 dark:bg-[#0c0d12] text-zinc-900 dark:text-zinc-100 font-sans antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-family: 'Satoshi', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    background-color: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  /* High-Contrast Crisp Selection Styling */
-  ::selection {
-    background-color: rgba(99, 102, 241, 0.22);
-    color: #0f172a;
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Satoshi', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-weight: 700;
   }
 
-  .dark ::selection {
-    background-color: rgba(99, 102, 241, 0.45);
-    color: #ffffff;
+  code, pre, kbd, samp, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom Scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(160, 160, 160, 0.2);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(160, 160, 160, 0.35);
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Shimmer animation & Apple / Airbnb motion */
-@keyframes shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+@layer utilities {
+  .transition-ui {
+    transition-property: color, background-color, border-color, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  }
+  .transition-panel {
+    transition-property: transform, opacity, width;
+    transition-duration: 250ms;
+    transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
 }
 
-.animate-shimmer {
-  animation: shimmer 2.5s infinite;
+/* ─── Unblocked Grid Loading Animation (2.8s loop) ─── */
+@keyframes qPop {
+  0%, 15% { transform: translate(-11px, -11px) rotate(-10deg); }
+  45%, 100% { transform: translate(0, 0) rotate(0); }
 }
 
+@keyframes qGhost {
+  0%, 20% { opacity: 0; }
+  45%, 85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.qPop {
+  animation: qPop 2.8s cubic-bezier(0.2, 0.9, 0.3, 1.2) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.qGhostA,
+.qGhostB {
+  animation: qGhost 2.8s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qPop,
+  .qGhostA,
+  .qGhostB {
+    animation: none !important;
+  }
+}
+
+/* ─── Calm Engineering Skeleton Shimmer ─── */
 @keyframes airbnb-shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .airbnb-skeleton {
-  background: linear-gradient(
+  background: var(--surface-2);
+  background-image: linear-gradient(
     90deg,
-    rgba(228, 228, 231, 0.45) 0%,
-    rgba(250, 250, 250, 0.95) 50%,
-    rgba(228, 228, 231, 0.45) 100%
+    transparent 0%,
+    rgba(24, 24, 27, 0.04) 50%,
+    transparent 100%
   );
   background-size: 200% 100%;
-  animation: airbnb-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: airbnb-shimmer 1.8s ease-in-out infinite;
 }
 
 .dark .airbnb-skeleton {
-  background: linear-gradient(
+  background: var(--surface-2);
+  background-image: linear-gradient(
     90deg,
-    rgba(39, 39, 42, 0.4) 0%,
-    rgba(63, 63, 70, 0.75) 50%,
-    rgba(39, 39, 42, 0.4) 100%
+    transparent 0%,
+    rgba(250, 250, 250, 0.04) 50%,
+    transparent 100%
   );
   background-size: 200% 100%;
-  animation: airbnb-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: airbnb-shimmer 1.8s ease-in-out infinite;
 }
 
-@keyframes loading-bar {
-  0% { transform: translateX(-100%); width: 30%; }
-  50% { transform: translateX(50%); width: 60%; }
-  100% { transform: translateX(200%); width: 30%; }
+@media (prefers-reduced-motion: reduce) {
+  .airbnb-skeleton {
+    animation: none;
+  }
 }
 
-@keyframes apple-spoke-fade {
-  0% { opacity: 1; }
-  100% { opacity: 0.12; }
+/* ─── QuestO Landing Page Animations & Textures ─── */
+@keyframes hero-aurora {
+  0%, 100% { transform: translate(-50%, 0) scale(1); opacity: 0.92; }
+  50% { transform: translate(-48%, -12px) scale(1.06); opacity: 1; }
+}
+
+@keyframes cursor-float-a {
+  0%, 100% { transform: translate(0px, 0px); }
+  50% { transform: translate(8px, -10px); }
+}
+
+@keyframes cursor-float-b {
+  0%, 100% { transform: translate(0px, 0px); }
+  50% { transform: translate(-10px, 8px); }
+}
+
+@keyframes star-twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.9); }
+  50% { opacity: 0.95; transform: scale(1.2); }
+}
+
+@keyframes fade-up-soft {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-hero-aurora {
+  animation: hero-aurora 11s ease-in-out infinite;
+}
+
+.animate-cursor-a {
+  animation: cursor-float-a 5.5s ease-in-out infinite;
+}
+
+.animate-cursor-b {
+  animation: cursor-float-b 6.5s ease-in-out infinite;
+}
+
+.animate-twinkle {
+  animation: star-twinkle 3.8s ease-in-out infinite;
+}
+
+.animate-fade-up {
+  animation: fade-up-soft 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bg-film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+}
+
+.bg-blueprint-grid {
+  background-size: 64px 64px;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-aurora,
+  .animate-cursor-a,
+  .animate-cursor-b,
+  .animate-twinkle,
+  .animate-fade-up {
+    animation: none !important;
+  }
+}
+
+@keyframes questo-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes questo-marquee-reverse {
+  0% { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+
+.animate-marquee {
+  animation: questo-marquee 34s linear infinite;
+}
+
+.animate-marquee-reverse {
+  animation: questo-marquee-reverse 38s linear infinite;
+}
+
+.marquee-container:hover .animate-marquee,
+.marquee-container:hover .animate-marquee-reverse {
+  animation-play-state: paused;
+}
+
+.bg-blueprint-dots {
+  background-size: 64px 64px;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .animate-marquee-reverse {
+    animation: none !important;
+  }
 }

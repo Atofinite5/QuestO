@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 
@@ -12,16 +12,16 @@ interface ThemeContextType {
 const THEME_STORAGE_KEY = 'questo_theme';
 
 function getStoredTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') {
       return saved;
     }
-    // Default to dark mode for Questo brand aesthetic
-    return 'dark';
+    // Light mode is default per engineering-tool design guidelines
+    return 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
@@ -60,18 +60,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
-  const toggleTheme = () => {
+  const toggleTheme = useCallback(() => {
     setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
-  };
+  }, []);
 
-  const setTheme = (newTheme: Theme) => {
+  const setTheme = useCallback((newTheme: Theme) => {
     setThemeState(newTheme);
-  };
+  }, []);
 
   const darkMode = theme === 'dark';
 
+  const contextValue = useMemo(
+    () => ({ theme, darkMode, toggleTheme, setTheme }),
+    [theme, darkMode, toggleTheme, setTheme]
+  );
+
   return (
-    <ThemeContext.Provider value={{ theme, darkMode, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

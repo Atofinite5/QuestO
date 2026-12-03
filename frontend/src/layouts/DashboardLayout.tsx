@@ -5,7 +5,7 @@
  * Dynamic Role-Based Access Control (RBAC) navigation.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ClipboardList, ListChecks, Map as MapIcon,
@@ -15,11 +15,13 @@ import {
   Server, CheckCircle2, BellRing, ChevronsUpDown,
   Loader2, Copy, RotateCcw, Play, ArrowRight
 } from 'lucide-react';
-import { useAuth, DevAccount } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
 import { PERMISSIONS } from '../lib/permissions';
+import { QuestoLogo } from '../components/ui/Logo';
+import type { FunctionalRole } from '../types';
 
 interface SidebarLink {
   label: string;
@@ -35,7 +37,7 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, logout, devAccounts, loginAsDevUser } = useAuth();
+  const { user, workspace, logout, switchFunctionalRole } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
@@ -43,7 +45,7 @@ export const DashboardLayout: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
+  const [copiedCodeHeader, setCopiedCodeHeader] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -92,7 +94,7 @@ export const DashboardLayout: React.FC = () => {
       });
       setExecutedActions((prev) => ({ ...prev, [action.id]: result.message }));
       addNotification({
-        title: `⚡ Sentinel Executed: ${action.label}`,
+        title: `Sentinel Executed: ${action.label}`,
         message: result.message,
         type: action.type === 'approve_leave' ? 'leave' : action.type === 'acknowledge_blocker' ? 'blocker' : 'quest',
         actionUrl:
@@ -124,6 +126,11 @@ export const DashboardLayout: React.FC = () => {
     }
   };
 
+  const handleRunAgentRef = useRef(handleRunAgent);
+  handleRunAgentRef.current = handleRunAgent;
+  const isHierarchy = PERMISSIONS.isExecutiveHierarchy(user?.role);
+  const isFunctional = PERMISSIONS.isFunctionalMember(user?.role);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -131,10 +138,10 @@ export const DashboardLayout: React.FC = () => {
         setAgentOpen((prev) => {
           const next = !prev;
           if (next && !agentResult) {
-            const defaultPrompt = ['INTERN', 'ENGINEER'].includes(user?.role || '')
+            const defaultPrompt = isFunctional
               ? 'Prioritize my open quests today'
               : 'Triage blockers & draft unblocking actions';
-            void handleRunAgent(defaultPrompt, true);
+            void handleRunAgentRef.current(defaultPrompt, true);
           }
           return next;
         });
@@ -144,29 +151,21 @@ export const DashboardLayout: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [agentOpen, agentResult, user?.role]);
+  }, [agentOpen, agentResult, isFunctional]);
 
   const handleLogout = () => {
     logout();
     navigate('/login');
   };
 
-  const handleSwitchAccount = async (account: DevAccount) => {
-    await loginAsDevUser(account);
-    setDevSwitcherOpen(false);
-    setUserMenuOpen(false);
-    setMobileMenuOpen(false);
-    setAgentResult(null);
-    setAgentHistory([]);
-    setExecutedActions({});
-
-    const p = location.pathname;
-    if (
-      (p.startsWith('/app/platform') && !PERMISSIONS.canAccessPlatformControlPlane(account.role)) ||
-      (p.startsWith('/app/talent') && !PERMISSIONS.canAccessTalent(account.role)) ||
-      (p.startsWith('/app/settings') && !PERMISSIONS.canAccessSettings(account.role))
-    ) {
-      navigate('/app', { replace: true });
+  const handleCopyHeaderCode = async () => {
+    if (!workspace?.inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(workspace.inviteCode);
+      setCopiedCodeHeader(true);
+      setTimeout(() => setCopiedCodeHeader(false), 1800);
+    } catch {
+      setCopiedCodeHeader(false);
     }
   };
 
@@ -186,23 +185,33 @@ export const DashboardLayout: React.FC = () => {
   }
 
   // Command & Insights (Telemetry together)
+  const commandLinks: SidebarLink[] = [
+    { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
+  ];
+  if (PERMISSIONS.canViewTeamAnalytics(role)) {
+    commandLinks.push({ label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> });
+  }
   sections.push({
     title: 'COMMAND',
-    links: [
-      { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
-      { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
-    ],
+    links: commandLinks,
   });
 
-  // Execution & Cadence (Daily -> Sprint -> Strategic -> Syncs)
+  // Execution & Cadence (Marketer sees Marketing view label; Developer sees Engineering quests)
+  const executionLinks: SidebarLink[] = [
+    { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
+    {
+      label: role === 'MARKETER' ? 'Marketing Quests' : 'Tasks & Quests',
+      path: '/app/tasks',
+      icon: <ListChecks className="w-4 h-4" />,
+    },
+    { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
+  ];
+  if (PERMISSIONS.canCreateRoadmaps(role)) {
+    executionLinks.splice(2, 0, { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> });
+  }
   sections.push({
-    title: 'EXECUTION',
-    links: [
-      { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
-      { label: 'Tasks & Quests', path: '/app/tasks', icon: <ListChecks className="w-4 h-4" /> },
-      { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> },
-      { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
-    ],
+    title: role === 'MARKETER' ? 'MARKETING' : 'EXECUTION',
+    links: executionLinks,
   });
 
   // People & Growth (Directory -> Availability -> Hiring)
@@ -231,41 +240,29 @@ export const DashboardLayout: React.FC = () => {
 
   const sidebarContent = (
     <div className="flex flex-col h-full select-none">
-      {/* Brand Header (macOS / Airbnb Vibrancy Style) */}
-      <div className={`flex items-center justify-between pt-4 pb-3 px-3.5 shrink-0 ${sidebarCollapsed ? 'flex-col gap-2 px-2' : ''}`}>
+      {/* Brand Header */}
+      <div className={`h-14 flex items-center justify-between px-4 border-b border-[#E4E4E7] dark:border-[#27272A] shrink-0 ${sidebarCollapsed ? 'justify-center px-2' : ''}`}>
         <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-          {sidebarCollapsed ? (
-            <div className="inline-flex items-center justify-center px-2 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/80 dark:ring-indigo-500/30">
-              <span className="font-sans font-black text-[14px] tracking-tight text-zinc-950 dark:text-white">
-                Q<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center min-w-0">
-              <span className="font-sans font-black text-[18px] leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white truncate">
-                Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
-              </span>
-            </div>
-          )}
+          <QuestoLogo size="md" showWordmark={!sidebarCollapsed} />
         </div>
 
-        {/* Collapse / Expand toggle docked cleanly in header */}
+        {/* Collapse / Expand toggle */}
         <button
           type="button"
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          className="hidden lg:flex w-7 h-7 items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 transition-all cursor-pointer shrink-0"
+          className="hidden lg:flex w-7 h-7 items-center justify-center rounded-md text-[#71717A] hover:text-[#18181B] dark:hover:text-[#FAFAFA] hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] transition-ui cursor-pointer shrink-0"
           title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          {sidebarCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          {sidebarCollapsed ? <PanelLeft className="w-4 h-4" strokeWidth={1.5} /> : <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />}
         </button>
       </div>
 
       {/* Nav Sections */}
-      <nav className="flex-1 overflow-y-auto py-2 px-3 space-y-5 scrollbar-none">
+      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-6 no-scrollbar">
         {sections.map((section) => (
           <div key={section.title}>
             {!sidebarCollapsed && (
-              <div className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-zinc-400/90 dark:text-zinc-500">
+              <div className="px-2.5 mb-2 text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA]">
                 {section.title}
               </div>
             )}
@@ -278,25 +275,25 @@ export const DashboardLayout: React.FC = () => {
                     to={link.path}
                     end={link.path === '/app'}
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-all duration-200 active:scale-[0.98] ${
+                    className={`group flex items-center gap-2.5 h-9 px-2.5 rounded-md text-[13px] transition-ui ${
                       active
-                        ? 'bg-white dark:bg-zinc-800/90 text-zinc-950 dark:text-white font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-zinc-200/80 dark:ring-white/10'
-                        : 'text-zinc-600 dark:text-zinc-400 font-medium hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 hover:text-zinc-950 dark:hover:text-zinc-100'
-                    } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
+                        ? 'bg-[#EEF2FF] text-[#4F46E5] dark:bg-[rgba(129,140,248,0.12)] dark:text-[#818CF8] font-semibold'
+                        : 'text-[#52525B] dark:text-[#A1A1AA] font-medium hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
+                    } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
                     title={sidebarCollapsed ? link.label : undefined}
                   >
                     <span
-                      className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
+                      className={`shrink-0 flex items-center justify-center w-5 h-5 ${
                         active
-                          ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                          : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300'
+                          ? 'text-[#4F46E5] dark:text-[#818CF8]'
+                          : 'text-[#71717A] dark:text-[#A1A1AA] group-hover:text-[#18181B] dark:group-hover:text-[#FAFAFA]'
                       }`}
                     >
                       {link.icon}
                     </span>
 
                     {!sidebarCollapsed && (
-                      <span className="truncate tracking-[-0.01em]">{link.label}</span>
+                      <span className="truncate">{link.label}</span>
                     )}
                   </NavLink>
                 );
@@ -306,80 +303,79 @@ export const DashboardLayout: React.FC = () => {
         ))}
       </nav>
 
-      {/* Bottom Dock: Settings, Dev Switcher & Profile Card */}
-      <div className="px-3 pb-3 pt-2 space-y-2 shrink-0">
-        {/* Settings link — only shown if user has settings clearance */}
+      {/* Bottom Dock: Settings, Workspace Code & Profile */}
+      <div className="px-3 pb-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2 shrink-0">
         {PERMISSIONS.canAccessSettings(role) && (
           <NavLink
             to="/app/settings"
             onClick={() => setMobileMenuOpen(false)}
             className={() => {
               const active = isActivePath('/app/settings');
-              return `group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-all duration-200 active:scale-[0.98] ${
+              return `group flex items-center gap-2.5 h-9 px-2.5 rounded-md text-[13px] transition-ui ${
                 active
-                  ? 'bg-white dark:bg-zinc-800/90 text-zinc-950 dark:text-white font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-zinc-200/80 dark:ring-white/10'
-                  : 'text-zinc-600 dark:text-zinc-400 font-medium hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 hover:text-zinc-950 dark:hover:text-zinc-100'
-              } ${sidebarCollapsed ? 'justify-center px-2' : ''}`;
+                  ? 'bg-[#EEF2FF] text-[#4F46E5] dark:bg-[rgba(129,140,248,0.12)] dark:text-[#818CF8] font-semibold'
+                  : 'text-[#52525B] dark:text-[#A1A1AA] font-medium hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
+              } ${sidebarCollapsed ? 'justify-center px-0' : ''}`;
             }}
             title={sidebarCollapsed ? 'Settings' : undefined}
           >
             <span
-              className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
+              className={`shrink-0 flex items-center justify-center w-5 h-5 ${
                 isActivePath('/app/settings')
-                  ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                  : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300'
+                  ? 'text-[#4F46E5] dark:text-[#818CF8]'
+                  : 'text-[#71717A] dark:text-[#A1A1AA] group-hover:text-[#18181B] dark:group-hover:text-[#FAFAFA]'
               }`}
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-4 h-4" strokeWidth={1.5} />
             </span>
-            {!sidebarCollapsed && <span className="tracking-[-0.01em]">Settings</span>}
+            {!sidebarCollapsed && <span>Settings</span>}
           </NavLink>
         )}
 
-        {/* Subtle Dev Switcher Pill */}
-        <button
-          type="button"
-          onClick={() => setDevSwitcherOpen(true)}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/[0.08] hover:bg-amber-500/[0.14] text-amber-700 dark:text-amber-400 ring-1 ring-amber-500/20 text-[11px] font-medium transition-all active:scale-[0.98] cursor-pointer ${
-            sidebarCollapsed ? 'justify-center px-2' : ''
-          }`}
-          title="Switch role in development"
-        >
-          <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          {!sidebarCollapsed && (
-            <span className="truncate">
-              Role: <span className="font-semibold">{user?.role?.replace('_', ' ') || 'User'}</span>
-            </span>
-          )}
-        </button>
+        {isHierarchy && workspace?.inviteCode ? (
+          <button
+            type="button"
+            onClick={handleCopyHeaderCode}
+            className={`w-full h-9 flex items-center gap-2 px-2.5 rounded-md bg-[#EEF2FF] hover:bg-[#EEF2FF]/80 dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8] border border-[#4F46E5]/20 dark:border-[#818CF8]/25 text-xs font-mono font-medium transition-ui cursor-pointer ${
+              sidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+            title="Copy Workspace Invite Code"
+          >
+            <Zap className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            {!sidebarCollapsed && (
+              <span className="truncate">
+                {copiedCodeHeader ? 'Code Copied' : `Code: ${workspace.inviteCode}`}
+              </span>
+            )}
+          </button>
+        ) : null}
 
-        {/* Floating Apple/Airbnb Profile Card */}
+        {/* Profile Switcher */}
         <div className="relative pt-1">
           <button
             type="button"
             onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className={`flex items-center gap-2.5 w-full p-2 rounded-2xl bg-white/90 dark:bg-zinc-900/90 ring-1 ring-zinc-200/80 dark:ring-zinc-800 shadow-xs hover:shadow-sm hover:ring-zinc-300 dark:hover:ring-zinc-700 transition-all cursor-pointer ${
+            className={`flex items-center gap-2.5 w-full p-2 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] transition-ui cursor-pointer ${
               sidebarCollapsed ? 'justify-center p-1.5' : ''
             }`}
           >
             <div className="relative shrink-0">
-              <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${user?.avatarColor || 'from-indigo-500 to-purple-600'} flex items-center justify-center text-white text-[11px] font-bold shadow-xs`}>
+              <div className="w-7 h-7 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] text-[11px] font-bold">
                 {user?.initials || '?'}
               </div>
-              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900" />
             </div>
 
             {!sidebarCollapsed && (
               <>
                 <div className="flex flex-col text-left min-w-0 flex-1">
-                  <span className="text-[13px] font-semibold tracking-[-0.01em] text-zinc-900 dark:text-white truncate">
+                  <span className="text-[13px] font-semibold text-[#18181B] dark:text-[#FAFAFA] truncate">
                     {user?.name}
                   </span>
-                  <span className="text-[10px] text-zinc-400 dark:text-zinc-500 font-medium truncate">
+                  <span className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono truncate">
                     {user?.role?.replace('_', ' ')}
                   </span>
                 </div>
-                <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <ChevronsUpDown className="w-3.5 h-3.5 text-[#71717A] shrink-0" strokeWidth={1.5} />
               </>
             )}
           </button>
@@ -388,7 +384,7 @@ export const DashboardLayout: React.FC = () => {
           {userMenuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
-              <div className={`absolute z-50 bottom-full mb-2 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[216px] bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800 rounded-2xl shadow-2xl py-1.5 overflow-hidden`}>
+              <div className={`absolute z-50 bottom-full mb-2 ${sidebarCollapsed ? 'left-0' : 'left-0 right-0'} min-w-[216px] bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.08)] py-1.5 overflow-hidden`}>
                 <div className="px-3.5 py-2.5 border-b border-zinc-100 dark:border-zinc-800">
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">{user?.name}</p>
                   <p className="text-[11px] text-zinc-500 truncate">{user?.email}</p>
@@ -397,11 +393,11 @@ export const DashboardLayout: React.FC = () => {
                 <div className="p-1 space-y-0.5">
                   <button
                     type="button"
-                    onClick={() => { setDevSwitcherOpen(true); setUserMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors font-medium cursor-pointer"
+                    onClick={() => { navigate('/app/team'); setUserMenuOpen(false); }}
+                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors font-medium cursor-pointer"
                   >
-                    <Zap className="w-3.5 h-3.5" />
-                    Dev Role Switcher
+                    <Users className="w-3.5 h-3.5" />
+                    Workspace &amp; Members
                   </button>
                   <button
                     type="button"
@@ -429,20 +425,20 @@ export const DashboardLayout: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+    <div className="flex h-screen bg-[#FAFAFA] dark:bg-[#09090B] text-[#18181B] dark:text-[#FAFAFA]">
 
       {/* Mobile Overlay */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
+          className="fixed inset-0 bg-black/40 z-30 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Sidebar (Apple macOS Vibrancy × Airbnb Warm Surface) */}
+      {/* Sidebar: 240px expanded, 64px collapsed */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#f7f8fa]/95 dark:bg-[#0d0e13]/95 backdrop-blur-2xl border-r border-zinc-200/70 dark:border-zinc-800/70 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-[252px]'
+        className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#FFFFFF] dark:bg-[#18181B] border-r border-[#E4E4E7] dark:border-[#27272A] flex flex-col transition-panel ${
+          sidebarCollapsed ? 'w-[64px]' : 'w-[240px]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {sidebarContent}
@@ -451,8 +447,8 @@ export const DashboardLayout: React.FC = () => {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
 
-        {/* Top Bar */}
-        <header className="h-14 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 flex items-center justify-between px-4 lg:px-6 shrink-0 z-20">
+        {/* Top Bar (56px) */}
+        <header className="h-14 border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] flex items-center justify-between px-4 lg:px-6 shrink-0 z-20">
           <div className="flex items-center gap-3">
             {/* Mobile hamburger */}
             <button
@@ -483,15 +479,36 @@ export const DashboardLayout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Dev Switcher Pill (Top Bar) */}
-            <button
-              type="button"
-              onClick={() => setDevSwitcherOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span>Switch Role</span>
-            </button>
+            {/* Hierarchy Invite Code Copy Pill OR Functional Track Switcher */}
+            {isHierarchy && workspace?.inviteCode && (
+              <button
+                type="button"
+                onClick={handleCopyHeaderCode}
+                title="Copy Workspace Invite Code"
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-mono font-semibold transition-colors cursor-pointer"
+              >
+                {copiedCodeHeader ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedCodeHeader ? 'Code Copied' : workspace.inviteCode}</span>
+              </button>
+            )}
+            {isFunctional && user?.companyId && (
+              <div className="hidden md:inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+                {(['DEVELOPER', 'MARKETER', 'OTHER'] as FunctionalRole[]).map((track) => (
+                  <button
+                    key={track}
+                    type="button"
+                    onClick={() => void switchFunctionalRole(track)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      user?.role === track
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-xs'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {track === 'DEVELOPER' ? 'Dev' : track === 'MARKETER' ? 'Marketing' : 'Other'}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Theme Toggle */}
             <button
@@ -523,7 +540,7 @@ export const DashboardLayout: React.FC = () => {
               {notificationOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setNotificationOpen(false)} />
-                  <div className="absolute right-0 top-10 w-80 sm:w-96 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-50 overflow-hidden text-xs animate-in fade-in zoom-in-95 duration-150">
+                  <div className="absolute right-0 top-10 w-80 sm:w-96 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] z-50 overflow-hidden text-xs">
                     {/* Header */}
                     <div className="p-3.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-800/30">
                       <div className="flex items-center gap-2">
@@ -624,7 +641,7 @@ export const DashboardLayout: React.FC = () => {
               onClick={() => {
                 setAgentOpen(true);
                 if (!agentResult) {
-                  const defaultPrompt = ['INTERN', 'ENGINEER'].includes(user?.role || '')
+                  const defaultPrompt = isFunctional
                     ? 'Prioritize my open quests today'
                     : 'Triage blockers & draft unblocking actions';
                   void handleRunAgent(defaultPrompt, true);
@@ -643,108 +660,15 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet key={user?.id || 'anon'} />
+          <div className="max-w-[1280px] mx-auto w-full">
+            <Outlet key={user?.id || 'anon'} />
+          </div>
         </main>
       </div>
 
-      {/* Dev Role Switcher Modal */}
-      {devSwitcherOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setDevSwitcherOpen(false)}
-        >
-          <div
-            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                  <Zap className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
-                    Fast Role & Tenant Switcher
-                  </h3>
-                  <p className="text-[11px] text-zinc-400">
-                    Switch personas instantly to verify dynamic navigation and role-based clearance permissions.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDevSwitcherOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
-              {devAccounts.map((acc) => {
-                const isActive = user?.email === acc.email;
-
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => handleSwitchAccount(acc)}
-                    className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
-                      isActive
-                        ? 'bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-500/40 ring-1 ring-indigo-500/20'
-                        : 'bg-zinc-50 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 hover:bg-zinc-100/60 dark:hover:bg-zinc-800/80'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${acc.avatarColor} flex items-center justify-center text-white text-[11px] font-bold shrink-0`}>
-                          {acc.name.split(' ').map(p => p[0]).join('').slice(0, 2)}
-                        </div>
-                        <div>
-                          <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">{acc.name}</p>
-                          <p className="text-[10px] text-zinc-400 font-mono truncate">{acc.email}</p>
-                        </div>
-                      </div>
-                      {isActive && (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full shrink-0">
-                          <Check className="w-3 h-3" />
-                          <span>Active</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[10px]">
-                      <span className="font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md">
-                        {acc.role.replace('_', ' ')}
-                      </span>
-                      <span className="text-zinc-400 truncate max-w-[140px]">
-                        {acc.companyName}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
-              <span>Notice how the sidebar navigation adapts automatically when you change personas.</span>
-              <button
-                type="button"
-                onClick={() => setDevSwitcherOpen(false)}
-                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium"
-              >
-                Close
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
-
       {/* Sentinel Agent Command & Execution Center */}
       {agentOpen && (() => {
-        const isContributor = ['INTERN', 'ENGINEER'].includes(user?.role || '');
+        const isContributor = isFunctional;
         const presets = isContributor
           ? [
               'Prioritize my open quests today',
@@ -795,11 +719,11 @@ export const DashboardLayout: React.FC = () => {
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-sm overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-black/40 overflow-y-auto"
             onClick={() => setAgentOpen(false)}
           >
             <div
-              className="bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl max-w-3xl w-full flex flex-col max-h-[90vh] overflow-hidden shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] animate-in fade-in zoom-in-95 duration-150 my-auto"
+              className="bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] rounded-2xl max-w-3xl w-full flex flex-col max-h-[90vh] overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.08)] my-auto"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Command Bar Header */}
@@ -1115,7 +1039,13 @@ export const DashboardLayout: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          navigate(agentResult.recommendedRoute);
+                          const targetRoute = agentResult.recommendedRoute || '/app';
+                          const allowed =
+                            (!targetRoute.startsWith('/app/platform') || PERMISSIONS.canAccessPlatformControlPlane(user?.role)) &&
+                            (!targetRoute.startsWith('/app/settings') || PERMISSIONS.canManageSettings(user?.role)) &&
+                            (!targetRoute.startsWith('/app/talent') || PERMISSIONS.canAccessTalent(user?.role)) &&
+                            (!targetRoute.startsWith('/app/analytics') || PERMISSIONS.canViewTeamAnalytics(user?.role));
+                          navigate(allowed && targetRoute.startsWith('/app') ? targetRoute : '/app');
                           setAgentOpen(false);
                         }}
                         className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer self-end sm:self-auto"

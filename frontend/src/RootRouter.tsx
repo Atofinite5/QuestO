@@ -1,30 +1,28 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 import { UserRole } from './types';
-
-// Public pages
-import { App } from './App';
-import { LoginPage } from './pages/auth/LoginPage';
-
-// Protected layout
-import { DashboardLayout } from './layouts/DashboardLayout';
-
-// Internal app pages
-import { DashboardHome } from './pages/app/DashboardHome';
-import { StandupsPage } from './pages/app/StandupsPage';
-import { TasksPage } from './pages/app/TasksPage';
-import { RoadmapsPage } from './pages/app/RoadmapsPage';
-import { TeamPage } from './pages/app/TeamPage';
-import { TalentPage } from './pages/app/TalentPage';
-import { LeavesPage } from './pages/app/LeavesPage';
-import { MeetingsPage } from './pages/app/MeetingsPage';
-import { AnalyticsPage } from './pages/app/AnalyticsPage';
-import { AppSettingsPage } from './pages/app/AppSettingsPage';
-import { PlatformAdminPage } from './pages/app/PlatformAdminPage';
-import { AccessDenied } from './pages/app/AccessDenied';
 import { LoadingScreen } from './components/ui/Loading';
 import { SecurityWatcher } from './components/SecurityWatcher';
+
+// Public & layout routes (lazy-loaded for fast initial bundle)
+const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const DashboardLayout = lazy(() => import('./layouts/DashboardLayout').then((m) => ({ default: m.DashboardLayout })));
+
+// Internal app pages
+const DashboardHome = lazy(() => import('./pages/app/DashboardHome').then((m) => ({ default: m.DashboardHome })));
+const StandupsPage = lazy(() => import('./pages/app/StandupsPage').then((m) => ({ default: m.StandupsPage })));
+const TasksPage = lazy(() => import('./pages/app/TasksPage').then((m) => ({ default: m.TasksPage })));
+const RoadmapsPage = lazy(() => import('./pages/app/RoadmapsPage').then((m) => ({ default: m.RoadmapsPage })));
+const TeamPage = lazy(() => import('./pages/app/TeamPage').then((m) => ({ default: m.TeamPage })));
+const TalentPage = lazy(() => import('./pages/app/TalentPage').then((m) => ({ default: m.TalentPage })));
+const LeavesPage = lazy(() => import('./pages/app/LeavesPage').then((m) => ({ default: m.LeavesPage })));
+const MeetingsPage = lazy(() => import('./pages/app/MeetingsPage').then((m) => ({ default: m.MeetingsPage })));
+const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const AppSettingsPage = lazy(() => import('./pages/app/AppSettingsPage').then((m) => ({ default: m.AppSettingsPage })));
+const PlatformAdminPage = lazy(() => import('./pages/app/PlatformAdminPage').then((m) => ({ default: m.PlatformAdminPage })));
+const AccessDenied = lazy(() => import('./pages/app/AccessDenied').then((m) => ({ default: m.AccessDenied })));
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -67,6 +65,7 @@ export const RootRouter: React.FC = () => {
   return (
     <>
       <SecurityWatcher />
+      <Suspense fallback={<LoadingScreen message="Loading QuestO workspace..." />}>
       <Routes>
       {/* Public Pages */}
       <Route path="/" element={<App />} />
@@ -92,7 +91,7 @@ export const RootRouter: React.FC = () => {
           path="talent" 
           element={
             <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']} 
               featureTitle="Talent & Candidate Evaluation Pipeline"
             >
               <TalentPage />
@@ -102,14 +101,24 @@ export const RootRouter: React.FC = () => {
         
         <Route path="leaves" element={<LeavesPage />} />
         <Route path="meetings" element={<MeetingsPage />} />
-        <Route path="analytics" element={<AnalyticsPage />} />
+        <Route
+          path="analytics"
+          element={
+            <RequireRole
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']}
+              featureTitle="Organization Velocity & Analytics"
+            >
+              <AnalyticsPage />
+            </RequireRole>
+          }
+        />
         
-        {/* Settings — restricted to Super Admin, CEO, and CTO */}
+        {/* Settings — restricted to Executive Leadership */}
         <Route 
           path="settings" 
           element={
             <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']} 
               featureTitle="System Infrastructure & Integration Settings"
             >
               <AppSettingsPage />
@@ -134,6 +143,7 @@ export const RootRouter: React.FC = () => {
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
     </>
   );
 };

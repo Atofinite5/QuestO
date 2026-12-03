@@ -1,106 +1,124 @@
 {
-  "name": "Questo - Leave & PTO Approval Agent with Streak Freeze",
+  "name": "QuestO - Leave & PTO Approval + Streak Freeze Agent",
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "questo-leave-events",
+        "responseMode": "responseNode",
         "options": {}
       },
       "id": "node-webhook-leave",
-      "name": "Questo Outbound Leave Event",
+      "name": "QuestO Leave Event Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300]
+      "webhookId": "questo-leave-events",
+      "position": [220, 300]
     },
     {
       "parameters": {
-        "conditions": {
-          "string": [
-            {
-              "value1": "={{ $json.body.event }}",
-              "value2": "LEAVE_REQUESTED"
-            }
-          ]
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\nconst nested = b.payload && typeof b.payload === 'object' ? b.payload : b;\n\nconst event = String(b.type || b.event || 'LEAVE_REQUESTED');\nconst leaveId = String(nested.leaveId || 'LVE-' + Date.now().toString().slice(-4));\nconst employeeName = String(nested.employeeName || nested.employeeEmail || 'Teammate');\nconst employeeEmail = String(nested.employeeEmail || '');\nconst leaveType = String(nested.leaveType || 'PTO');\nconst startDate = String(nested.startDate || new Date().toISOString().slice(0, 10));\nconst endDate = String(nested.endDate || startDate);\nconst daysCount = Number(nested.daysCount || 1);\nconst reason = String(nested.reason || 'Planned leave');\nconst approverEmail = String(nested.approverEmail || 'lead@questo.app');\n\nconst streakFrozen = event === 'LEAVE_DECIDED' ? nested.status === 'Approved' : true;\nconst slackWebhookUrl = String(b.slackWebhookUrl || ($vars && $vars.SLACK_WEBHOOK_URL) || '').trim();\n\nreturn [{\n  json: {\n    event,\n    leaveId,\n    employeeName,\n    employeeEmail,\n    leaveType,\n    startDate,\n    endDate,\n    daysCount,\n    reason,\n    approverEmail,\n    streakFrozen,\n    requiresApproval: event === 'LEAVE_REQUESTED',\n    hasSlack: Boolean(slackWebhookUrl),\n    slackWebhookUrl,\n    slackPayload: {\n      text: `🗓️ Leave ${event}: ${employeeName} (${daysCount}d ${leaveType} · ${startDate} → ${endDate})`,\n      blocks: [\n        { type: 'header', text: { type: 'plain_text', text: '🗓️ QuestO Leave & Streak Freeze Update' } },\n        {\n          type: 'section',\n          fields: [\n            { type: 'mrkdwn', text: `*Member:* ${employeeName}` },\n            { type: 'mrkdwn', text: `*Type:* ${leaveType} (${daysCount}d)` },\n            { type: 'mrkdwn', text: `*Window:* ${startDate} → ${endDate}` },\n            { type: 'mrkdwn', text: `*Streak Protection:* ${streakFrozen ? 'Active' : 'Standard'}` }\n          ]\n        }\n      ]\n    }\n  }\n}];"
       },
-      "id": "node-filter-requested",
-      "name": "Is Leave Requested?",
-      "type": "n8n-nodes-base.if",
+      "id": "node-leave-evaluate",
+      "name": "Process Leave & Streak Freeze Policy",
+      "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [460, 300]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://slack.com/api/chat.postMessage",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "name": "Authorization",
-              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+              "id": "cond-leave-slack",
+              "leftValue": "={{ $json.hasSlack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
+          ],
+          "combinator": "and"
         },
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"channel\": \"{{ $('Questo Outbound Leave Event').item.json.body.payload.approverEmail }}\",\n  \"text\": \"🏖️ Leave Request: {{ $('Questo Outbound Leave Event').item.json.body.payload.employeeEmail }} ({{ $('Questo Outbound Leave Event').item.json.body.payload.daysCount }} days)\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"🏖️ New Leave / PTO Application\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Employee:* {{ $('Questo Outbound Leave Event').item.json.body.payload.employeeEmail }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Role Tier:* {{ $('Questo Outbound Leave Event').item.json.body.payload.roleTier }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Dates:* {{ $('Questo Outbound Leave Event').item.json.body.payload.startDate }} to {{ $('Questo Outbound Leave Event').item.json.body.payload.endDate }} ({{ $('Questo Outbound Leave Event').item.json.body.payload.daysCount }} days)\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Type:* {{ $('Questo Outbound Leave Event').item.json.body.payload.leaveType }}\"\n        }\n      ]\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Reason:*\\n>{{ $('Questo Outbound Leave Event').item.json.body.payload.reason }}\"\n      }\n    },\n    {\n      \"type\": \"context\",\n      \"elements\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"ℹ️ Approving will *freeze their standup streak* and *auto-reschedule active tasks*.\"\n        }\n      ]\n    }\n  ]\n}",
         "options": {}
+      },
+      "id": "node-if-leave-slack",
+      "name": "Has Slack Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Process Leave & Streak Freeze Policy').first().json.slackWebhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Process Leave & Streak Freeze Policy').first().json.slackPayload) }}",
+        "options": {
+          "timeout": 8000
+        }
       },
       "id": "node-notify-manager-slack",
       "name": "Notify Manager on Slack",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [700, 260]
+      "onError": "continueRegularOutput",
+      "position": [940, 180]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://script.google.com/macros/s/AKfycbw-ebxf2XNLaKO1pd7NWEFEsPZxVOPYPZo5KOYfbAP2da4feS6YSrQDLkv6gGCCZH6F3w/exec",
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"action\": \"APPROVE_LEAVE\",\n  \"token\": $env.QUESTO_AUTH_TOKEN,\n  \"data\": {\n    \"leaveId\": \"{{ $('Questo Outbound Leave Event').item.json.body.payload.leaveId }}\",\n    \"remarks\": \"Approved automatically via Manager Slack interaction.\"\n  }\n}",
-        "options": {}
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'leave-streak-freeze', leaveId: $('Process Leave & Streak Freeze Policy').first().json.leaveId, employeeName: $('Process Leave & Streak Freeze Policy').first().json.employeeName, streakFrozen: $('Process Leave & Streak Freeze Policy').first().json.streakFrozen, requiresApproval: $('Process Leave & Streak Freeze Policy').first().json.requiresApproval, approverEmail: $('Process Leave & Streak Freeze Policy').first().json.approverEmail, slackDispatched: $('Process Leave & Streak Freeze Policy').first().json.hasSlack }) }}",
+        "options": {
+          "responseCode": 200
+        }
       },
-      "id": "node-auto-approve-gas",
-      "name": "Call Questo API to Freeze Streak & Reschedule Tasks",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [940, 260]
+      "id": "node-leave-respond",
+      "name": "Return Leave Automation Receipt",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 300]
     }
   ],
   "connections": {
-    "Questo Outbound Leave Event": {
+    "QuestO Leave Event Webhook": {
       "main": [
         [
-          {
-            "node": "Is Leave Requested?",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Process Leave & Streak Freeze Policy", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Is Leave Requested?": {
+    "Process Leave & Streak Freeze Policy": {
       "main": [
         [
-          {
-            "node": "Notify Manager on Slack",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Has Slack Webhook?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Has Slack Webhook?": {
+      "main": [
+        [
+          { "node": "Notify Manager on Slack", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Return Leave Automation Receipt", "type": "main", "index": 0 }
         ]
       ]
     },
     "Notify Manager on Slack": {
       "main": [
         [
-          {
-            "node": "Call Questo API to Freeze Streak & Reschedule Tasks",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Return Leave Automation Receipt", "type": "main", "index": 0 }
         ]
       ]
     }

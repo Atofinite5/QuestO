@@ -3,6 +3,7 @@
  * Design: Apple × Airbnb × Linear Asynchronous Standup Workspace
  */
 import React, { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
   Send, CheckCircle2, Clock, Search,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
-import { ApiService, InternEodItem } from '../../services/api';
+import { ApiService, GitHubDeveloperStatus, InternEodItem, WorkVerificationReport } from '../../services/api';
+import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { TaskItem, TeamMember } from '../../types';
 import { StandupsSkeleton } from '../../components/ui/Loading';
 
@@ -71,7 +73,22 @@ const StandupRow: React.FC<{
   onAcknowledge: () => void;
   isAcknowledging: boolean;
   isExec: boolean;
-}> = ({ eod, isExpanded, onToggle, feedbackValue, onFeedbackChange, onAcknowledge, isAcknowledging, isExec }) => {
+  verification?: WorkVerificationReport;
+  isVerifying: boolean;
+  onVerify: () => void;
+}> = ({
+  eod,
+  isExpanded,
+  onToggle,
+  feedbackValue,
+  onFeedbackChange,
+  onAcknowledge,
+  isAcknowledging,
+  isExec,
+  verification,
+  isVerifying,
+  onVerify,
+}) => {
   const timeStr = new Date(eod.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const dateStr = new Date(eod.timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const isAcked =
@@ -123,7 +140,8 @@ const StandupRow: React.FC<{
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {verification && <VerificationPill report={verification} compact />}
           {eod.hasBlocker && !isAcked ? (
             <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-0.5 rounded-full">
               CTO Review
@@ -174,6 +192,14 @@ const StandupRow: React.FC<{
                 <p className="text-[12px] leading-relaxed">{eod.blockers}</p>
               </div>
             )}
+
+            {/* Independent Proof-of-Work & Code Quality Audit */}
+            <VerificationAuditCard
+              title="Independent Proof-of-Work & Code Quality Audit"
+              report={verification}
+              isVerifying={isVerifying}
+              onVerify={onVerify}
+            />
 
             {/* CTO Feedback thread */}
             {eod.ctoFeedback && (
@@ -276,12 +302,29 @@ export const StandupsPage: React.FC = () => {
     sentiment: string;
   } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        rec.onstop = null;
+        try {
+          rec.stop();
+        } catch {}
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   // Nudge states
   const [nudgedMembers, setNudgedMembers] = useState<Record<string, boolean>>({});
   const [nudgeNotice, setNudgeNotice] = useState<{ name: string; email: string; message: string } | null>(null);
+  const [verificationMap, setVerificationMap] = useState<Record<string, WorkVerificationReport>>({});
+  const [verifyingStandupId, setVerifyingStandupId] = useState<string | null>(null);
+  const [githubStatus, setGithubStatus] = useState<GitHubDeveloperStatus | null>(null);
 
   // Form State
   const [form, setForm] = useState({
@@ -300,19 +343,44 @@ export const StandupsPage: React.FC = () => {
       setForm(f => ({ ...f, name: user.name, email: user.email }));
     }
     loadData();
-  }, [user]);
+  }, [user?.email, user?.name]);
 
   const loadData = async () => {
     setIsLoading(true);
-    const [eods, t, tm] = await Promise.all([
+    const [eods, t, tm, verifications, ghStatus] = await Promise.all([
       ApiService.getRecentEods(),
       ApiService.getTasks(),
       ApiService.getTeam(),
+      ApiService.getWorkVerifications(),
+      ApiService.getGitHubDeveloperStatus(user?.email),
     ]);
+    setGithubStatus(ghStatus);
+    const standupVerifications: Record<string, WorkVerificationReport> = {};
+    for (const [k, v] of Object.entries(verifications || {})) {
+      if (k.startsWith('standup:')) {
+        standupVerifications[k.slice(8).toUpperCase()] = v;
+      }
+    }
     setEodList(eods);
     setTasks(t);
     setTeam(tm);
+    setVerificationMap(standupVerifications);
     setIsLoading(false);
+  };
+
+  const handleVerifyStandup = async (updateId: string) => {
+    setVerifyingStandupId(updateId);
+    try {
+      const res = await ApiService.verifyStandupWork(updateId);
+      if (res?.verification) {
+        setVerificationMap((prev) => ({
+          ...prev,
+          [updateId.toUpperCase()]: res.verification!,
+        }));
+      }
+    } finally {
+      setVerifyingStandupId(null);
+    }
   };
 
   const transcribeBlob = async (blob: Blob, fileName: string) => {
@@ -359,6 +427,7 @@ export const StandupsPage: React.FC = () => {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
@@ -366,6 +435,7 @@ export const StandupsPage: React.FC = () => {
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
         const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         void transcribeBlob(audioBlob, 'standup-voice.webm');
       };
@@ -469,9 +539,15 @@ export const StandupsPage: React.FC = () => {
       });
 
       setLastResult(res);
+      if (res.verification) {
+        setVerificationMap((prev) => ({
+          ...prev,
+          [res.updateId.toUpperCase()]: res.verification!,
+        }));
+      }
       addNotification({
-        title: `📋 Standup Submitted by ${form.name}`,
-        message: `Daily EOD report logged (+20 XP). ${res.hasBlocker ? '🚨 P0 blocker escalated to CTO.' : 'Sentinel verified delivery velocity.'}`,
+        title: `Standup Submitted by ${form.name}`,
+        message: `Daily EOD report logged (+20 XP). ${res.hasBlocker ? 'P0 blocker escalated to CTO.' : 'Sentinel verified delivery velocity.'}`,
         type: res.hasBlocker ? 'blocker' : 'standup',
         actionUrl: '/app/standups',
         targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
@@ -505,7 +581,7 @@ export const StandupsPage: React.FC = () => {
     await ApiService.acknowledgeEod(updateId, feedback);
 
     addNotification({
-      title: '✅ Blocker Resolved by Leadership',
+      title: 'Blocker Resolved by Leadership',
       message: `CTO posted directive: "${feedback.slice(0, 80)}..."`,
       type: 'directive',
       actionUrl: '/app/standups',
@@ -524,7 +600,7 @@ export const StandupsPage: React.FC = () => {
       `**${e.internName}** (${new Date(e.timestamp).toLocaleDateString()}):\n` +
       `• Done: ${e.doneYesterday.replace(/\n/g, ' ')}\n` +
       `• Planned: ${e.plannedToday.replace(/\n/g, ' ')}\n` +
-      (e.hasBlocker ? `• 🚨 BLOCKER: ${e.blockers}\n` : '')
+      (e.hasBlocker ? `• BLOCKER: ${e.blockers}\n` : '')
     )).join('\n---\n');
 
     navigator.clipboard.writeText(digest);
@@ -534,7 +610,7 @@ export const StandupsPage: React.FC = () => {
 
   const handleNudgeMember = async (member: { name: string; email: string; role?: string }) => {
     addNotification({
-      title: `🔔 Standup Reminder for ${member.name}`,
+      title: `Standup Reminder for ${member.name}`,
       message: `Leadership nudged ${member.name} (${member.email}) to submit today's EOD standup.`,
       type: 'nudge',
       actionUrl: '/app/standups',
@@ -560,7 +636,7 @@ export const StandupsPage: React.FC = () => {
   const handleSimulateCheckin = async (member: { name: string; email: string }) => {
     await ApiService.simulateStandup(member.email, member.name);
     addNotification({
-      title: `📋 Standup Submitted by ${member.name}`,
+      title: `Standup Submitted by ${member.name}`,
       message: `${member.name} submitted their daily EOD standup (+20 XP). Evaluated by Sentinel.`,
       type: 'standup',
       actionUrl: '/app/standups',
@@ -722,7 +798,7 @@ export const StandupsPage: React.FC = () => {
               onClick={() => setSelectedMemberFilter(null)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer shrink-0 ${
                 selectedMemberFilter === null
-                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
+                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 '
                   : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300'
               }`}
             >
@@ -795,7 +871,7 @@ export const StandupsPage: React.FC = () => {
         <div className="max-w-7xl mx-auto space-y-5">
           {/* Nudge confirmation banner */}
           {nudgeNotice && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700 shadow-sm text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700  text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0">
                   <BellRing className="w-4 h-4" />
@@ -969,6 +1045,9 @@ export const StandupsPage: React.FC = () => {
                       onAcknowledge={() => handleAck(eod.updateId)}
                       isAcknowledging={ackLoading === eod.updateId}
                       isExec={isExec}
+                      verification={verificationMap[eod.updateId.toUpperCase()]}
+                      isVerifying={verifyingStandupId === eod.updateId}
+                      onVerify={() => void handleVerifyStandup(eod.updateId)}
                     />
                   ))
                 )}
@@ -983,8 +1062,30 @@ export const StandupsPage: React.FC = () => {
                     Submit Daily EOD Standup
                   </h2>
                   <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Evaluated automatically by Sentinel for blocker routing.
+                    Independently verified against your GitHub PRs &amp; task repos.
                   </p>
+                  <div className="mt-1.5">
+                    {githubStatus?.connected ? (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>GitHub OAuth: @{githubStatus.githubLogin}</span>
+                      </span>
+                    ) : githubStatus?.oauthReady ? (
+                      <a
+                        href={ApiService.getGitHubOAuthUrl(user?.email, '/app/standups')}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
+                      >
+                        <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
+                      </a>
+                    ) : (
+                      <Link
+                        to="/app/settings"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
+                      >
+                        <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
+                      </Link>
+                    )}
+                  </div>
                 </div>
 
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
@@ -1118,7 +1219,7 @@ export const StandupsPage: React.FC = () => {
                           onClick={() => setForm(f => ({ ...f, sentiment: opt.id }))}
                           className={`py-2 px-3 rounded-xl text-left text-[11px] font-medium border flex items-center gap-2 transition-all cursor-pointer ${
                             active
-                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-xs'
+                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white '
                               : 'bg-zinc-50/75 dark:bg-zinc-950 border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300'
                           }`}
                         >
@@ -1133,7 +1234,7 @@ export const StandupsPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs transition-all flex items-center justify-center gap-2  disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <>

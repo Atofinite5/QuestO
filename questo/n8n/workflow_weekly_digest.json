@@ -1,5 +1,5 @@
 {
-  "name": "Questo - Weekly Digest & Champion Leaderboard Bot",
+  "name": "QuestO - Weekly Executive Digest & Leaderboard Bot",
   "nodes": [
     {
       "parameters": {
@@ -17,69 +17,173 @@
       "name": "Every Friday at 17:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [240, 300]
+      "position": [220, 200]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://script.google.com/macros/s/AKfycbw-ebxf2XNLaKO1pd7NWEFEsPZxVOPYPZo5KOYfbAP2da4feS6YSrQDLkv6gGCCZH6F3w/exec",
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"action\": \"TRIGGER_WEEKLY_REPORT\",\n  \"token\": $env.QUESTO_AUTH_TOKEN\n}",
+        "httpMethod": "POST",
+        "path": "questo-weekly-digest",
+        "responseMode": "responseNode",
         "options": {}
       },
-      "id": "node-trigger-gas-weekly",
-      "name": "Trigger Questo Weekly Report In GAS",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "id": "node-webhook-digest",
+      "name": "On-Demand Digest Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "questo-weekly-digest",
+      "position": [220, 420]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst team = Array.isArray(b.team) ? b.team : [];\nconst tasks = Array.isArray(b.tasks) ? b.tasks : [];\n\nconst sortedTeam = [...team].sort((a, x) => Number(x.totalXp || 0) - Number(a.totalXp || 0));\nconst mvp = sortedTeam[0] || { name: 'Workspace Team', email: 'team@questo.app', totalXp: 0 };\nconst completedCount = tasks.filter((t) => String(t.status || '') === 'Done').length;\nconst blockerCount = tasks.filter((t) => String(t.priority || '').includes('P0') && String(t.status || '') !== 'Done').length;\n\nconst slackWebhookUrl = String(b.slackWebhookUrl || ($vars && $vars.SLACK_WEBHOOK_URL) || '').trim();\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n\nreturn [{\n  json: {\n    generatedAt: new Date().toISOString(),\n    hasQuestOCallback: Boolean(questoApiUrl),\n    questoApiUrl,\n    hasSlack: Boolean(slackWebhookUrl),\n    slackWebhookUrl,\n    digest: {\n      mvpName: mvp.name || mvp.email,\n      mvpEmail: mvp.email,\n      mvpXp: Number(mvp.totalXp || 0),\n      completedQuests: completedCount,\n      openBlockers: blockerCount,\n      teamSize: team.length\n    },\n    slackPayload: {\n      text: `🏆 QuestO Weekly Digest — MVP: ${mvp.name || mvp.email} (${mvp.totalXp || 0} XP) | Completed: ${completedCount} | Open P0s: ${blockerCount}`,\n      blocks: [\n        { type: 'header', text: { type: 'plain_text', text: '⚔️ QuestO Weekly Digest & Leaderboard' } },\n        {\n          type: 'section',\n          fields: [\n            { type: 'mrkdwn', text: `*👑 Weekly MVP:*\\n${mvp.name || mvp.email} (${mvp.totalXp || 0} XP)` },\n            { type: 'mrkdwn', text: `*⚡ Quests Completed:*\\n${completedCount} Done · ${blockerCount} Open P0` }\n          ]\n        }\n      ]\n    },\n    isWebhookTrigger: Boolean(raw.headers)\n  }\n}];"
+      },
+      "id": "node-compile-digest",
+      "name": "Compile Executive Digest & MVP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [480, 300]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://slack.com/api/chat.postMessage",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "name": "Authorization",
-              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+              "id": "cond-digest-slack",
+              "leftValue": "={{ $json.hasSlack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
+          ],
+          "combinator": "and"
         },
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"channel\": \"#general\",\n  \"text\": \"🏆 *QUESTO WEEKLY DIGEST & LEADERBOARD* 🏆\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"⚔️ Questo Weekly Quest Digest & Leaderboard\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"Awesome work this week team! Here is the weekly operational recap and our top performers.\"\n      }\n    },\n    {\n      \"type\": \"divider\"\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*👑 MVP of the Week:*\\n`sarah@company.com` (+840 XP)\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*⚡ Quests Closed:*\\n`18 Completed`\"\n        }\n      ]\n    }\n  ]\n}",
         "options": {}
+      },
+      "id": "node-if-digest-slack",
+      "name": "Has Slack Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Compile Executive Digest & MVP').first().json.slackWebhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Compile Executive Digest & MVP').first().json.slackPayload) }}",
+        "options": {
+          "timeout": 8000
+        }
       },
       "id": "node-post-slack-digest",
       "name": "Announce Weekly Champions on Slack",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [720, 300]
+      "onError": "continueRegularOutput",
+      "position": [960, 180]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-digest-webhook-reply",
+              "leftValue": "={{ $('Compile Executive Digest & MVP').first().json.isWebhookTrigger }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-digest-webhook",
+      "name": "Triggered via Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'weekly-executive-digest', digest: $('Compile Executive Digest & MVP').first().json.digest, slackDispatched: $('Compile Executive Digest & MVP').first().json.hasSlack }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-digest-respond",
+      "name": "Return Weekly Digest",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1420, 220]
     }
   ],
   "connections": {
     "Every Friday at 17:00": {
       "main": [
         [
-          {
-            "node": "Trigger Questo Weekly Report In GAS",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Compile Executive Digest & MVP", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Trigger Questo Weekly Report In GAS": {
+    "On-Demand Digest Webhook": {
       "main": [
         [
-          {
-            "node": "Announce Weekly Champions on Slack",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Compile Executive Digest & MVP", "type": "main", "index": 0 }
         ]
+      ]
+    },
+    "Compile Executive Digest & MVP": {
+      "main": [
+        [
+          { "node": "Has Slack Webhook?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Has Slack Webhook?": {
+      "main": [
+        [
+          { "node": "Announce Weekly Champions on Slack", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Triggered via Webhook?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Announce Weekly Champions on Slack": {
+      "main": [
+        [
+          { "node": "Triggered via Webhook?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Triggered via Webhook?": {
+      "main": [
+        [
+          { "node": "Return Weekly Digest", "type": "main", "index": 0 }
+        ],
+        []
       ]
     }
   },

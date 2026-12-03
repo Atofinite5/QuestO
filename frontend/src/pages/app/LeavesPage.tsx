@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import {
   Plus, Check, X, ShieldCheck,
@@ -12,6 +12,16 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { PERMISSIONS } from '../../lib/permissions';
+import { sanitizeAttachmentUrl } from '../../lib/url';
+
+const getDefaultLeaveDates = () => {
+  const start = new Date();
+  const end = new Date(start.getTime() + 2 * 86_400_000);
+  return {
+    start: start.toISOString().slice(0, 10),
+    end: end.toISOString().slice(0, 10),
+  };
+};
 
 const AVATAR_TONES = [
   'bg-indigo-50 text-indigo-700 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
@@ -219,13 +229,14 @@ export const LeavesPage: React.FC = () => {
     );
   }, [roleTier]);
   const [customCategoryLabel, setCustomCategoryLabel] = useState('');
-  const [startDate, setStartDate] = useState('2026-09-28');
-  const [endDate, setEndDate] = useState('2026-09-30');
+  const [startDate, setStartDate] = useState(() => getDefaultLeaveDates().start);
+  const [endDate, setEndDate] = useState(() => getDefaultLeaveDates().end);
   const [reason, setReason] = useState('');
   const [docMode, setDocMode] = useState<'upload' | 'link'>('upload');
   const [documentName, setDocumentName] = useState('');
   const [documentUrl, setDocumentUrl] = useState('');
   const [docError, setDocError] = useState<string | null>(null);
+  const [isSubmittingLeave, setIsSubmittingLeave] = useState(false);
   const docInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleDocumentFile = (file: File) => {
@@ -244,8 +255,11 @@ export const LeavesPage: React.FC = () => {
   };
 
   const resetLeaveForm = () => {
+    const defaults = getDefaultLeaveDates();
     setLeaveType(roleMeta.defaultCategory);
     setCustomCategoryLabel('');
+    setStartDate(defaults.start);
+    setEndDate(defaults.end);
     setReason('');
     setDocMode('upload');
     setDocumentName('');
@@ -256,10 +270,10 @@ export const LeavesPage: React.FC = () => {
   const handleApprove = async (leaveId: string) => {
     const targetLeave = leaves.find(l => l.leaveId === leaveId);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || 'cto@questo.app');
+    await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || '');
     if (targetLeave) {
       addNotification({
-        title: `🌴 Leave Approved (${targetLeave.leaveId})`,
+        title: `Leave Approved (${targetLeave.leaveId})`,
         message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was approved with streak protection.`,
         type: 'leave',
         actionUrl: '/app/leaves',
@@ -272,10 +286,10 @@ export const LeavesPage: React.FC = () => {
 
   const handleReject = async (leaveId: string) => {
     const targetLeave = leaves.find(l => l.leaveId === leaveId);
-    await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || 'cto@questo.app');
+    await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || '');
     if (targetLeave) {
       addNotification({
-        title: `📋 Leave Update (${targetLeave.leaveId})`,
+        title: `Leave Update (${targetLeave.leaveId})`,
         message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was declined.`,
         type: 'leave',
         actionUrl: '/app/leaves',
@@ -288,102 +302,131 @@ export const LeavesPage: React.FC = () => {
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reason.trim()) return;
+    if (!reason.trim() || isSubmittingLeave) return;
+    setIsSubmittingLeave(true);
+    try {
+      const resolvedCategory =
+        leaveType === 'Other' && customCategoryLabel.trim()
+          ? `Other: ${customCategoryLabel.trim()}`
+          : leaveType;
+      const trimmedDocUrl = sanitizeAttachmentUrl(documentUrl) || '';
+      const resolvedDocName =
+        documentName.trim() ||
+        (trimmedDocUrl ? 'Supporting Document' : undefined);
 
-    const resolvedCategory =
-      leaveType === 'Other' && customCategoryLabel.trim()
-        ? `Other: ${customCategoryLabel.trim()}`
-        : leaveType;
-    const trimmedDocUrl = documentUrl.trim();
-    const resolvedDocName =
-      documentName.trim() ||
-      (trimmedDocUrl ? 'Supporting Document' : undefined);
+      const newLeave: LeaveRequest = {
+        leaveId: 'LVE-' + Math.floor(1004 + Math.random() * 8000),
+        employeeEmail: user?.email || '',
+        employeeName: user?.name || 'Team Member',
+        leaveType: resolvedCategory,
+        startDate: startDate,
+        endDate: endDate,
+        daysCount: computeInclusiveDays(startDate, endDate),
+        reason: reason.trim(),
+        ...(trimmedDocUrl ? { documentUrl: trimmedDocUrl, documentName: resolvedDocName } : {}),
+        status: 'Pending',
+        streakProtected: false,
+        tasksRescheduled: 0,
+        submittedAt: new Date().toISOString().substring(0, 19).replace('T', ' ')
+      };
 
-    const newLeave: LeaveRequest = {
-      leaveId: 'LVE-' + Math.floor(1004 + Math.random() * 8000),
-      employeeEmail: user?.email || '',
-      employeeName: user?.name || 'Team Member',
-      leaveType: resolvedCategory,
-      startDate: startDate,
-      endDate: endDate,
-      daysCount: computeInclusiveDays(startDate, endDate),
-      reason: reason.trim(),
-      ...(trimmedDocUrl ? { documentUrl: trimmedDocUrl, documentName: resolvedDocName } : {}),
-      status: 'Pending',
-      streakProtected: false,
-      tasksRescheduled: 0,
-      submittedAt: new Date().toISOString().substring(0, 19).replace('T', ' ')
-    };
-
-    await ApiService.submitLeave(newLeave);
-    addNotification({
-      title: `🌴 Leave Request Submitted by ${newLeave.employeeName}`,
-      message: `${newLeave.leaveType} leave (${newLeave.startDate} to ${newLeave.endDate}) awaiting leadership approval.`,
-      type: 'leave',
-      actionUrl: '/app/leaves',
-      targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
-      targetEmails: newLeave.employeeEmail ? [newLeave.employeeEmail] : undefined,
-      targetNames: [newLeave.employeeName],
-    });
-    await loadLeaves();
-    setShowRequestModal(false);
-    resetLeaveForm();
+      await ApiService.submitLeave(newLeave);
+      addNotification({
+        title: `Leave Request Submitted by ${newLeave.employeeName}`,
+        message: `${newLeave.leaveType} leave (${newLeave.startDate} to ${newLeave.endDate}) awaiting leadership approval.`,
+        type: 'leave',
+        actionUrl: '/app/leaves',
+        targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
+        targetEmails: newLeave.employeeEmail ? [newLeave.employeeEmail] : undefined,
+        targetNames: [newLeave.employeeName],
+      });
+      await loadLeaves();
+      setShowRequestModal(false);
+      resetLeaveForm();
+    } finally {
+      setIsSubmittingLeave(false);
+    }
   };
 
-  const pendingCount = leaves.filter((l) => l.status === 'Pending').length;
-  const approvedCount = leaves.filter((l) => l.status === 'Approved').length;
-  const rejectedCount = leaves.filter((l) => l.status === 'Rejected').length;
-  const totalCoveredDays = leaves
-    .filter((l) => l.status === 'Approved')
-    .reduce((sum, l) => sum + (Number(l.daysCount) || 0), 0);
-  const scheduledLeaves = [...leaves]
-    .filter((l) => l.status !== 'Rejected')
-    .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
-  const uniqueMembersOff = new Set(
-    leaves.filter((l) => l.status === 'Approved').map((l) => l.employeeEmail || l.employeeName)
-  ).size;
+  const {
+    pendingCount,
+    approvedCount,
+    rejectedCount,
+    totalCoveredDays,
+    scheduledLeaves,
+    uniqueMembersOff,
+    overlapPairs,
+    categoryBreakdown,
+    maxCategoryDays,
+  } = useMemo(() => {
+    const pending = leaves.filter((l) => l.status === 'Pending').length;
+    const approved = leaves.filter((l) => l.status === 'Approved').length;
+    const rejected = leaves.filter((l) => l.status === 'Rejected').length;
+    const coveredDays = leaves
+      .filter((l) => l.status === 'Approved')
+      .reduce((sum, l) => sum + (Number(l.daysCount) || 0), 0);
+    const scheduled = [...leaves]
+      .filter((l) => l.status !== 'Rejected')
+      .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+    const membersOff = new Set(
+      leaves.filter((l) => l.status === 'Approved').map((l) => l.employeeEmail || l.employeeName)
+    ).size;
 
-  const overlapPairs: Array<{ first: string; second: string; window: string }> = [];
-  for (let i = 0; i < scheduledLeaves.length; i += 1) {
-    for (let j = i + 1; j < scheduledLeaves.length; j += 1) {
-      const a = scheduledLeaves[i];
-      const b = scheduledLeaves[j];
-      if (
-        (a.employeeEmail || a.employeeName) !== (b.employeeEmail || b.employeeName) &&
-        hasDateOverlap(a.startDate, a.endDate, b.startDate, b.endDate)
-      ) {
-        overlapPairs.push({
-          first: a.employeeName.split(' ')[0],
-          second: b.employeeName.split(' ')[0],
-          window: `${formatHumanDate(a.startDate)}`,
-        });
+    const overlaps: Array<{ first: string; second: string; window: string }> = [];
+    for (let i = 0; i < scheduled.length; i += 1) {
+      for (let j = i + 1; j < scheduled.length; j += 1) {
+        const a = scheduled[i];
+        const b = scheduled[j];
+        if (
+          (a.employeeEmail || a.employeeName) !== (b.employeeEmail || b.employeeName) &&
+          hasDateOverlap(a.startDate, a.endDate, b.startDate, b.endDate)
+        ) {
+          overlaps.push({
+            first: (a.employeeName || 'Member').split(' ')[0],
+            second: (b.employeeName || 'Member').split(' ')[0],
+            window: `${formatHumanDate(a.startDate)}`,
+          });
+        }
       }
     }
-  }
 
-  const categoryBreakdown = Object.entries(
-    leaves.reduce<Record<string, number>>((acc, item) => {
-      const key = item.leaveType || 'Other';
-      acc[key] = (acc[key] || 0) + (Number(item.daysCount) || 1);
-      return acc;
-    }, {})
-  )
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4);
-  const maxCategoryDays = Math.max(1, ...categoryBreakdown.map(([, d]) => d));
+    const breakdown = Object.entries(
+      leaves.reduce<Record<string, number>>((acc, item) => {
+        const key = item.leaveType || 'Other';
+        acc[key] = (acc[key] || 0) + (Number(item.daysCount) || 1);
+        return acc;
+      }, {})
+    )
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
 
-  const filteredLeaves = leaves.filter((item) => {
-    const matchStatus = statusFilter === 'All' || item.status === statusFilter;
+    return {
+      pendingCount: pending,
+      approvedCount: approved,
+      rejectedCount: rejected,
+      totalCoveredDays: coveredDays,
+      scheduledLeaves: scheduled,
+      uniqueMembersOff: membersOff,
+      overlapPairs: overlaps,
+      categoryBreakdown: breakdown,
+      maxCategoryDays: Math.max(1, ...breakdown.map(([, d]) => d)),
+    };
+  }, [leaves]);
+
+  const filteredLeaves = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const matchSearch =
-      !q ||
-      item.employeeName.toLowerCase().includes(q) ||
-      item.employeeEmail.toLowerCase().includes(q) ||
-      item.leaveType.toLowerCase().includes(q) ||
-      item.reason.toLowerCase().includes(q) ||
-      item.leaveId.toLowerCase().includes(q);
-    return matchStatus && matchSearch;
-  });
+    return leaves.filter((item) => {
+      const matchStatus = statusFilter === 'All' || item.status === statusFilter;
+      const matchSearch =
+        !q ||
+        (item.employeeName || '').toLowerCase().includes(q) ||
+        (item.employeeEmail || '').toLowerCase().includes(q) ||
+        (item.leaveType || '').toLowerCase().includes(q) ||
+        (item.reason || '').toLowerCase().includes(q) ||
+        (item.leaveId || '').toLowerCase().includes(q);
+      return matchStatus && matchSearch;
+    });
+  }, [leaves, statusFilter, searchQuery]);
 
   return (
     <div className="flex-1 flex flex-col min-h-full bg-[#FAFAFB] dark:bg-zinc-950">
@@ -678,14 +721,14 @@ export const LeavesPage: React.FC = () => {
                           {item.reason}
                         </p>
 
-                        {item.documentUrl && (
+                        {sanitizeAttachmentUrl(item.documentUrl) && (
                           <div className="pt-0.5">
                             <a
-                              href={item.documentUrl}
+                              href={sanitizeAttachmentUrl(item.documentUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               download={
-                                item.documentUrl.startsWith('data:')
+                                item.documentUrl?.startsWith('data:')
                                   ? item.documentName || 'supporting-document'
                                   : undefined
                               }
@@ -755,7 +798,7 @@ export const LeavesPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleApprove(item.leaveId)}
-                                  className="px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                                  className="px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer "
                                 >
                                   <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
                                   <span>Approve</span>
@@ -945,7 +988,7 @@ export const LeavesPage: React.FC = () => {
             </div>
 
             {/* Streak Protection Card */}
-            <div className="rounded-2xl bg-zinc-950 dark:bg-zinc-900 border border-zinc-800 p-5 text-white space-y-2.5 shadow-sm">
+            <div className="rounded-2xl bg-zinc-950 dark:bg-zinc-900 border border-zinc-800 p-5 text-white space-y-2.5 ">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <span className="text-xs font-semibold tracking-tight">Streak Freeze Policy</span>
@@ -968,11 +1011,11 @@ export const LeavesPage: React.FC = () => {
         const totalDays = computeInclusiveDays(startDate, endDate);
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
             onClick={() => { setShowRequestModal(false); resetLeaveForm(); }}
           >
             <div
-              className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl"
+              className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.08)]"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-6 py-4 flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 shrink-0">

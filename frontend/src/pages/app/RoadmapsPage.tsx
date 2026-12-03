@@ -16,6 +16,7 @@ import {
 import { ApiService, RoadmapMilestone } from '../../services/api';
 import { TaskItem } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
 
 interface ActiveInitiative {
@@ -82,7 +83,7 @@ export const RoadmapsPage: React.FC = () => {
 
     // Check if this action completes the milestone
     const currentMilestone = selectedInitiative.milestones[mIdx];
-    const allOthersDone = currentMilestone.deliverables.every((_, idx) => {
+    const allOthersDone = (currentMilestone?.deliverables || []).every((_, idx) => {
       if (idx === dIdx) return nextState;
       return checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${idx}`];
     });
@@ -97,8 +98,8 @@ export const RoadmapsPage: React.FC = () => {
     let totalDeliverables = 0;
     let completedDeliverables = 0;
 
-    init.milestones.forEach((m, mIdx) => {
-      m.deliverables.forEach((_, dIdx) => {
+    (init.milestones || []).forEach((m, mIdx) => {
+      (m.deliverables || []).forEach((_, dIdx) => {
         totalDeliverables++;
         if (checkedDeliverables[`${init.id}-${mIdx}-${dIdx}`]) {
           completedDeliverables++;
@@ -127,7 +128,7 @@ export const RoadmapsPage: React.FC = () => {
   };
 
   const handleAcceptAndProvision = async () => {
-    if (!generatedRoadmap) return;
+    if (!generatedRoadmap || !PERMISSIONS.canCreateRoadmaps(user?.role) || isProvisioning) return;
     setIsProvisioning(true);
 
     const baseDate = new Date();
@@ -178,7 +179,7 @@ export const RoadmapsPage: React.FC = () => {
 
     confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
     setStatusMessage(
-      `🎉 Accepted! Provisioned ${provisionedTasks.length} milestone quests directly into the Task Queue for ${internName || 'the team'}.`
+      `Provisioned ${provisionedTasks.length} milestone quests directly into the Task Queue for ${internName || 'the team'}.`
     );
   };
 
@@ -212,7 +213,7 @@ export const RoadmapsPage: React.FC = () => {
             onClick={() => setActiveTab('initiatives')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
               activeTab === 'initiatives'
-                ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white '
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
             }`}
           >
@@ -224,7 +225,7 @@ export const RoadmapsPage: React.FC = () => {
             onClick={() => setActiveTab('deconstructor')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
               activeTab === 'deconstructor'
-                ? 'bg-indigo-600 text-white shadow-xs'
+                ? 'bg-indigo-600 text-white '
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
             }`}
           >
@@ -237,7 +238,7 @@ export const RoadmapsPage: React.FC = () => {
       {/* ── TAB 1: ACTIVE INITIATIVES & GANTT ROADMAP ── */}
       {activeTab === 'initiatives' && (
         initiatives.length === 0 || !selectedInitiative ? (
-          <div className="p-12 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-3">
+          <div className="p-12 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-3">
             <Layers className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white">No active roadmap initiatives yet</h3>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">
@@ -297,7 +298,7 @@ export const RoadmapsPage: React.FC = () => {
                     </div>
                     <div className="w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all duration-300"
+                        className="h-full bg-[#4F46E5] dark:bg-[#818CF8] rounded-full transition-ui"
                         style={{ width: `${prog}%` }}
                       />
                     </div>
@@ -316,7 +317,7 @@ export const RoadmapsPage: React.FC = () => {
           </div>
 
           {/* Active Initiative Detail Strip */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-4">
+          <div className="p-6 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800  space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2 mb-1">
@@ -357,9 +358,10 @@ export const RoadmapsPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {selectedInitiative.milestones.map((milestone, mIdx) => {
-                const totalMDelivs = milestone.deliverables.length;
-                const completedMDelivs = milestone.deliverables.filter((_, dIdx) => 
+              {(selectedInitiative.milestones || []).map((milestone, mIdx) => {
+                const deliverables = milestone.deliverables || [];
+                const totalMDelivs = deliverables.length;
+                const completedMDelivs = deliverables.filter((_, dIdx) => 
                   checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${dIdx}`]
                 ).length;
                 const isMilestoneComplete = totalMDelivs > 0 && completedMDelivs === totalMDelivs;
@@ -367,7 +369,7 @@ export const RoadmapsPage: React.FC = () => {
                 return (
                   <div
                     key={milestone.week}
-                    className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border transition-all shadow-xs space-y-4 ${
+                    className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border transition-all  space-y-4 ${
                       isMilestoneComplete
                         ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/10'
                         : 'border-zinc-200 dark:border-zinc-800'
@@ -407,7 +409,7 @@ export const RoadmapsPage: React.FC = () => {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
                         Deliverables:
                       </span>
-                      {milestone.deliverables.map((deliv, dIdx) => {
+                      {deliverables.map((deliv, dIdx) => {
                         const isDone = !!checkedDeliverables[`${selectedInitiative.id}-${mIdx}-${dIdx}`];
 
                         return (
@@ -463,7 +465,7 @@ export const RoadmapsPage: React.FC = () => {
       {/* ── TAB 2: AUTONOMOUS VISION DECONSTRUCTOR ── */}
       {activeTab === 'deconstructor' && (
         <div className="space-y-6">
-          <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-5">
+          <div className="p-6 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800  space-y-5">
             <div className="flex items-center gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800">
               <div className="p-2.5 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">
                 <Sparkles className="w-5 h-5" />
@@ -555,7 +557,7 @@ export const RoadmapsPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isGenerating}
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors flex items-center gap-2 shadow-xs disabled:opacity-50"
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors flex items-center gap-2  disabled:opacity-50"
                 >
                   {isGenerating ? (
                     <>
@@ -575,7 +577,7 @@ export const RoadmapsPage: React.FC = () => {
 
           {/* Generated Roadmap Review & Provisioning */}
           {generatedRoadmap && (
-            <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-5">
+            <div className="p-6 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800  space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800">
                 <div>
                   <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
@@ -590,7 +592,7 @@ export const RoadmapsPage: React.FC = () => {
                   type="button"
                   onClick={handleAcceptAndProvision}
                   disabled={isProvisioning}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors flex items-center gap-2 shadow-xs disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors flex items-center gap-2  disabled:opacity-50"
                 >
                   {isProvisioning ? (
                     <>

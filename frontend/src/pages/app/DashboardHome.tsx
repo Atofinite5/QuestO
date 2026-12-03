@@ -192,9 +192,9 @@ export const DashboardHome: React.FC = () => {
     void load(false);
   }, [user?.role]);
 
-  const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER' || user?.role === 'TRIAL_CANDIDATE';
-  const isStrictIntern = user?.role === 'INTERN' || user?.role === 'TRIAL_CANDIDATE';
-  const canResolve = PERMISSIONS.canResolveBlockers(user?.role) || user?.role === 'CEO';
+  const isIntern = PERMISSIONS.isFunctionalMember(user?.role);
+  const isStrictIntern = PERMISSIONS.isFunctionalMember(user?.role);
+  const canResolve = PERMISSIONS.canResolveBlockers(user?.role);
   const canApproveLeaves = PERMISSIONS.canApproveLeaves(user?.role);
 
   const handleAcknowledge = async (eodId: string) => {
@@ -203,7 +203,7 @@ export const DashboardHome: React.FC = () => {
     await ApiService.acknowledgeEod(eodId, reply);
     if (selectedEod) {
       addNotification({
-        title: `✅ Blocker Unblocked (${selectedEod.internName})`,
+        title: `Blocker Unblocked (${selectedEod.internName})`,
         message: reply,
         type: 'blocker',
         actionUrl: '/app/standups',
@@ -257,7 +257,7 @@ export const DashboardHome: React.FC = () => {
       );
       if (transition.next === 'Done') {
         addNotification({
-          title: `⚡ Quest Completed: ${task.taskId}`,
+          title: `Quest Completed: ${task.taskId}`,
           message: `${task.title} moved to Done (+${task.xpBounty} XP).`,
           type: 'quest',
           actionUrl: '/app/tasks',
@@ -371,7 +371,7 @@ export const DashboardHome: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate(isIntern ? '/app/standups' : '/app/analytics')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold  transition-all cursor-pointer"
               >
                 {isIntern ? <FileText className="w-3.5 h-3.5" /> : <BarChart3 className="w-3.5 h-3.5" />}
                 <span>{isIntern ? 'Submit EOD Standup' : 'Delivery Intelligence'}</span>
@@ -594,10 +594,10 @@ export const DashboardHome: React.FC = () => {
                         <td className="px-3 py-3.5 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             <span className={`w-6 h-6 rounded-full ring-1 flex items-center justify-center text-[10px] font-semibold shrink-0 ${avatarTone}`}>
-                              {task.assignee.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
+                              {(task.assignee || 'Unassigned').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
                             </span>
                             <span className="text-xs text-zinc-600 dark:text-zinc-300 hidden sm:inline">
-                              {task.assignee.split(' ')[0]}
+                              {(task.assignee || 'Unassigned').split(' ')[0]}
                             </span>
                           </span>
                         </td>
@@ -654,53 +654,57 @@ export const DashboardHome: React.FC = () => {
 
           {/* Blocker Escalation Queue */}
           {!isStrictIntern && activeBlockers.length > 0 && (
-            <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-rose-200/80 dark:border-rose-500/25 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-              <div className="px-5 py-3.5 border-b border-rose-100 dark:border-rose-500/15 bg-rose-50/40 dark:bg-rose-500/5 flex items-center justify-between gap-2">
+            <div className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-500" />
-                  <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                  <AlertTriangle className="w-4 h-4 text-[#DC2626]" strokeWidth={1.5} />
+                  <span className="text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA]">
                     Blocker Escalation Queue
                   </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] font-semibold tabular-nums">
-                  {activeBlockers.length} open
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#DC2626]/10 text-[#DC2626] dark:text-[#F87171] text-xs font-mono font-medium tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626]" />
+                  {activeBlockers.length} blocked
                 </span>
               </div>
-              <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                {activeBlockers.map((e) => {
-                  const avatarTone = getAvatarTone(e.internEmail || e.internName);
-                  return (
-                    <div key={e.updateId} className="px-5 py-4 flex items-start gap-3.5">
-                      <div className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center text-xs font-semibold shrink-0 ${avatarTone}`}>
-                        {e.internName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()}
+              <div className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                {activeBlockers.map((e) => (
+                  <div key={e.updateId} className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-[#F4F4F5]/60 dark:hover:bg-[#27272A]/40 transition-ui">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center shrink-0 mt-0.5">
+                        <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
                       </div>
-                      <div className="flex-1 min-w-0">
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 mb-0.5">
-                          <span className="text-xs font-semibold text-zinc-950 dark:text-white">{e.internName}</span>
-                          <span className="text-[10px] font-mono text-zinc-400">{e.updateId}</span>
-                          <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
-                            Needs Unblock
+                          <span className="text-sm font-bold text-[#18181B] dark:text-[#FAFAFA] truncate">
+                            {e.extractedRisks || e.blockers || 'Blocked standup escalation'}
                           </span>
                         </div>
-                        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                          {e.extractedRisks || e.blockers || 'Blocker details in standup log'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <span className="font-medium text-[#18181B] dark:text-[#FAFAFA]">{e.internName}</span>
+                          <span className="text-[#71717A] font-mono">{e.updateId}</span>
+                          {e.sentimentHealth && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F4F4F5] dark:bg-[#27272A] text-[#52525B] dark:text-[#A1A1AA] text-[11px] font-mono">
+                              Sentinel: {e.sentimentHealth}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      {canResolve && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedEod(e);
-                            setCtoReply('');
-                          }}
-                          className="shrink-0 px-3.5 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          Resolve
-                        </button>
-                      )}
                     </div>
-                  );
-                })}
+                    {canResolve && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedEod(e);
+                          setCtoReply('');
+                        }}
+                        className="shrink-0 h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold transition-ui cursor-pointer"
+                      >
+                        Triage
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -910,11 +914,11 @@ export const DashboardHome: React.FC = () => {
       {/* ── Blocker Resolution Modal (with Sentinel AI Draft) ── */}
       {selectedEod && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
           onClick={() => setSelectedEod(null)}
         >
           <div
-            className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl w-full max-w-lg overflow-hidden"
+            className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] w-full max-w-lg overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">

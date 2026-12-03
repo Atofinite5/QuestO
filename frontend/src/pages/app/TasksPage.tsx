@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
   Plus, Search, AlertOctagon, Clock, Award, Tag,
@@ -9,9 +10,11 @@ import {
   Flame, Zap, Check, Shield, GripVertical, GitPullRequest
 } from 'lucide-react';
 import { TaskItem } from '../../types';
-import { ApiService, GitHubPrItem } from '../../services/api';
+import { ApiService, GitHubDeveloperStatus, GitHubPrItem, WorkVerificationReport } from '../../services/api';
+import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
 import { DatePicker } from '../../components/ui/DatePicker';
 
@@ -72,7 +75,10 @@ const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - M
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
+  const canAssignTasks = PERMISSIONS.canAssignTasks(user?.role);
+  const canApproveDone = PERMISSIONS.canAwardBonusXP(user?.role);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -119,6 +125,13 @@ export const TasksPage: React.FC = () => {
     try { localStorage.setItem('questo_task_comments', JSON.stringify(comments)); } catch { /* ignore */ }
   }, [comments]);
 
+  useEffect(() => {
+    setNewSubtaskText('');
+    setNewCommentText('');
+    setDrawerTagInput('');
+    setShowBlockerEditor(false);
+  }, [selectedTask?.taskId]);
+
   // Create form state
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
@@ -131,9 +144,17 @@ export const TasksPage: React.FC = () => {
     return d.toISOString().substring(0, 10);
   });
   const [linkedPrMap, setLinkedPrMap] = useState<Record<string, GitHubPrItem>>({});
+  const [verificationMap, setVerificationMap] = useState<Record<string, WorkVerificationReport>>({});
+  const [verifyingTaskId, setVerifyingTaskId] = useState<string | null>(null);
+  const [newTaskRepo, setNewTaskRepo] = useState('Atofinite5/QuestO');
+  const [githubStatus, setGithubStatus] = useState<GitHubDeveloperStatus | null>(null);
 
   useEffect(() => {
     loadTasks();
+    ApiService.getGitHubDeveloperStatus(user?.email).then((gh) => {
+      setGithubStatus(gh);
+      if (gh.defaultRepo) setNewTaskRepo(gh.defaultRepo);
+    });
     ApiService.getTeam().then((tm) => {
       const members = tm.map(m => ({ name: m.name, email: m.email }));
       if (user?.name && !members.some(m => m.name.toLowerCase() === user.name.toLowerCase())) {
@@ -146,21 +167,58 @@ export const TasksPage: React.FC = () => {
 
   const loadTasks = async () => {
     setIsLoading(true);
-    const [loaded, gh] = await Promise.all([
+    const [loaded, gh, verifications] = await Promise.all([
       ApiService.getTasks(),
       ApiService.getGitHubMetrics(),
+      ApiService.getWorkVerifications(),
     ]);
     const prMap: Record<string, GitHubPrItem> = {};
     for (const pr of gh.pullRequests || []) {
       if (pr.linkedTaskId) prMap[pr.linkedTaskId.toUpperCase()] = pr;
     }
+    const taskVerifications: Record<string, WorkVerificationReport> = {};
+    for (const [k, v] of Object.entries(verifications || {})) {
+      if (k.startsWith('task:')) {
+        taskVerifications[k.slice(5).toUpperCase()] = v;
+      }
+    }
     setLinkedPrMap(prMap);
+    setVerificationMap(taskVerifications);
     setTasks(loaded);
     setIsLoading(false);
   };
 
+  const handleVerifyTask = async (taskId: string, prUrl?: string, repo?: string) => {
+    setVerifyingTaskId(taskId);
+    try {
+      const targetTask = tasks.find((t) => t.taskId === taskId);
+      const effectiveRepo = repo ?? targetTask?.repo;
+      const res = await ApiService.verifyTaskWork(taskId, {
+        ...(prUrl ? { prUrl } : {}),
+        ...(effectiveRepo ? { repo: effectiveRepo } : {}),
+      });
+      if (res?.verification) {
+        setVerificationMap((prev) => ({
+          ...prev,
+          [taskId.toUpperCase()]: res.verification!,
+        }));
+      }
+      if (res?.pullRequest) {
+        setLinkedPrMap((prev) => ({
+          ...prev,
+          [taskId.toUpperCase()]: res.pullRequest!,
+        }));
+      }
+    } finally {
+      setVerifyingTaskId(null);
+    }
+  };
+
   const handleStatusChange = async (taskId: string, newStatus: TaskItem['status']) => {
     setOpenStatusDropdown(null);
+    if (newStatus === 'Done' && !canApproveDone) {
+      return;
+    }
     // Optimistically move card immediately so drag-and-drop and quick buttons feel instant
     setTasks(prev => prev.map(t => t.taskId === taskId ? { ...t, status: newStatus } : t));
     if (selectedTask && selectedTask.taskId === taskId) {
@@ -169,6 +227,12 @@ export const TasksPage: React.FC = () => {
 
     const targetTask = tasks.find(t => t.taskId === taskId);
     const res = await ApiService.updateTaskStatus(taskId, newStatus);
+    if (res.verification) {
+      setVerificationMap((prev) => ({
+        ...prev,
+        [taskId.toUpperCase()]: res.verification!,
+      }));
+    }
     if (res.xpAwarded) {
       confetti({ particleCount: 80, spread: 75, origin: { y: 0.6 } });
       setAwardNotification({
@@ -188,40 +252,50 @@ export const TasksPage: React.FC = () => {
     }
     const loaded = await ApiService.getTasks();
     setTasks(loaded);
+    if (selectedTask?.taskId === taskId) {
+      const refreshed = loaded.find((t) => t.taskId === taskId);
+      if (refreshed) setSelectedTask(refreshed);
+    }
   };
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskTitle) return;
-    const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
-    const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
-    const newTask: TaskItem = {
-      taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
-      title: newTaskTitle,
-      description: newTaskDesc,
-      assignee: assigneeName,
-      assigneeEmail: matchedAssignee?.email || user?.email || '',
-      priority: newTaskPriority,
-      status: newTaskStatus,
-      xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
-      createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
-      deadline: newTaskDeadline + ' 18:00:00',
-      tags: ['sprint', 'feature'],
-    };
-    await ApiService.saveTask(newTask);
-    addNotification({
-      title: `📌 New Quest Assigned: ${newTask.title}`,
-      message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
-      type: 'quest',
-      actionUrl: '/app/tasks',
-      targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
-      targetNames: [newTask.assignee],
-    });
-    await loadTasks();
-    setShowCreateModal(false);
-    setNewTaskTitle('');
-    setNewTaskDesc('');
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.5 } });
+    if (!newTaskTitle || isCreatingTask) return;
+    setIsCreatingTask(true);
+    try {
+      const assigneeName = newTaskAssignee || user?.name || 'Unassigned';
+      const matchedAssignee = teamAssignees.find(m => m.name === assigneeName);
+      const newTask: TaskItem = {
+        taskId: 'QST-' + Math.floor(1008 + Math.random() * 8000),
+        title: newTaskTitle,
+        description: newTaskDesc,
+        assignee: assigneeName,
+        assigneeEmail: matchedAssignee?.email || user?.email || '',
+        priority: newTaskPriority,
+        status: newTaskStatus === 'Done' && !canApproveDone ? 'In Review' : newTaskStatus,
+        xpBounty: newTaskPriority === 'P0 - Blocker' ? 100 : newTaskPriority === 'P1 - High' ? 60 : newTaskPriority === 'P2 - Medium' ? 30 : 15,
+        createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
+        deadline: newTaskDeadline + ' 18:00:00',
+        repo: newTaskRepo.trim() || undefined,
+        tags: ['sprint', 'feature'],
+      };
+      await ApiService.saveTask(newTask);
+      setTasks((prev) => [newTask, ...prev.filter((t) => t.taskId !== newTask.taskId)]);
+      addNotification({
+        title: `📌 New Quest Assigned: ${newTask.title}`,
+        message: `${newTask.taskId} (${newTask.priority}, +${newTask.xpBounty} XP) assigned to ${newTask.assignee}.`,
+        type: 'quest',
+        actionUrl: '/app/tasks',
+        targetEmails: newTask.assigneeEmail ? [newTask.assigneeEmail] : undefined,
+        targetNames: [newTask.assignee],
+      });
+      setShowCreateModal(false);
+      setNewTaskTitle('');
+      setNewTaskDesc('');
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.5 } });
+    } finally {
+      setIsCreatingTask(false);
+    }
   };
 
   const handleToggleSubtask = (taskId: string, subId: string) => {
@@ -264,10 +338,16 @@ export const TasksPage: React.FC = () => {
   };
 
   const handleUpdateTaskField = async (taskId: string, patch: Partial<TaskItem>) => {
-    const existing = tasks.find((t) => t.taskId === taskId) || selectedTask;
-    if (!existing) return;
-    const updated: TaskItem = { ...existing, ...patch };
-    setTasks((prev) => prev.map((t) => (t.taskId === taskId ? updated : t)));
+    let nextUpdated: TaskItem | null = null;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.taskId !== taskId) return t;
+        nextUpdated = { ...t, ...patch };
+        return nextUpdated;
+      })
+    );
+    const updated: TaskItem | null = nextUpdated || (selectedTask?.taskId === taskId ? { ...selectedTask, ...patch } : null);
+    if (!updated) return;
     if (selectedTask?.taskId === taskId) {
       setSelectedTask(updated);
     }
@@ -293,23 +373,29 @@ export const TasksPage: React.FC = () => {
     }));
   };
 
-  const counts = {
-    total: tasks.length,
-    backlog: tasks.filter(t => t.status === 'Backlog').length,
-    inProgress: tasks.filter(t => t.status === 'In Progress').length,
-    ready: tasks.filter(t => t.status === 'Ready').length,
-    inReview: tasks.filter(t => t.status === 'In Review').length,
-    done: tasks.filter(t => t.status === 'Done').length,
-  };
+  const counts = useMemo(
+    () => ({
+      total: tasks.length,
+      backlog: tasks.filter(t => t.status === 'Backlog').length,
+      inProgress: tasks.filter(t => t.status === 'In Progress').length,
+      ready: tasks.filter(t => t.status === 'Ready').length,
+      inReview: tasks.filter(t => t.status === 'In Review').length,
+      done: tasks.filter(t => t.status === 'Done').length,
+    }),
+    [tasks]
+  );
 
   const completionRate = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0;
-  const totalBountyPool = tasks.reduce((sum, t) => sum + (t.xpBounty || 50), 0);
+  const totalBountyPool = useMemo(
+    () => tasks.reduce((sum, t) => sum + (t.xpBounty || 50), 0),
+    [tasks]
+  );
 
-  const filteredTasks = tasks.filter(t => {
+  const filteredTasks = useMemo(() => tasks.filter(t => {
     if (statusFilter === 'My Tasks') {
       return (
-        (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
-        (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
+        (user?.email && (t.assigneeEmail || '').toLowerCase() === user.email.toLowerCase()) ||
+        (user?.name && (t.assignee || '').toLowerCase().includes(user.name.toLowerCase()))
       );
     }
     if (statusFilter !== 'All' && t.status !== statusFilter) return false;
@@ -317,14 +403,14 @@ export const TasksPage: React.FC = () => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
-        t.title.toLowerCase().includes(q) ||
-        t.assignee.toLowerCase().includes(q) ||
-        t.taskId.toLowerCase().includes(q) ||
-        t.tags.some(tag => tag.toLowerCase().includes(q))
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.assignee || '').toLowerCase().includes(q) ||
+        (t.taskId || '').toLowerCase().includes(q) ||
+        (t.tags || []).some(tag => tag.toLowerCase().includes(q))
       );
     }
     return true;
-  });
+  }), [tasks, statusFilter, priorityFilter, searchQuery, user?.email, user?.name]);
 
   if (isLoading) {
     return <TasksSkeleton />;
@@ -351,7 +437,7 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-400 hover:text-zinc-700'
                   }`}
                 title="Table List View"
               >
@@ -360,7 +446,7 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-400 hover:text-zinc-700'
                   }`}
                 title="Kanban Board View"
               >
@@ -373,7 +459,7 @@ export const TasksPage: React.FC = () => {
                 setNewTaskStatus('Backlog');
                 setShowCreateModal(true);
               }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors "
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Create Quest</span>
@@ -384,61 +470,115 @@ export const TasksPage: React.FC = () => {
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-5">
 
-        {/* Gamified Sprint Quest Strip */}
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-amber-500/10 border border-indigo-500/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        {/* Sprint Quest Strip (calm engineering surface, XP amber badge only) */}
+        <div className="p-5 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="p-1 rounded-lg bg-indigo-600 text-white">
-                <Zap className="w-3.5 h-3.5" />
+              <span className="p-1.5 rounded-md bg-[#EEF2FF] dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8]">
+                <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
               </span>
-              <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
-                Sprint 4 Quest Delivery Tracker
+              <h2 className="text-sm font-bold text-[#18181B] dark:text-[#FAFAFA]">
+                Sprint Quest Delivery Tracker
               </h2>
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                +{totalBountyPool} XP Bounty Pool
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-[#B45309] dark:bg-[#F59E0B]/15 dark:text-[#FBBF24] border border-amber-200/80 dark:border-[#F59E0B]/30">
+                +{totalBountyPool} XP Pool
               </span>
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Complete assigned quests to level up engineering craft and unlock sprint bounties.
+            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+              Complete assigned quests to ship sprint deliverables and earn engineering XP.
             </p>
           </div>
 
           <div className="flex items-center gap-6">
             <div className="text-right">
-              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+              <div className="text-xs font-bold text-[#18181B] dark:text-[#FAFAFA]">
                 {user?.name || 'Workspace Queue'} ({user?.role?.replace('_', ' ') || 'Member'})
               </div>
-              <div className="text-[11px] text-zinc-400 font-mono">
+              <div className="text-[11px] text-[#71717A] font-mono tabular-nums">
                 {counts.done} / {counts.total} Quests Completed ({completionRate}%)
               </div>
             </div>
-            <div className="w-28 h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all" style={{ width: `${completionRate}%` }} />
+            <div className="w-28 h-2 bg-[#F4F4F5] dark:bg-[#27272A] rounded-full overflow-hidden">
+              <div className="h-full bg-[#4F46E5] dark:bg-[#818CF8] rounded-full transition-ui" style={{ width: `${completionRate}%` }} />
             </div>
           </div>
         </div>
 
-        {/* KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+        {/* Sculpted 6-Cell Apple Hairline KPI Strip */}
+        <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
           {[
-            { label: 'Total Items', value: counts.total, accent: 'bg-zinc-400', extra: '' },
-            { label: 'Backlog', value: counts.backlog, accent: 'bg-zinc-500', extra: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%` },
-            { label: 'Ready', value: counts.ready, accent: 'bg-amber-500', extra: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%` },
-            { label: 'In Progress', value: counts.inProgress, accent: 'bg-indigo-500', extra: '' },
-            { label: 'In Review', value: counts.inReview, accent: 'bg-purple-500', extra: '' },
-            { label: 'Done', value: counts.done, accent: 'bg-emerald-500', extra: `${completionRate}%` },
-          ].map(kpi => (
-            <div key={kpi.label} className="relative bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 overflow-hidden shadow-xs">
-              <span className={`absolute inset-y-0 left-0 w-1 rounded-l-xl ${kpi.accent}`} />
-              <div className="pl-1.5">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">{kpi.label}</p>
-                <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span className="text-2xl font-bold tabular-nums text-zinc-950 dark:text-white">{kpi.value}</span>
-                  {kpi.extra && <span className="text-xs text-zinc-400 font-medium">{kpi.extra}</span>}
+            {
+              filterKey: 'All',
+              label: 'Total Items',
+              value: counts.total,
+              dot: 'bg-zinc-400',
+              meta: `${counts.total - counts.done} open`,
+            },
+            {
+              filterKey: 'Backlog',
+              label: 'Backlog',
+              value: counts.backlog,
+              dot: 'bg-zinc-400',
+              meta: `${counts.total > 0 ? Math.round((counts.backlog / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'Ready',
+              label: 'Ready',
+              value: counts.ready,
+              dot: 'bg-amber-400',
+              meta: `${counts.total > 0 ? Math.round((counts.ready / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'In Progress',
+              label: 'In Progress',
+              value: counts.inProgress,
+              dot: 'bg-blue-500',
+              meta: `${counts.total > 0 ? Math.round((counts.inProgress / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'In Review',
+              label: 'In Review',
+              value: counts.inReview,
+              dot: 'bg-purple-500',
+              meta: `${counts.total > 0 ? Math.round((counts.inReview / counts.total) * 100) : 0}%`,
+            },
+            {
+              filterKey: 'Done',
+              label: 'Done',
+              value: counts.done,
+              dot: 'bg-emerald-500',
+              meta: `${completionRate}%`,
+            },
+          ].map((kpi) => {
+            const isSelected = statusFilter === kpi.filterKey;
+            return (
+              <button
+                key={kpi.label}
+                type="button"
+                onClick={() => setStatusFilter(isSelected && kpi.filterKey !== 'All' ? 'All' : kpi.filterKey)}
+                className={`px-4 py-3.5 text-left flex flex-col justify-between gap-2 transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-white dark:bg-zinc-900'
+                    : 'bg-white/75 hover:bg-white dark:bg-zinc-900/70 dark:hover:bg-zinc-900'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                    {kpi.label}
+                  </span>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${kpi.dot}`} />
                 </div>
-              </div>
-            </div>
-          ))}
+                <div className="flex items-baseline justify-between gap-2 w-full">
+                  <span className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white leading-none">
+                    {kpi.value}
+                  </span>
+                  <span className="text-[11px] font-medium tabular-nums text-zinc-400 dark:text-zinc-500">
+                    {kpi.meta}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Filter bar */}
@@ -450,7 +590,7 @@ export const TasksPage: React.FC = () => {
                 key={s}
                 onClick={() => setStatusFilter(s)}
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap ${statusFilter === s
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white '
                   : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
                   }`}
               >
@@ -548,6 +688,7 @@ export const TasksPage: React.FC = () => {
                         const isBlocked = task.status !== 'Done' && (Boolean(task.blockerDetails) || task.priority === 'P0 - Blocker');
                         const isTrial = task.tags?.includes('trial-quest') || task.taskId.startsWith('QST-TRL-');
                         const linkedPr = linkedPrMap[task.taskId.toUpperCase()];
+                        const taskVerification = verificationMap[task.taskId.toUpperCase()];
                         const initials = (task.assignee || 'U')
                           .split(/\s+/)
                           .map((p) => p[0])
@@ -569,7 +710,7 @@ export const TasksPage: React.FC = () => {
                               setDragOverColumn(null);
                             }}
                             onClick={() => setSelectedTask(task)}
-                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 hover:shadow-sm cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${
+                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border  hover:border-indigo-400 dark:hover:border-indigo-500 hover: cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${
                               isBlocked
                                 ? 'border-rose-300/90 dark:border-rose-500/40 ring-1 ring-rose-200/60 dark:ring-rose-500/20'
                                 : 'border-zinc-200/80 dark:border-zinc-800'
@@ -597,22 +738,32 @@ export const TasksPage: React.FC = () => {
                               {task.title.replace(/^\[Trial\]\s*/i, '')}
                             </h4>
 
-                            {/* Linked GitHub PR Pill (when synced from webhook) */}
-                            {linkedPr && (
-                              <a
-                                href={linkedPr.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
-                                  linkedPr.state === 'merged'
-                                    ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/25'
-                                    : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-500/25'
-                                }`}
-                              >
-                                <GitPullRequest className="w-2.5 h-2.5" />
-                                <span>PR #{linkedPr.prNumber} · {linkedPr.state.replace('_', ' ')}</span>
-                              </a>
+                            {/* Linked GitHub Repo, PR & Verification Pills */}
+                            {(task.repo || linkedPr || taskVerification) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {task.repo && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700">
+                                    {task.repo}
+                                  </span>
+                                )}
+                                {linkedPr && (
+                                  <a
+                                    href={linkedPr.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
+                                      linkedPr.state === 'merged'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/25'
+                                        : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-500/25'
+                                    }`}
+                                  >
+                                    <GitPullRequest className="w-2.5 h-2.5" />
+                                    <span>PR #{linkedPr.prNumber} · {linkedPr.state.replace('_', ' ')}</span>
+                                  </a>
+                                )}
+                                {taskVerification && <VerificationPill report={taskVerification} compact />}
+                              </div>
                             )}
 
                             {/* Clean Single-Line Footer: Avatar + Name | XP + Compact Quick Transition */}
@@ -712,7 +863,7 @@ export const TasksPage: React.FC = () => {
 
         {/* ── View 2: TABLE LIST VIEW ── */}
         {viewMode === 'table' && (
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden shadow-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden ">
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
@@ -747,7 +898,7 @@ export const TasksPage: React.FC = () => {
                       <tr
                         key={task.taskId}
                         onClick={() => setSelectedTask(task)}
-                        className={`hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer group ${isBlocked ? 'border-l-4 border-l-rose-500' : ''
+                        className={`h-11 hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] transition-ui cursor-pointer group ${isBlocked ? 'border-l-2 border-l-[#DC2626]' : ''
                           }`}
                       >
                         {/* Task ID */}
@@ -770,10 +921,10 @@ export const TasksPage: React.FC = () => {
                         {/* Assignee */}
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-[9px] shrink-0">
-                              {task.assignee.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                            <div className="w-6 h-6 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-[9px] shrink-0">
+                              {(task.assignee || 'Unassigned').split(' ').map(n => n[0]).join('').slice(0, 2)}
                             </div>
-                            <span className="text-zinc-700 dark:text-zinc-300 truncate">{task.assignee.split(' ')[0]}</span>
+                            <span className="text-zinc-700 dark:text-zinc-300 truncate">{(task.assignee || 'Unassigned').split(' ')[0]}</span>
                           </div>
                         </td>
 
@@ -797,7 +948,7 @@ export const TasksPage: React.FC = () => {
                             <ChevronDown className="w-2.5 h-2.5 ml-0.5" />
                           </button>
                           {openStatusDropdown === task.taskId && (
-                            <div className="absolute z-30 top-full left-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl overflow-hidden min-w-36">
+                            <div className="absolute z-30 top-full left-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.08)] overflow-hidden min-w-36">
                               {STATUSES.map(s => {
                                 const sm = STATUS_META[s];
                                 return (
@@ -836,7 +987,7 @@ export const TasksPage: React.FC = () => {
                         {/* Tags */}
                         <td className="px-4 py-3.5">
                           <div className="flex gap-1 flex-wrap">
-                            {task.tags.slice(0, 1).map(tag => (
+                            {(task.tags || []).slice(0, 1).map(tag => (
                               <span key={tag} className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 text-[10px] font-mono">
                                 {tag}
                               </span>
@@ -867,14 +1018,14 @@ export const TasksPage: React.FC = () => {
         return (
           <div className="fixed inset-0 z-50 overflow-hidden">
             <div
-              className="absolute inset-0 bg-black/45 backdrop-blur-xs transition-opacity"
+              className="absolute inset-0 bg-black/40 transition-ui"
               onClick={() => {
                 setSelectedTask(null);
                 setShowBlockerEditor(false);
               }}
             />
             <div className="fixed inset-y-0 right-0 max-w-full flex pl-6 sm:pl-10">
-              <div className="w-screen max-w-xl bg-white dark:bg-zinc-900 border-l border-zinc-200/80 dark:border-zinc-800 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] flex flex-col justify-between">
+              <div className="w-screen max-w-xl bg-[#FFFFFF] dark:bg-[#18181B] border-l border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex flex-col justify-between">
                 {/* Drawer Header + Interactive 5-Stage Pipeline Bar */}
                 <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-3.5 shrink-0">
                   <div className="flex items-start justify-between gap-3">
@@ -1009,7 +1160,9 @@ export const TasksPage: React.FC = () => {
                         <div className="relative">
                           <select
                             value={selectedTask.assignee}
+                            disabled={!canAssignTasks}
                             onChange={(e) => {
+                              if (!canAssignTasks) return;
                               const nextName = e.target.value;
                               const match = teamAssignees.find((m) => m.name === nextName);
                               void handleUpdateTaskField(selectedTask.taskId, {
@@ -1017,7 +1170,7 @@ export const TasksPage: React.FC = () => {
                                 assigneeEmail: match?.email || selectedTask.assigneeEmail,
                               });
                             }}
-                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer"
+                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {!teamAssignees.some((m) => m.name === selectedTask.assignee) && (
                               <option value={selectedTask.assignee}>{selectedTask.assignee}</option>
@@ -1039,7 +1192,9 @@ export const TasksPage: React.FC = () => {
                         <div className="relative">
                           <select
                             value={selectedTask.priority}
+                            disabled={!canAssignTasks}
                             onChange={(e) => {
+                              if (!canAssignTasks) return;
                               const nextPriority = e.target.value as TaskItem['priority'];
                               const nextXp =
                                 nextPriority === 'P0 - Blocker'
@@ -1054,7 +1209,7 @@ export const TasksPage: React.FC = () => {
                                 xpBounty: nextXp,
                               });
                             }}
-                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer"
+                            className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {PRIORITIES.map((p) => (
                               <option key={p} value={p}>
@@ -1101,6 +1256,53 @@ export const TasksPage: React.FC = () => {
                           </select>
                           <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] font-medium text-zinc-400">
+                            GitHub Repository (owner/repo)
+                          </label>
+                          {githubStatus?.connected ? (
+                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                              OAuth: @{githubStatus.githubLogin} ✓
+                            </span>
+                          ) : githubStatus?.oauthReady ? (
+                            <a
+                              href={ApiService.getGitHubOAuthUrl(user?.email, '/app/tasks')}
+                              className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              Connect GitHub OAuth →
+                            </a>
+                          ) : (
+                            <Link
+                              to="/app/settings"
+                              className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              Connect GitHub OAuth →
+                            </Link>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          list="questo-github-repos"
+                          value={selectedTask.repo || ''}
+                          onChange={(e) =>
+                            setSelectedTask((prev) => (prev ? { ...prev, repo: e.target.value } : null))
+                          }
+                          onBlur={(e) =>
+                            void handleUpdateTaskField(selectedTask.taskId, {
+                              repo: e.target.value.trim(),
+                            })
+                          }
+                          placeholder="owner/repo (e.g. Atofinite5/QuestO)"
+                          className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400"
+                        />
+                        <datalist id="questo-github-repos">
+                          {(githubStatus?.repos || ['Atofinite5/QuestO']).map((r) => (
+                            <option key={r} value={r} />
+                          ))}
+                        </datalist>
                       </div>
                     </div>
 
@@ -1242,6 +1444,15 @@ export const TasksPage: React.FC = () => {
                       </div>
                     )
                   )}
+
+                  {/* Independent Work, PR & Code Quality Check */}
+                  <VerificationAuditCard
+                    title="Independent Work, PR & Code Quality Check"
+                    report={verificationMap[selectedTask.taskId.toUpperCase()]}
+                    isVerifying={verifyingTaskId === selectedTask.taskId}
+                    allowPrInput
+                    onVerify={(prUrl) => void handleVerifyTask(selectedTask.taskId, prUrl, selectedTask.repo)}
+                  />
 
                   {/* Acceptance Criteria Checklist */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.02)] space-y-3">
@@ -1402,7 +1613,7 @@ export const TasksPage: React.FC = () => {
                       setSelectedTask(null);
                       setShowBlockerEditor(false);
                     }}
-                    className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold shadow-xs cursor-pointer"
+                    className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold  cursor-pointer"
                   >
                     Done
                   </button>
@@ -1415,8 +1626,8 @@ export const TasksPage: React.FC = () => {
 
       {/* ── CREATE QUEST MODAL ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-md w-full p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">
@@ -1533,6 +1744,27 @@ export const TasksPage: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400">
+                    GitHub Repository (owner/repo)
+                  </label>
+                  {githubStatus?.connected && (
+                    <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                      @{githubStatus.githubLogin}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  list="questo-github-repos"
+                  placeholder="e.g. Atofinite5/QuestO"
+                  value={newTaskRepo}
+                  onChange={e => setNewTaskRepo(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -1543,7 +1775,7 @@ export const TasksPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors shadow-xs"
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors "
                 >
                   Create Quest
                 </button>
@@ -1555,7 +1787,7 @@ export const TasksPage: React.FC = () => {
 
       {/* Award notification toast */}
       {awardNotification && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-zinc-950 text-white border border-amber-500/30 shadow-2xl flex items-center gap-3 animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-zinc-950 text-white border border-amber-500/30 shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex items-center gap-3 animate-bounce">
           <Award className="w-5 h-5 text-amber-400 shrink-0" />
           <span className="text-xs font-bold font-mono text-amber-300">
             {awardNotification.message}

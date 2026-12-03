@@ -87,6 +87,7 @@ export const PlatformAdminPage: React.FC = () => {
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgPlan, setNewOrgPlan] = useState<TenantOrgItem['plan']>('Enterprise 2.0');
   const [newOrgRegion, setNewOrgRegion] = useState('us-east-1');
+  const [isProvisioning, setIsProvisioning] = useState(false);
 
   const notifyAction = (msg: string) => {
     setToastMsg(msg);
@@ -151,14 +152,19 @@ export const PlatformAdminPage: React.FC = () => {
 
   const handleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newOrgName.trim()) return;
-    const created = await ApiService.createOrganization(newOrgName.trim(), newOrgPlan, newOrgRegion);
-    setOrgs((prev) => [created, ...prev]);
-    setNewOrgName('');
-    setShowProvisionModal(false);
-    notifyAction(`Provisioned ${created.name} (${created.plan} · ${created.region})`);
-    const updatedAudit = await ApiService.getPlatformAuditLogs();
-    setAuditLogs(updatedAudit);
+    if (!newOrgName.trim() || isProvisioning) return;
+    setIsProvisioning(true);
+    try {
+      const created = await ApiService.createOrganization(newOrgName.trim(), newOrgPlan, newOrgRegion);
+      setOrgs((prev) => [created, ...prev]);
+      setNewOrgName('');
+      setShowProvisionModal(false);
+      notifyAction(`Provisioned ${created.name} (${created.plan} · ${created.region})`);
+      const updatedAudit = await ApiService.getPlatformAuditLogs();
+      setAuditLogs(updatedAudit);
+    } finally {
+      setIsProvisioning(false);
+    }
   };
 
   const handleUpdateOrg = async (
@@ -182,7 +188,11 @@ export const PlatformAdminPage: React.FC = () => {
 
   const handleExportAuditCsv = () => {
     const header = ['Event ID', 'Timestamp', 'Category', 'Severity', 'Action', 'Actor', 'Target', 'Region', 'Outcome'];
-    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = filteredAudit.map((ev) =>
       [ev.id, ev.timestamp, ev.category, ev.severity, ev.action, ev.actor, ev.target, ev.region, ev.outcome]
         .map(escapeCell)
@@ -227,7 +237,7 @@ export const PlatformAdminPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowProvisionModal(true)}
-                className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5  transition-all cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Provision Tenant Org</span>
@@ -357,7 +367,7 @@ export const PlatformAdminPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 overflow-x-auto shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 overflow-x-auto shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900 text-zinc-400 font-semibold">
@@ -495,7 +505,7 @@ export const PlatformAdminPage: React.FC = () => {
                 return (
                   <div
                     key={spec.plan}
-                    className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between space-y-5"
+                    className="p-5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between space-y-5"
                   >
                     <div className="space-y-4">
                       <div className="flex items-start justify-between gap-2">
@@ -587,7 +597,7 @@ export const PlatformAdminPage: React.FC = () => {
             </div>
 
             {/* Live Tenant System Quota Utilization Matrix */}
-            <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
@@ -781,7 +791,7 @@ export const PlatformAdminPage: React.FC = () => {
             </div>
 
             {/* Event Stream */}
-            <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-2.5">
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-2.5">
               <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
                 <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
                   Security & Operational Audit Stream
@@ -877,11 +887,11 @@ export const PlatformAdminPage: React.FC = () => {
       {/* Provision Tenant Modal */}
       {showProvisionModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
           onClick={() => setShowProvisionModal(false)}
         >
           <div
-            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl max-w-md w-full p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">

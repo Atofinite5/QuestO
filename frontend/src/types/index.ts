@@ -2,7 +2,50 @@
  * Questo Enterprise 2.0 — Shared Type Definitions
  */
 
-export type UserRole = 'SUPER_ADMIN' | 'CEO' | 'CTO' | 'TEAM_LEAD' | 'ENGINEER' | 'INTERN' | 'TRIAL_CANDIDATE';
+export type HierarchyRole = 'SUPER_ADMIN' | 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+export type FunctionalRole = 'DEVELOPER' | 'MARKETER' | 'OTHER';
+export type UserRole =
+  | HierarchyRole
+  | FunctionalRole
+  | 'TEAM_LEAD'
+  | 'ENGINEER'
+  | 'INTERN'
+  | 'TRIAL_CANDIDATE';
+
+export interface WorkspaceMember {
+  email: string;
+  name: string;
+  role: string;
+  department: string;
+  joinedAt: string;
+  invitedBy?: string;
+}
+
+export interface WorkspaceInvite {
+  inviteId: string;
+  email: string;
+  name: string;
+  role: string;
+  code: string;
+  createdBy: string;
+  createdAt: string;
+  status: 'Pending' | 'Accepted';
+}
+
+export interface WorkspaceSummary {
+  workspaceId: string;
+  name: string;
+  slug: string;
+  ownerEmail: string;
+  ownerName: string;
+  ownerRole: HierarchyRole;
+  createdAt: string;
+  memberCount: number;
+  members: WorkspaceMember[];
+  inviteCode?: string;
+  inviteLink?: string;
+  invites?: WorkspaceInvite[];
+}
 
 export interface User {
   id: string;
@@ -36,6 +79,7 @@ export interface TaskItem {
   deadline: string;
   completedAt?: string;
   blockerDetails?: string;
+  repo?: string;
   tags: string[];
 }
 
@@ -117,7 +161,7 @@ export interface MeetingItem {
   title: string;
   attendees: string[];
   meetLink: string;
-  provider?: 'google-meet' | 'daily' | 'jitsi';
+  provider?: 'msteams' | 'google-meet' | 'daily' | 'jitsi' | 'custom';
   calendarEventUrl?: string;
   scheduledAt: string;
   duration: number;

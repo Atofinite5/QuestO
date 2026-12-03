@@ -1,5 +1,5 @@
 {
-  "name": "Questo - Daily Standup & AI Risk Agent",
+  "name": "QuestO - Daily Standup & AI Risk Agent",
   "nodes": [
     {
       "parameters": {
@@ -12,118 +12,113 @@
       "name": "Standup Webhook Ingestion",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [
-        240,
-        300
-      ]
+      "webhookId": "questo-standup-agent",
+      "position": [220, 300]
     },
     {
       "parameters": {
-        "model": "deepseek/deepseek-flash",
-        "options": {
-          "temperature": 0.2
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst email = String(b.internEmail || b.email || 'member@questo.app').trim();\nconst name = String(b.internName || b.name || email.split('@')[0]).trim();\nconst doneYesterday = String(b.tasksCompleted || b.doneYesterday || '').trim();\nconst plannedToday = String(b.tomorrowPlan || b.plannedToday || '').trim();\nconst blockers = String(b.blockers || 'None').trim();\n\nconst hasBlocker = Boolean(b.isHardBlocker) || (blockers.length > 0 && !/^(none|na|n\\/a|no|nothing|nil|-)$/i.test(blockers));\nconst riskKeywords = [];\nif (/prod|outage|crash|down|500|urgent|p0/i.test(blockers)) riskKeywords.push('Production/P0 Risk');\nif (/auth|token|permission|401|403|cors|secret/i.test(blockers)) riskKeywords.push('Auth/Access Dependency');\nif (/api|backend|db|migration|timeout|build/i.test(blockers)) riskKeywords.push('Infra/Build Blocker');\n\nconst healthScore = hasBlocker ? (riskKeywords.length > 0 ? 4 : 6) : (doneYesterday.length > 20 ? 9 : 8);\nconst sentiment = hasBlocker ? 'Blocked / Needs Support' : 'High Momentum';\nconst xpAwarded = hasBlocker ? 15 : 20;\nconst recommendation = hasBlocker\n  ? `Assign Team Lead / CTO review within 30m for: ${blockers.slice(0, 140)}`\n  : 'On track — maintain sprint velocity.';\n\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n\nreturn [{\n  json: {\n    email,\n    name,\n    doneYesterday,\n    plannedToday,\n    blockers,\n    hasBlocker,\n    healthScore,\n    sentiment,\n    xpAwarded,\n    risks: riskKeywords.length ? riskKeywords : (hasBlocker ? ['Unblocking review needed'] : ['None']),\n    recommendation,\n    hasQuestOCallback: Boolean(questoApiUrl),\n    questoApiUrl,\n    eodPayload: {\n      internName: name,\n      internEmail: email,\n      tasksCompleted: doneYesterday || 'Logged standup progress',\n      challengesOvercome: '',\n      blockers,\n      tomorrowPlan: plannedToday || 'Continue active sprint tasks',\n      isHardBlocker: hasBlocker,\n      sentiment: `${healthScore}/10 — ${sentiment}`\n    }\n  }\n}];"
       },
-      "id": "node-deepseek-model",
-      "name": "DeepSeek V4.1 Flash (OpenRouter)",
-      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
-      "typeVersion": 1,
-      "position": [
-        460,
-        520
-      ]
+      "id": "node-evaluate-standup",
+      "name": "Evaluate Standup Risk & Health Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
     },
     {
       "parameters": {
-        "promptType": "define",
-        "text": "=Analyze this employee standup update:\n\nEmployee: {{ $json.body.email }}\nDone Yesterday: {{ $json.body.doneYesterday }}\nPlanned Today: {{ $json.body.plannedToday }}\nBlockers: {{ $json.body.blockers }}\n\nExtract:\n1. Health score (1-10)\n2. Sentiment summary\n3. Hidden risks or dependencies\n4. Recommended unblocking action",
-        "hasOutputParser": true
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-standup-backend",
+              "leftValue": "={{ $json.hasQuestOCallback }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
-      "id": "node-ai-agent",
-      "name": "AI Standup Risk Evaluator",
-      "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.7,
-      "position": [
-        460,
-        300
-      ]
+      "id": "node-if-questo-api",
+      "name": "Sync Standup to QuestO Backend?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [700, 300]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $json.body.questoWebAppUrl || 'https://script.google.com/macros/s/AKfycbw-ebxf2XNLaKO1pd7NWEFEsPZxVOPYPZo5KOYfbAP2da4feS6YSrQDLkv6gGCCZH6F3w/exec' }}",
+        "url": "={{ $('Evaluate Standup Risk & Health Score').first().json.questoApiUrl + '/api/eods' }}",
         "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"action\": \"LOG_STANDUP\",\n  \"token\": $env.QUESTO_AUTH_TOKEN,\n  \"data\": {\n    \"email\": \"{{ $('Standup Webhook Ingestion').item.json.body.email }}\",\n    \"doneYesterday\": \"{{ $('Standup Webhook Ingestion').item.json.body.doneYesterday }}\",\n    \"plannedToday\": \"{{ $('Standup Webhook Ingestion').item.json.body.plannedToday }}\",\n    \"blockers\": \"{{ $('Standup Webhook Ingestion').item.json.body.blockers }}\"\n  }\n}",
-        "options": {}
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Evaluate Standup Risk & Health Score').first().json.eodPayload) }}",
+        "options": {
+          "timeout": 8000
+        }
       },
-      "id": "node-http-questo-gas",
-      "name": "Post to Questo Sheet API",
+      "id": "node-post-eod",
+      "name": "Post EOD to QuestO API",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        720,
-        300
-      ]
+      "onError": "continueRegularOutput",
+      "position": [940, 180]
     },
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"status\": \"success\",\n  \"message\": \"Daily standup processed by Questo AI Agent. +15 XP awarded!\",\n  \"evaluation\": {{ JSON.stringify($json) }}\n}",
-        "options": {}
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'standup-risk-agent', message: 'Daily standup evaluated by QuestO n8n Agent.', evaluation: { email: $('Evaluate Standup Risk & Health Score').first().json.email, healthScore: $('Evaluate Standup Risk & Health Score').first().json.healthScore, sentiment: $('Evaluate Standup Risk & Health Score').first().json.sentiment, hasBlocker: $('Evaluate Standup Risk & Health Score').first().json.hasBlocker, risks: $('Evaluate Standup Risk & Health Score').first().json.risks, recommendation: $('Evaluate Standup Risk & Health Score').first().json.recommendation, xpAwarded: $('Evaluate Standup Risk & Health Score').first().json.xpAwarded }, syncedToBackend: $('Evaluate Standup Risk & Health Score').first().json.hasQuestOCallback }) }}",
+        "options": {
+          "responseCode": 200
+        }
       },
       "id": "node-respond-to-webhook",
-      "name": "Return Success Response",
+      "name": "Return Evaluation Response",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [
-        940,
-        300
-      ]
+      "position": [1180, 300]
     }
   ],
   "connections": {
     "Standup Webhook Ingestion": {
       "main": [
         [
-          {
-            "node": "AI Standup Risk Evaluator",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Evaluate Standup Risk & Health Score", "type": "main", "index": 0 }
         ]
       ]
     },
-    "DeepSeek V4.1 Flash (OpenRouter)": {
-      "ai_languageModel": [
-        [
-          {
-            "node": "AI Standup Risk Evaluator",
-            "type": "ai_languageModel",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "AI Standup Risk Evaluator": {
+    "Evaluate Standup Risk & Health Score": {
       "main": [
         [
-          {
-            "node": "Post to Questo Sheet API",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Sync Standup to QuestO Backend?", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Post to Questo Sheet API": {
+    "Sync Standup to QuestO Backend?": {
       "main": [
         [
-          {
-            "node": "Return Success Response",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Post EOD to QuestO API", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Return Evaluation Response", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Post EOD to QuestO API": {
+      "main": [
+        [
+          { "node": "Return Evaluation Response", "type": "main", "index": 0 }
         ]
       ]
     }

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { MeetingRecord, store } from '../store/memoryStore.js';
 
-export type MeetingRoomProvider = 'google-meet' | 'daily' | 'jitsi';
+export type MeetingRoomProvider = 'msteams' | 'google-meet' | 'daily' | 'jitsi' | 'custom';
 
 export interface ProvisionedRoomResult {
   meetLink: string;
@@ -23,9 +23,10 @@ function parseStartEndIso(scheduledAt: string, durationMinutes: number): { start
 
 /**
  * Provision a real working video meeting link:
- * 1) Google Calendar API v3 (`conferenceDataVersion=1`, works on free @gmail.com too)
- * 2) Daily.co REST API (`DAILY_API_KEY`, 10k free mins/mo)
- * 3) Zero-key instant Jitsi WebRTC room (`meet.jit.si/QuestO-...`)
+ * - 'msteams': Creates a live Microsoft Teams onlineMeeting via Graph API when OAuth connected (or uses custom Teams link)
+ * - 'google-meet' / 'auto': Google Calendar API v3 (`conferenceDataVersion=1`)
+ * - Daily.co REST API (`DAILY_API_KEY`)
+ * - Zero-key instant Jitsi WebRTC room (`meet.jit.si/QuestO-...`)
  */
 export async function provisionRealMeetingRoom(meeting: {
   meetingId: string;
@@ -34,12 +35,70 @@ export async function provisionRealMeetingRoom(meeting: {
   scheduledAt: string;
   duration: number;
   agenda?: string[];
+  preferredProvider?: 'auto' | 'questo' | 'msteams' | 'google-meet' | 'daily' | 'custom';
+  customMeetLink?: string;
 }): Promise<ProvisionedRoomResult> {
   const { startIso, endIso } = parseStartEndIso(meeting.scheduledAt, meeting.duration);
-  const googleToken = store.integrationSecrets.calendar?.accessToken || store.integrationSecrets.mail?.accessToken;
+  const pref = meeting.preferredProvider || 'auto';
+  const cleanCustomLink = String(meeting.customMeetLink || '').trim();
 
-  // Tier 1: Real Google Calendar + Google Meet (works on personal Gmail with calendar.events scope)
-  if (googleToken) {
+  if (cleanCustomLink && /^https?:\/\//i.test(cleanCustomLink)) {
+    const inferredProvider: MeetingRoomProvider = cleanCustomLink.includes('teams.microsoft.com') || cleanCustomLink.includes('teams.live.com')
+      ? 'msteams'
+      : cleanCustomLink.includes('meet.google.com')
+      ? 'google-meet'
+      : pref === 'msteams'
+      ? 'msteams'
+      : 'custom';
+    return {
+      meetLink: cleanCustomLink,
+      provider: inferredProvider,
+    };
+  }
+
+  // Microsoft Teams via Microsoft Graph v1.0 /me/onlineMeetings
+  const teamsToken = store.integrationSecrets.teams?.accessToken;
+  if (pref === 'msteams') {
+    if (!teamsToken || teamsToken.startsWith('http')) {
+      const err = new Error(
+        'Microsoft Teams OAuth is not connected yet. Connect Microsoft Teams in Settings (or paste your Teams meeting URL).'
+      );
+      (err as any).statusCode = 400;
+      throw err;
+    }
+    const msRes = await fetch('https://graph.microsoft.com/v1.0/me/onlineMeetings', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${teamsToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        startDateTime: startIso,
+        endDateTime: endIso,
+        subject: meeting.title,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const msJson = (await msRes.json().catch(() => ({}))) as {
+      joinWebUrl?: string;
+      joinUrl?: string;
+      error?: { message?: string };
+    };
+    const joinUrl = msJson.joinWebUrl || msJson.joinUrl;
+    if (!msRes.ok || !joinUrl) {
+      const err = new Error(msJson.error?.message || `Microsoft Teams meeting creation failed (HTTP ${msRes.status}).`);
+      (err as any).statusCode = 502;
+      throw err;
+    }
+    return {
+      meetLink: joinUrl,
+      provider: 'msteams',
+    };
+  }
+
+  // Tier 1: Real Google Calendar + Google Meet
+  const googleToken = store.integrationSecrets.calendar?.accessToken || store.integrationSecrets.mail?.accessToken;
+  if (googleToken && pref !== 'questo' && pref !== 'daily') {
     try {
       const requestId = `questo-${meeting.meetingId}-${crypto.randomBytes(4).toString('hex')}`;
       const calRes = await fetch(
@@ -82,8 +141,8 @@ export async function provisionRealMeetingRoom(meeting: {
     }
   }
 
-  // Tier 2: Daily.co REST Sandbox API (10,000 free mins/mo)
-  if (env.dailyApiKey) {
+  // Tier 2: Daily.co REST Sandbox API
+  if (env.dailyApiKey && pref !== 'questo') {
     try {
       const roomSlug = `questo-${meeting.meetingId.toLowerCase().replace(/[^a-z0-9-]/g, '')}-${crypto.randomBytes(3).toString('hex')}`;
       const dailyRes = await fetch('https://api.daily.co/v1/rooms', {
@@ -123,7 +182,7 @@ export async function provisionRealMeetingRoom(meeting: {
     .slice(0, 22) || 'sync';
   const token = crypto.randomBytes(4).toString('hex');
   return {
-    meetLink: `https://meet.jit.si/QuestO-${slug}-${token}`,
+    meetLink: `https://meet.jit.si/Questo-${slug}-${token}`,
     provider: 'jitsi',
   };
 }
@@ -135,26 +194,34 @@ function toIcsTimestamp(dateIso: string): string {
 export function buildMeetingIcs(meeting: MeetingRecord): string {
   const { startIso, endIso } = parseStartEndIso(meeting.scheduledAt, meeting.duration);
   const nowIcs = toIcsTimestamp(new Date().toISOString());
-  const escapeIcs = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
-  const description = escapeIcs(`${meeting.agenda.join('\n')}\n\nJoin Video Call: ${meeting.meetLink}`);
+  const escapeIcs = (s: unknown) =>
+    String(s ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\r\n|\r|\n/g, '\\n')
+      .replace(/,/g, '\\,')
+      .replace(/;/g, '\\;');
+  const agendaList = Array.isArray(meeting.agenda) ? meeting.agenda : [];
+  const safeMeetLink = String(meeting.meetLink || '').replace(/[\r\n]+/g, '').trim();
+  const safeMeetingId = String(meeting.meetingId || 'meeting').replace(/[^A-Za-z0-9_.-]/g, '');
+  const description = escapeIcs(`${agendaList.join('\n')}\n\nJoin Video Call: ${safeMeetLink}`);
 
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//QuestO//Meetings & Calendar//EN',
+    'PRODID:-//Questo//Meetings & Calendar//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${meeting.meetingId}@questo.app`,
+    `UID:${safeMeetingId}@questo.app`,
     `DTSTAMP:${nowIcs}`,
     `DTSTART:${toIcsTimestamp(startIso)}`,
     `DTEND:${toIcsTimestamp(endIso)}`,
     `SUMMARY:${escapeIcs(meeting.title)}`,
+    `LOCATION:${escapeIcs(safeMeetLink)}`,
     `DESCRIPTION:${description}`,
-    `LOCATION:${escapeIcs(meeting.meetLink)}`,
-    `URL:${meeting.meetLink}`,
+    `URL:${safeMeetLink}`,
+    'STATUS:CONFIRMED',
     'END:VEVENT',
     'END:VCALENDAR',
-    '',
   ].join('\r\n');
 }
