@@ -507,7 +507,7 @@ aiRouter.post('/standup/triage', async (req, res) => {
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const visionText = String(req.body?.visionText || 'Build core platform milestone');
-  const internName = String(req.body?.internName || 'Rohan Sharma');
+  const internName = String(req.body?.internName || 'Team Member');
   const weeksCount = Math.min(6, Math.max(2, Number(req.body?.weeksCount || 4)));
 
   const leavesList = await DataService.getLeaves();
@@ -976,7 +976,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
     .slice(0, 3)
     .map((t) => t.taskId)
     .join(', ')}${openTasks.length > 3 ? `, +${openTasks.length - 3} more` : ''}). Recommend reassigning ${openTasks[0].taskId} to ${
-    backupEngineer?.name || 'Priya Patel'
+    backupEngineer?.name || 'Engineering Lead'
   } and shifting non-critical deadlines by +${leaveDays} day(s).`;
 
   const fallbackPayload = {

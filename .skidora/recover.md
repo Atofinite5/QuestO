@@ -19,3 +19,4 @@
 - [2026-12-02] Switched verification to per-developer GitHub OAuth (`developerGithubAuth`, `/api/integrations/github/status`, OAuth `state`) + per-task `repo` (`202612020001_task_repo.sql`, `TasksPage.tsx`, `StandupsPage.tsx`).
 - [2026-12-02] Integrated SMTP (`nodemailer`) as primary email provider in `mailService.ts`, `env.ts`, `index.ts` (`/api/mail/test`, `/health`, invites), `integrations.ts`, and `AppSettingsPage.tsx`.
 - [2026-12-03] QA/Sec/Perf audit & fixes: SSRF/OAuth-state/repo-path/CRLF/XSS/CSV-injection hardening, XP mutex & Supabase/store sync (`dataService.ts`), SMTP pooling, lazy route splitting (`RootRouter.tsx`), `useMemo`/context memoization.
+- [2026-12-03] Removed all seeded operational data (`memoryStore.ts`), disabled auto-seeding (`dataService.ts`), purged seeded rows from Supabase, and pushed to `main`.

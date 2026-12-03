@@ -301,34 +301,12 @@ const mapSecurityToDb = (s: SecurityAuditRecord) => ({
   metadata: s.metadata || {},
 });
 
-const seededTables = new Set<string>();
-const seedingInFlight = new Map<string, Promise<boolean>>();
 let taskXpMutex: Promise<unknown> = Promise.resolve();
 
 function withTaskXpLock<T>(fn: () => Promise<T>): Promise<T> {
   const next = taskXpMutex.then(fn, fn);
   taskXpMutex = next.catch(() => {});
   return next;
-}
-
-async function seedTableOnce(
-  table: string,
-  op: () => PromiseLike<{ error: { message: string } | null }>
-): Promise<boolean> {
-  if (seededTables.has(table)) return true;
-  const existing = seedingInFlight.get(table);
-  if (existing) return existing;
-
-  const p = (async () => {
-    const ok = await execDbWrite(`seed-${table}`, op());
-    if (ok) seededTables.add(table);
-    return ok;
-  })().finally(() => {
-    seedingInFlight.delete(table);
-  });
-
-  seedingInFlight.set(table, p);
-  return p;
 }
 
 async function execDbWrite(label: string, op: PromiseLike<{ error: { message: string } | null }>): Promise<boolean> {
@@ -379,12 +357,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('standups').select('*').order('timestamp', { ascending: false }).limit(100);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapStandupFromDb);
-        if (store.eods.length > 0) {
-          await seedTableOnce('standups', () => sb.from('standups').upsert(store.eods.map(mapStandupToDb)));
-        }
-      }
+      if (!error && data) return data.map(mapStandupFromDb);
     }
     return store.eods;
   }
@@ -434,12 +407,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('tasks').select('*').order('created_at', { ascending: false }).limit(250);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapTaskFromDb);
-        if (store.tasks.length > 0) {
-          await seedTableOnce('tasks', () => sb.from('tasks').upsert(store.tasks.map((t) => mapTaskToDb(t, false))));
-        }
-      }
+      if (!error && data) return data.map(mapTaskFromDb);
     }
     return store.tasks;
   }
@@ -564,12 +532,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('team_members').select('*').order('total_xp', { ascending: false }).limit(250);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapTeamFromDb);
-        if (store.team.length > 0) {
-          await seedTableOnce('team_members', () => sb.from('team_members').upsert(store.team.map(mapTeamToDb)));
-        }
-      }
+      if (!error && data) return data.map(mapTeamFromDb);
     }
     return store.team;
   }
@@ -588,12 +551,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('leaves').select('*').order('submitted_at', { ascending: false }).limit(250);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapLeaveFromDb);
-        if (store.leaves.length > 0) {
-          await seedTableOnce('leaves', () => sb.from('leaves').upsert(store.leaves.map((l) => mapLeaveToDb(l))));
-        }
-      }
+      if (!error && data) return data.map(mapLeaveFromDb);
     }
     return store.leaves;
   }
@@ -643,12 +601,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('meetings').select('*').order('scheduled_at', { ascending: false }).limit(250);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapMeetingFromDb);
-        if (store.meetings.length > 0) {
-          await seedTableOnce('meetings', () => sb.from('meetings').upsert(store.meetings.map(mapMeetingToDb)));
-        }
-      }
+      if (!error && data) return data.map(mapMeetingFromDb);
     }
     return store.meetings;
   }
@@ -673,12 +626,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('applicants').select('*').order('timestamp', { ascending: false }).limit(250);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapApplicantFromDb);
-        if (store.applicants.length > 0) {
-          await seedTableOnce('applicants', () => sb.from('applicants').upsert(store.applicants.map(mapApplicantToDb)));
-        }
-      }
+      if (!error && data) return data.map(mapApplicantFromDb);
     }
     return store.applicants;
   }
@@ -719,12 +667,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const { data, error } = await sb.from('organizations').select('*').order('created_at', { ascending: false }).limit(200);
-      if (!error && data) {
-        if (data.length > 0) return data.map(mapOrgFromDb);
-        if (store.orgs.length > 0) {
-          await seedTableOnce('organizations', () => sb.from('organizations').upsert(store.orgs.map(mapOrgToDb)));
-        }
-      }
+      if (!error && data) return data.map(mapOrgFromDb);
     }
     return store.orgs;
   }
