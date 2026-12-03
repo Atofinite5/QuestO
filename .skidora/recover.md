@@ -33,4 +33,4 @@
 
 - [2026-12-03] Restored and finalized deep-navy `#050B1F` / electric-blue `#1F6BFF` AI SaaS landing page (`App.tsx`, `Navbar.tsx`, `Hero.tsx`, `FeatureShowcase.tsx`, `InteractiveApp.tsx`, `Footer.tsx`, `CommandPalette.tsx`, `SettingsModal.tsx`); verified clean build & live render.
 - [2026-12-04] Updated Navbar to medium size (`h-[84px]` top / `h-16` scrolled), matched Hero & Footer electric-blue aurora-to-white fade from reference, kept light sections below Hero; `tsc && vite build` passes (`1440`/`375` zero overflow).
-- [2026-12-04] Updated Navbar to medium size (`h-[84px]` top / `h-16` scrolled), matched Hero & Footer electric-blue aurora-to-white fade from reference, kept light sections below Hero; `tsc && vite build` passes (`1440`/`375` zero overflow).
+- [2026-12-04] Fixed Vercel deployment failure: `framer-motion@14.14.0` added to `frontend/package.json` but lockfile outdated; regenerated `frontend/pnpm-lock.yaml` to include `framer-motion`, `motion-dom`, `motion-utils` deps; local build passes, locked/pushed to branch.
