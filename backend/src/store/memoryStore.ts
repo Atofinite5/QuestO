@@ -1,5 +1,6 @@
 export interface StandupRecord {
   updateId: string;
+  orgId?: string;
   timestamp: string;
   internEmail: string;
   internName: string;
@@ -16,6 +17,7 @@ export interface StandupRecord {
 
 export interface TaskRecord {
   taskId: string;
+  orgId?: string;
   title: string;
   description: string;
   assignee: string;
@@ -33,6 +35,7 @@ export interface TaskRecord {
 
 export interface LeaveRecord {
   leaveId: string;
+  orgId?: string;
   employeeEmail: string;
   employeeName: string;
   leaveType: string;
@@ -51,6 +54,7 @@ export interface LeaveRecord {
 
 export interface MeetingRecord {
   meetingId: string;
+  orgId?: string;
   title: string;
   attendees: string[];
   meetLink: string;
@@ -74,6 +78,7 @@ export type ApplicantDecision =
 
 export interface ApplicantRecord {
   appId: string;
+  orgId?: string;
   name: string;
   email: string;
   role: string;
@@ -86,6 +91,8 @@ export interface ApplicantRecord {
 
 export interface OrganizationRecord {
   id: string;
+  parentOrgId?: string;
+  rootAdminEmail?: string;
   name: string;
   slug: string;
   status: 'ACTIVE' | 'PROVISIONING' | 'SUSPENDED';
@@ -99,6 +106,7 @@ export interface OrganizationRecord {
 
 export interface TeamMemberRecord {
   email: string;
+  orgId?: string;
   name: string;
   role: string;
   title: string;
