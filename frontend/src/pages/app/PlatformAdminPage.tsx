@@ -87,6 +87,7 @@ export const PlatformAdminPage: React.FC = () => {
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgPlan, setNewOrgPlan] = useState<TenantOrgItem['plan']>('Enterprise 2.0');
   const [newOrgRegion, setNewOrgRegion] = useState('us-east-1');
+  const [isProvisioning, setIsProvisioning] = useState(false);
 
   const notifyAction = (msg: string) => {
     setToastMsg(msg);
@@ -151,14 +152,19 @@ export const PlatformAdminPage: React.FC = () => {
 
   const handleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newOrgName.trim()) return;
-    const created = await ApiService.createOrganization(newOrgName.trim(), newOrgPlan, newOrgRegion);
-    setOrgs((prev) => [created, ...prev]);
-    setNewOrgName('');
-    setShowProvisionModal(false);
-    notifyAction(`Provisioned ${created.name} (${created.plan} · ${created.region})`);
-    const updatedAudit = await ApiService.getPlatformAuditLogs();
-    setAuditLogs(updatedAudit);
+    if (!newOrgName.trim() || isProvisioning) return;
+    setIsProvisioning(true);
+    try {
+      const created = await ApiService.createOrganization(newOrgName.trim(), newOrgPlan, newOrgRegion);
+      setOrgs((prev) => [created, ...prev]);
+      setNewOrgName('');
+      setShowProvisionModal(false);
+      notifyAction(`Provisioned ${created.name} (${created.plan} · ${created.region})`);
+      const updatedAudit = await ApiService.getPlatformAuditLogs();
+      setAuditLogs(updatedAudit);
+    } finally {
+      setIsProvisioning(false);
+    }
   };
 
   const handleUpdateOrg = async (
@@ -182,7 +188,11 @@ export const PlatformAdminPage: React.FC = () => {
 
   const handleExportAuditCsv = () => {
     const header = ['Event ID', 'Timestamp', 'Category', 'Severity', 'Action', 'Actor', 'Target', 'Region', 'Outcome'];
-    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = filteredAudit.map((ev) =>
       [ev.id, ev.timestamp, ev.category, ev.severity, ev.action, ev.actor, ev.target, ev.region, ev.outcome]
         .map(escapeCell)

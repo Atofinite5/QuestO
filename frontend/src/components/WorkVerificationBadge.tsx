@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, AlertTriangle, ShieldAlert, Search, ExternalLink, RefreshCw, GitPullRequest } from 'lucide-react';
 import type { WorkVerificationReport } from '../services/api';
+import { sanitizeHttpUrl } from '../lib/url';
 
 export const VERIFICATION_META: Record<
   WorkVerificationReport['verdict'],
@@ -125,9 +126,9 @@ export const VerificationAuditCard: React.FC<{
                 </span>
               )}
             </div>
-            {report.prUrl && (
+            {sanitizeHttpUrl(report.prUrl) && (
               <a
-                href={report.prUrl}
+                href={sanitizeHttpUrl(report.prUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-medium hover:underline"

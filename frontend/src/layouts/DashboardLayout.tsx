@@ -5,7 +5,7 @@
  * Dynamic Role-Based Access Control (RBAC) navigation.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ClipboardList, ListChecks, Map as MapIcon,
@@ -20,6 +20,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
 import { PERMISSIONS } from '../lib/permissions';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 interface SidebarLink {
   label: string;
@@ -124,6 +125,10 @@ export const DashboardLayout: React.FC = () => {
     }
   };
 
+  const handleRunAgentRef = useRef(handleRunAgent);
+  handleRunAgentRef.current = handleRunAgent;
+  const canShowDevSwitcher = import.meta.env.DEV || !isSupabaseConfigured || user?.role === 'SUPER_ADMIN';
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -134,7 +139,7 @@ export const DashboardLayout: React.FC = () => {
             const defaultPrompt = ['INTERN', 'ENGINEER'].includes(user?.role || '')
               ? 'Prioritize my open quests today'
               : 'Triage blockers & draft unblocking actions';
-            void handleRunAgent(defaultPrompt, true);
+            void handleRunAgentRef.current(defaultPrompt, true);
           }
           return next;
         });
@@ -337,6 +342,7 @@ export const DashboardLayout: React.FC = () => {
         )}
 
         {/* Subtle Dev Switcher Pill */}
+        {canShowDevSwitcher && (
         <button
           type="button"
           onClick={() => setDevSwitcherOpen(true)}
@@ -352,6 +358,7 @@ export const DashboardLayout: React.FC = () => {
             </span>
           )}
         </button>
+        )}
 
         {/* Floating Apple/Airbnb Profile Card */}
         <div className="relative pt-1">
@@ -484,6 +491,7 @@ export const DashboardLayout: React.FC = () => {
 
           <div className="flex items-center gap-2">
             {/* Dev Switcher Pill (Top Bar) */}
+            {canShowDevSwitcher && (
             <button
               type="button"
               onClick={() => setDevSwitcherOpen(true)}
@@ -492,6 +500,7 @@ export const DashboardLayout: React.FC = () => {
               <Zap className="w-3.5 h-3.5 text-amber-500" />
               <span>Switch Role</span>
             </button>
+            )}
 
             {/* Theme Toggle */}
             <button
@@ -648,7 +657,7 @@ export const DashboardLayout: React.FC = () => {
       </div>
 
       {/* Dev Role Switcher Modal */}
-      {devSwitcherOpen && (
+      {canShowDevSwitcher && devSwitcherOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
           onClick={() => setDevSwitcherOpen(false)}
@@ -1115,7 +1124,13 @@ export const DashboardLayout: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          navigate(agentResult.recommendedRoute);
+                          const targetRoute = agentResult.recommendedRoute || '/app';
+                          const allowed =
+                            (!targetRoute.startsWith('/app/platform') || PERMISSIONS.canAccessPlatformControlPlane(user?.role)) &&
+                            (!targetRoute.startsWith('/app/settings') || PERMISSIONS.canManageSettings(user?.role)) &&
+                            (!targetRoute.startsWith('/app/talent') || PERMISSIONS.canAccessTalent(user?.role)) &&
+                            (!targetRoute.startsWith('/app/analytics') || PERMISSIONS.canViewTeamAnalytics(user?.role));
+                          navigate(allowed && targetRoute.startsWith('/app') ? targetRoute : '/app');
                           setAgentOpen(false);
                         }}
                         className="px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer self-end sm:self-auto"

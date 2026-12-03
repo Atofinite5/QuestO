@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { User, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -306,13 +306,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user?.email, user?.role]);
 
-  const loginAsDevUser = async (account: DevAccount) => {
+  const loginAsDevUser = useCallback(async (account: DevAccount) => {
     const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
     setUser(devUser);
     if (typeof window !== 'undefined') {
-      localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
-      sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
+      try {
+        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
+        sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
+      } catch {}
     }
     recordAuthAudit(
       devUser,
@@ -321,26 +323,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prevUser?.email
     );
     return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
-  };
+  }, [user]);
 
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
     // ── DEV FAST-LOGIN CHECK ────────────────────────────────────────────────
-    // If the email matches any registered test/dev account, log in immediately!
+    // Only allow dev account password login when Supabase isn't configured or in DEV with matching dev password.
     const match = DEV_ACCOUNTS.find(
       (a) => a.email.toLowerCase() === trimmedEmail
     );
-    if (match && (password === 'demo' || password.length >= 0)) {
+    if (match && (import.meta.env.DEV || !isSupabaseConfigured) && password === match.password) {
       return loginAsDevUser(match);
     }
 
     // ── DEMO MODE (Supabase not configured) ─────────────────────────────────
     if (!isSupabaseConfigured) {
-      if (!match) {
-        return { success: false, message: 'Invalid credentials. Select a development account below.' };
-      }
-      return loginAsDevUser(match);
+      return { success: false, message: 'Invalid credentials. Use password "demo" or select a dev profile.' };
     }
 
     // ── SUPABASE AUTH MODE ──────────────────────────────────────────────────
@@ -373,14 +372,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: 'Could not reach the authentication service. Check your connection or use a dev account.',
       };
     }
-  };
+  }, [loginAsDevUser]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     if (user) {
       recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
     }
     if (typeof window !== 'undefined') {
-      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      const keysToClear = [
+        DEMO_USER_STORAGE_KEY,
+        'questo_eods',
+        'questo_applicants',
+        'questo_tasks',
+        'questo_leaves',
+        'questo_meetings',
+        'questo_team',
+        'questo_orgs',
+        'questo_notifications_v3',
+      ];
+      keysToClear.forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {}
+      });
     }
     if (isSupabaseConfigured) {
       try {
@@ -388,21 +402,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {}
     }
     setUser(null);
-  };
+  }, [user]);
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      isLoading,
+      login,
+      loginAsDevUser,
+      logout,
+      demoAccounts: DEV_ACCOUNTS,
+      devAccounts: DEV_ACCOUNTS,
+    }),
+    [user, isLoading, login, loginAsDevUser, logout]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: !!user,
-        isLoading,
-        login,
-        loginAsDevUser,
-        logout,
-        demoAccounts: DEV_ACCOUNTS,
-        devAccounts: DEV_ACCOUNTS,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

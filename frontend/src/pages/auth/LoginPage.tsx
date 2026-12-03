@@ -137,7 +137,7 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 font-mono font-semibold shrink-0">
-            <span>7 Profiles Ready</span>
+            <span>{devAccounts.length} Profiles Ready</span>
           </div>
         </div>
 
