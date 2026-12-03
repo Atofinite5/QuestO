@@ -1,112 +1,124 @@
 {
-  "name": "Questo - Meeting Notes to Quests Agent",
+  "name": "QuestO - Meeting Transcript to Kanban Quests Agent",
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "questo-meeting-transcript",
+        "responseMode": "responseNode",
         "options": {}
       },
       "id": "node-webhook-meeting",
       "name": "Meeting Transcript Ingestion",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300]
+      "webhookId": "questo-meeting-transcript",
+      "position": [220, 300]
     },
     {
       "parameters": {
-        "model": "deepseek/deepseek-flash",
-        "options": {
-          "temperature": 0.1
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst meetingTitle = String(b.meetingTitle || 'Engineering Sync').trim();\nconst transcript = String(b.transcript || '').trim();\nconst defaultAssignee = String(b.defaultAssignee || 'engineer@questo.app').trim();\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n\nconst lines = transcript\n  .split(/\\r?\\n|(?<=[.!?])\\s+/)\n  .map((l) => l.trim())\n  .filter((l) => l.length > 8);\n\nconst actionRegex = /(?:TODO:|ACTION:|@\\S+|need to|will fix|deploy|ship|build|review|investigate|create|update|test)/i;\nconst matched = lines.filter((l) => actionRegex.test(l));\nconst sourceLines = matched.length > 0 ? matched : lines.slice(0, 3);\n\nconst now = new Date();\nconst createdAt = now.toISOString().replace('T', ' ').slice(0, 19);\nconst deadline = new Date(now.getTime() + 2 * 86400000).toISOString().replace('T', ' ').slice(0, 19);\n\nconst tasks = (sourceLines.length > 0 ? sourceLines : [`Follow up on action items from ${meetingTitle}`]).slice(0, 6).map((line, i) => {\n  const emailMatch = line.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\n  const isUrgent = /p0|urgent|blocker|critical|hotfix|asap/i.test(line);\n  return {\n    taskId: `QST-MTG-${Date.now().toString().slice(-4)}${i + 1}`,\n    title: line.replace(/^(TODO:|ACTION:|[-*•])\\s*/i, '').slice(0, 90),\n    description: `Extracted automatically from meeting: ${meetingTitle}`,\n    assignee: (emailMatch ? emailMatch[0] : defaultAssignee).split('@')[0],\n    assigneeEmail: emailMatch ? emailMatch[0] : defaultAssignee,\n    priority: isUrgent ? 'P0 - Blocker' : 'P1 - High',\n    status: 'To Do',\n    xpBounty: isUrgent ? 75 : 50,\n    createdAt,\n    deadline,\n    tags: ['meeting-action', 'n8n']\n  };\n});\n\nreturn [{\n  json: {\n    meetingTitle,\n    extractedCount: tasks.length,\n    tasks,\n    hasQuestOCallback: Boolean(questoApiUrl && tasks.length > 0),\n    questoApiUrl\n  }\n}];"
       },
-      "id": "node-deepseek-meeting",
-      "name": "DeepSeek V4.1 Flash (OpenRouter)",
-      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
-      "typeVersion": 1,
-      "position": [460, 520]
-    },
-    {
-      "parameters": {
-        "promptType": "define",
-        "text": "=Extract concrete engineering/product tasks from this transcript:\n\nTitle: {{ $json.body.meetingTitle }}\nTranscript: {{ $json.body.transcript }}\n\nReturn JSON array of items: [{ \"title\": \"...\", \"assignee\": \"email\", \"priority\": \"P1 - High\", \"dueDate\": \"YYYY-MM-DD\", \"description\": \"...\" }]",
-        "hasOutputParser": true
-      },
-      "id": "node-agent-meeting",
-      "name": "Action Item Extractor Agent",
-      "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.7,
+      "id": "node-extract-actions",
+      "name": "Extract Action Items into Quests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [460, 300]
     },
     {
       "parameters": {
-        "fieldToSplitOut": "tasks",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-tasks-callback",
+              "leftValue": "={{ $json.hasQuestOCallback }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       },
-      "id": "node-split-tasks",
-      "name": "Item Lists: Split Into Separate Tasks",
-      "type": "n8n-nodes-base.itemLists",
-      "typeVersion": 3,
+      "id": "node-if-tasks-api",
+      "name": "Push Quests to QuestO Board?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [700, 300]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Meeting Transcript Ingestion').item.json.body.questoWebAppUrl || 'https://script.google.com/macros/s/AKfycbw-ebxf2XNLaKO1pd7NWEFEsPZxVOPYPZo5KOYfbAP2da4feS6YSrQDLkv6gGCCZH6F3w/exec' }}",
+        "url": "={{ $('Extract Action Items into Quests').first().json.questoApiUrl + '/api/tasks/batch' }}",
         "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"action\": \"CREATE_TASK\",\n  \"token\": $env.QUESTO_AUTH_TOKEN,\n  \"data\": {\n    \"title\": \"{{ $json.title }}\",\n    \"assignee\": \"{{ $json.assignee }}\",\n    \"description\": \"{{ $json.description }}\",\n    \"priority\": \"{{ $json.priority || 'P2 - Medium' }}\",\n    \"dueDate\": \"{{ $json.dueDate }}\"\n  }\n}",
-        "options": {}
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ tasks: $('Extract Action Items into Quests').first().json.tasks }) }}",
+        "options": {
+          "timeout": 10000
+        }
       },
-      "id": "node-push-to-sheet",
-      "name": "Create Quest in Google Sheet",
+      "id": "node-push-to-board",
+      "name": "Batch Create Quests in QuestO",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [940, 300]
+      "onError": "continueRegularOutput",
+      "position": [940, 180]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'meeting-transcript-to-quests', meetingTitle: $('Extract Action Items into Quests').first().json.meetingTitle, extractedCount: $('Extract Action Items into Quests').first().json.extractedCount, tasks: $('Extract Action Items into Quests').first().json.tasks, syncedToBoard: $('Extract Action Items into Quests').first().json.hasQuestOCallback }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-transcript-respond",
+      "name": "Return Extracted Quests",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 300]
     }
   ],
   "connections": {
     "Meeting Transcript Ingestion": {
       "main": [
         [
-          {
-            "node": "Action Item Extractor Agent",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Extract Action Items into Quests", "type": "main", "index": 0 }
         ]
       ]
     },
-    "DeepSeek V4.1 Flash (OpenRouter)": {
-      "ai_languageModel": [
-        [
-          {
-            "node": "Action Item Extractor Agent",
-            "type": "ai_languageModel",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Action Item Extractor Agent": {
+    "Extract Action Items into Quests": {
       "main": [
         [
-          {
-            "node": "Item Lists: Split Into Separate Tasks",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Push Quests to QuestO Board?", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Item Lists: Split Into Separate Tasks": {
+    "Push Quests to QuestO Board?": {
       "main": [
         [
-          {
-            "node": "Create Quest in Google Sheet",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Batch Create Quests in QuestO", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Return Extracted Quests", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Batch Create Quests in QuestO": {
+      "main": [
+        [
+          { "node": "Return Extracted Quests", "type": "main", "index": 0 }
         ]
       ]
     }

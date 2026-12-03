@@ -1,108 +1,124 @@
 {
-  "name": "Questo - P0 Blocker Escalation Bot",
+  "name": "QuestO - P0 Blocker & CI Escalation Bot",
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "questo-blocker-events",
+        "responseMode": "responseNode",
         "options": {}
       },
       "id": "node-webhook-blocker",
-      "name": "Questo Outbound Event Webhook",
+      "name": "QuestO Blocker & CI Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300]
+      "webhookId": "questo-blocker-events",
+      "position": [220, 300]
     },
     {
       "parameters": {
-        "conditions": {
-          "string": [
-            {
-              "value1": "={{ $json.body.event }}",
-              "value2": "TASK_BLOCKED"
-            }
-          ]
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\nconst nested = b.payload && typeof b.payload === 'object' ? b.payload : b;\n\nconst event = String(b.type || b.event || 'TASK_BLOCKED');\nconst priority = String(nested.priority || b.priority || (event === 'BLOCKER_ESCALATED' ? 'P0 - Blocker' : 'P1 - High'));\nconst taskId = String(nested.taskId || b.updateId || 'BLK-' + Date.now().toString().slice(-4));\nconst taskTitle = String(nested.taskTitle || nested.title || b.blockers || b.prTitle || 'Operational Blocker');\nconst assignee = String(nested.assignee || b.internName || b.internEmail || b.author || 'unassigned');\nconst blockerDetails = String(nested.blockerDetails || b.blockers || b.conclusion || taskTitle);\n\nconst isP0 = priority.includes('P0') || event === 'BLOCKER_ESCALATED' || event === 'TASK_BLOCKED' || (event === 'check_suite' && b.conclusion === 'failure');\nconst slackWebhookUrl = String(b.slackWebhookUrl || ($vars && $vars.SLACK_WEBHOOK_URL) || '').trim();\n\nreturn [{\n  json: {\n    event,\n    isP0,\n    severity: isP0 ? 'CRITICAL' : 'NORMAL',\n    slaMinutes: isP0 ? 15 : 120,\n    taskId,\n    taskTitle,\n    assignee,\n    blockerDetails,\n    hasSlack: Boolean(isP0 && slackWebhookUrl),\n    slackWebhookUrl,\n    slackPayload: {\n      text: `🚨 CRITICAL P0 BLOCKER [${taskId}]: ${taskTitle} (${assignee})`,\n      blocks: [\n        { type: 'header', text: { type: 'plain_text', text: '🚨 QuestO Critical P0 Escalation' } },\n        {\n          type: 'section',\n          fields: [\n            { type: 'mrkdwn', text: `*Ticket:* ${taskId} — ${taskTitle}` },\n            { type: 'mrkdwn', text: `*Owner:* ${assignee}` },\n            { type: 'mrkdwn', text: `*Priority:* ${priority}` },\n            { type: 'mrkdwn', text: `*SLA:* 15 mins` }\n          ]\n        },\n        { type: 'section', text: { type: 'mrkdwn', text: `*Details:*\\n> ${blockerDetails}` } }\n      ]\n    }\n  }\n}];"
       },
-      "id": "node-filter-blocked",
-      "name": "Is Task Blocked?",
-      "type": "n8n-nodes-base.if",
+      "id": "node-eval-blocker",
+      "name": "Classify P0 Blocker Severity",
+      "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [460, 300]
     },
     {
       "parameters": {
         "conditions": {
-          "string": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "value1": "={{ $json.body.payload.priority }}",
-              "value2": "P0 - Blocker"
+              "id": "cond-blocker-slack",
+              "leftValue": "={{ $json.hasSlack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "node-filter-p0",
-      "name": "Is P0 Severity?",
+      "name": "Should Dispatch Slack P0 Alert?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [680, 240]
+      "typeVersion": 2.2,
+      "position": [700, 300]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "https://slack.com/api/chat.postMessage",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
-            }
-          ]
-        },
+        "url": "={{ $('Classify P0 Blocker Severity').first().json.slackWebhookUrl }}",
         "sendBody": true,
-        "contentType": "json",
-        "body": "={\n  \"channel\": \"#incident-ops\",\n  \"text\": \"🚨 *CRITICAL P0 BLOCKER DETECTED IN QUESTO* 🚨\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"🚨 Critical P0 Blocker Escalation\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Task:* {{ $('Questo Outbound Event Webhook').item.json.body.payload.taskId }} - {{ $('Questo Outbound Event Webhook').item.json.body.payload.taskTitle }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Assignee:* {{ $('Questo Outbound Event Webhook').item.json.body.payload.assignee }}\"\n        }\n      ]\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Blocker Details:*\\n>{{ $('Questo Outbound Event Webhook').item.json.body.payload.blockerDetails }}\"\n      }\n    }\n  ]\n}",
-        "options": {}
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Classify P0 Blocker Severity').first().json.slackPayload) }}",
+        "options": {
+          "timeout": 8000
+        }
       },
       "id": "node-slack-p0-alert",
       "name": "Dispatch P0 Slack Emergency Alert",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [920, 200]
+      "onError": "continueRegularOutput",
+      "position": [940, 180]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'success', workflow: 'blocker-escalation', severity: $('Classify P0 Blocker Severity').first().json.severity, isP0: $('Classify P0 Blocker Severity').first().json.isP0, slaMinutes: $('Classify P0 Blocker Severity').first().json.slaMinutes, taskId: $('Classify P0 Blocker Severity').first().json.taskId, assignee: $('Classify P0 Blocker Severity').first().json.assignee, slackDispatched: $('Classify P0 Blocker Severity').first().json.hasSlack }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-blocker-respond",
+      "name": "Return Escalation Status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 300]
     }
   ],
   "connections": {
-    "Questo Outbound Event Webhook": {
+    "QuestO Blocker & CI Webhook": {
       "main": [
         [
-          {
-            "node": "Is Task Blocked?",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Classify P0 Blocker Severity", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Is Task Blocked?": {
+    "Classify P0 Blocker Severity": {
       "main": [
         [
-          {
-            "node": "Is P0 Severity?",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Should Dispatch Slack P0 Alert?", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Is P0 Severity?": {
+    "Should Dispatch Slack P0 Alert?": {
       "main": [
         [
-          {
-            "node": "Dispatch P0 Slack Emergency Alert",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Dispatch P0 Slack Emergency Alert", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Return Escalation Status", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Dispatch P0 Slack Emergency Alert": {
+      "main": [
+        [
+          { "node": "Return Escalation Status", "type": "main", "index": 0 }
         ]
       ]
     }

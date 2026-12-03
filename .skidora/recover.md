@@ -21,3 +21,4 @@
 - [2026-12-03] QA/Sec/Perf audit & fixes: SSRF/OAuth-state/repo-path/CRLF/XSS/CSV-injection hardening, XP mutex & Supabase/store sync (`dataService.ts`), SMTP pooling, lazy route splitting (`RootRouter.tsx`), `useMemo`/context memoization.
 - [2026-12-03] Removed all seeded operational data (`memoryStore.ts`), disabled auto-seeding (`dataService.ts`), purged seeded rows from Supabase, and pushed to `main`.
 - [2026-12-03] Cleared non-SUPER_ADMIN personas from `DEV_ACCOUNTS` (`AuthContext.tsx`) and `DEV_WORKSPACE_DIRECTORY` (`backend/src/index.ts`), leaving only `admin@questo.app` (`SUPER_ADMIN`).
+- [2026-12-02] Deployed & activated 7 production workflows on quest01.app.n8n.cloud (incl. WtdCAE1S4Uj6rw2j Master Orchestrator), synced questo/n8n/*.json, wired resolveN8nWebhookUrl() in backend, verified HTTP 200 + live EOD-to-n8n executions (1..10 success).

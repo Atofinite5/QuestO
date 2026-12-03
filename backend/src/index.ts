@@ -8,7 +8,7 @@ import { DataService } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
-import { SlackService } from './services/slackService.js';
+import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
 import {
@@ -76,7 +76,7 @@ app.get('/health', async (_req, res) => {
       audioConfigured: aiStatus.isAudioLive,
       audioProvider: aiStatus.audioProvider,
       audioModel: aiStatus.audioModel,
-      n8nConfigured: Boolean(env.n8nWebhookUrl),
+      n8nConfigured: Boolean(resolveN8nWebhookUrl()),
       githubWebhookConfigured: Boolean(env.githubWebhookSecret),
       slackConfigured: SlackService.isConfigured(),
       mailConfigured: isMailConfigured(),

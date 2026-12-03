@@ -161,9 +161,21 @@ flowchart LR
     TRIAL["Applicant / 3-Day Trial Started (Talent API)"] --> SLK
     MEET["Meeting Scheduled (POST /api/meetings)"] --> SLK
     MEET --> ROOM["Provision Video Room: Google Meet -> Daily.co -> Jitsi"]
-    MEET --> ICS["Generate .ics & Send Hostinger Invite"]
-    SLK --> CH["Slack Channel (#questo) + Optional n8n Webhook"]
+    MEET --> ICS["Generate .ics & Send Email Invite"]
+    SLK --> CH["Slack Channel (#questo) + n8n Master Orchestrator"]
 ```
+
+### 3.3 n8n Cloud Orchestration (`questo/n8n/`)
+
+QuestO forwards operational & GitHub events (`BLOCKER_ESCALATED`, `TASK_BLOCKED`, `LEAVE_REQUESTED`, `MEETING_SCHEDULED`, `TRIAL_STARTED`, `pull_request`, `check_suite`) via `resolveN8nWebhookUrl()` to `N8N_WEBHOOK_URL` or any UI-connected webhook:
+
+- [`workflow_master_orchestrator.json`](questo/n8n/workflow_master_orchestrator.json) — Unified router classifying severity/SLA, optionally booking 15-min Incident Triage calls, and dispatching Slack alerts
+- [`workflow_blocker_alert.json`](questo/n8n/workflow_blocker_alert.json) — P0 blocker & failed CI check escalation
+- [`workflow_standup_agent.json`](questo/n8n/workflow_standup_agent.json) — Standup health scoring, risk keyword evaluation & backend sync
+- [`workflow_leave_approval.json`](questo/n8n/workflow_leave_approval.json) — Leave/PTO notification & XP streak-freeze policy
+- [`workflow_meeting_scheduler.json`](questo/n8n/workflow_meeting_scheduler.json) — Meeting type agenda generation & QuestO room provisioning
+- [`workflow_meeting_parser.json`](questo/n8n/workflow_meeting_parser.json) — Extracts action items from transcripts into Kanban quests (`/api/tasks/batch`)
+- [`workflow_weekly_digest.json`](questo/n8n/workflow_weekly_digest.json) — Friday 17:00 schedule + webhook digest of XP MVP & open blockers
 
 ---
 
@@ -238,7 +250,7 @@ QuestO/
 │       │   ├── aiService.ts         # Groq primary + AiCredits/OpenRouter/Gemini/OpenAI fallback
 │       │   ├── dataService.ts       # Supabase persistence with in-memory fallback
 │       │   ├── gasGateway.ts        # Optional Google Apps Script proxy
-│       │   ├── mailService.ts       # Hostinger transactional email service
+│       │   ├── mailService.ts       # SMTP (nodemailer) & Hostinger transactional email service
 │       │   ├── meetingProvider.ts   # Google Meet / Daily.co / Jitsi room provisioner
 │       │   └── slackService.ts      # Slack Webhook + Bot API + n8n dispatcher
 │       └── store/memoryStore.ts     # Runtime store & fallback seed data
@@ -256,7 +268,7 @@ QuestO/
 │   └── provision-test-data.sql      # Seed data helper
 ├── questo/
 │   ├── gas/                         # Google Apps Script modules (Code.js, Setup.js, etc.)
-│   └── n8n/                         # n8n workflow JSON templates
+│   └── n8n/                         # Production n8n orchestrator & modular workflow JSONs
 ├── package.json                     # Workspace helper scripts
 └── vercel.json                      # Vercel SPA build & rewrite config
 ```

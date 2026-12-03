@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { DataService } from '../services/dataService.js';
-import { GitHubSlackNotification, SlackService } from '../services/slackService.js';
+import { GitHubSlackNotification, resolveN8nWebhookUrl, SlackService } from '../services/slackService.js';
 import { WorkVerificationService } from '../services/workVerificationService.js';
 import { PullRequestRecord, store } from '../store/memoryStore.js';
 
@@ -284,8 +284,9 @@ githubWebhookRouter.post(
 
     const slack = await SlackService.notifyGitHubEvent(slackPayload);
 
-    if (env.n8nWebhookUrl) {
-      fetch(env.n8nWebhookUrl, {
+    const n8nUrl = resolveN8nWebhookUrl();
+    if (n8nUrl) {
+      fetch(n8nUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source: 'questo-github-webhook', ...automationResult }),

@@ -1,5 +1,12 @@
 import { env } from '../config/env.js';
 import { store } from '../store/memoryStore.js';
+export function resolveN8nWebhookUrl(): string {
+  const dyn = store.integrationSecrets.n8n?.accessToken;
+  if (dyn && /^https?:\/\//i.test(dyn)) return dyn;
+  const conn = store.integrations.find((c) => c.id === 'n8n' && c.enabled)?.target;
+  if (conn && /^https?:\/\//i.test(conn)) return conn;
+  return env.n8nWebhookUrl || '';
+}
 
 export interface SlackSendResult {
   sent: boolean;
@@ -45,8 +52,9 @@ function truncate(value: string, max = 180): string {
 }
 
 function forwardToN8n(source: string, payload: Record<string, unknown>): void {
-  if (!env.n8nWebhookUrl) return;
-  fetch(env.n8nWebhookUrl, {
+  const n8nUrl = resolveN8nWebhookUrl();
+  if (!n8nUrl) return;
+  fetch(n8nUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source, timestamp: new Date().toISOString(), ...payload }),
