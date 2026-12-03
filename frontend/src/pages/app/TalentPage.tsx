@@ -66,6 +66,14 @@ const PIPELINE_STAGES: ReadonlyArray<{
     emptyLabel: 'No offers extended yet',
   },
   {
+    id: 'Rejected',
+    label: 'Rejected',
+    shortLabel: 'Rejected',
+    dotColor: 'bg-rose-500',
+    pillClass: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+    emptyLabel: 'No rejected candidates',
+  },
+  {
     id: 'Archived',
     label: 'Archived',
     shortLabel: 'Archived',
@@ -80,7 +88,8 @@ const STAGE_INDEX_MAP: Record<ApplicantStage, number> = {
   'Application Reviewed': 1,
   'Under Review': 2,
   'Offer Extended': 3,
-  'Archived': 4,
+  'Rejected': 4,
+  'Archived': 5,
 };
 
 const normalizeApplicantStage = (decision?: string): ApplicantStage => {
@@ -88,7 +97,8 @@ const normalizeApplicantStage = (decision?: string): ApplicantStage => {
   if (decision === 'Application Reviewed') return 'Application Reviewed';
   if (decision === 'Under Review' || decision === 'Pending') return 'Under Review';
   if (decision === 'Offer Extended' || decision === 'Selected') return 'Offer Extended';
-  if (decision === 'Archived' || decision === 'Rejected') return 'Archived';
+  if (decision === 'Rejected') return 'Rejected';
+  if (decision === 'Archived') return 'Archived';
   return 'Application Received';
 };
 
@@ -805,6 +815,7 @@ export const TalentPage: React.FC = () => {
       'Application Reviewed': [],
       'Under Review': [],
       'Offer Extended': [],
+      'Rejected': [],
       'Archived': [],
     };
     filtered.forEach((a) => {
@@ -1301,7 +1312,8 @@ export const TalentPage: React.FC = () => {
         const currentStage = normalizeApplicantStage(selectedApplicant.decision);
         const currentStageMeta = getStageMeta(currentStage);
         const currentStageIdx = STAGE_INDEX_MAP[currentStage];
-        const isTerminalStage = currentStage === 'Offer Extended' || currentStage === 'Archived';
+        const isTerminalStage =
+          currentStage === 'Offer Extended' || currentStage === 'Rejected' || currentStage === 'Archived';
 
         return (
           <div
@@ -1399,12 +1411,14 @@ export const TalentPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Interactive 5-Stage ATS Pipeline Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-0.5">
+                {/* Interactive 6-Stage ATS Pipeline Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 pt-0.5">
                   {PIPELINE_STAGES.map((stage, idx) => {
                     const isCurrent = currentStage === stage.id;
-                    const isPassed = idx < currentStageIdx && currentStage !== 'Archived';
+                    const isPassed =
+                      idx < currentStageIdx && currentStage !== 'Archived' && currentStage !== 'Rejected';
                     const isArchivedCurrent = isCurrent && stage.id === 'Archived';
+                    const isRejectedCurrent = isCurrent && stage.id === 'Rejected';
 
                     return (
                       <button
@@ -1414,7 +1428,9 @@ export const TalentPage: React.FC = () => {
                         onClick={() => void handleDecision(stage.id)}
                         title={canDecide ? `Move candidate to ${stage.label}` : stage.label}
                         className={`px-2.5 py-2 rounded-xl border text-[10.5px] flex items-center justify-between gap-1.5 transition-all text-left ${
-                          isArchivedCurrent
+                          isRejectedCurrent
+                            ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-300 dark:border-rose-500/35 text-rose-800 dark:text-rose-200 font-semibold'
+                            : isArchivedCurrent
                             ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 font-semibold'
                             : isCurrent
                             ? 'bg-zinc-950 dark:bg-white border-zinc-950 dark:border-white text-white dark:text-zinc-950 font-semibold shadow-xs'
@@ -1430,7 +1446,15 @@ export const TalentPage: React.FC = () => {
                         {isPassed ? (
                           <Check className="w-3 h-3 shrink-0" />
                         ) : isCurrent ? (
-                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${stage.id === 'Archived' ? 'bg-zinc-500' : 'bg-emerald-400'}`} />
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              stage.id === 'Rejected'
+                                ? 'bg-rose-500'
+                                : stage.id === 'Archived'
+                                ? 'bg-zinc-500'
+                                : 'bg-emerald-400'
+                            }`}
+                          />
                         ) : null}
                       </button>
                     );
@@ -1642,7 +1666,7 @@ export const TalentPage: React.FC = () => {
 
                         {canDecide ? (
                           <div className="space-y-2 pt-1">
-                            <div className="grid grid-cols-2 gap-2.5">
+                            <div className="grid grid-cols-3 gap-2">
                               <button
                                 type="button"
                                 onClick={() => void handleDecision('Offer Extended')}
@@ -1650,15 +1674,23 @@ export const TalentPage: React.FC = () => {
                                 className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
-                                <span>Extend Offer</span>
+                                <span>Offer</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDecision('Rejected')}
+                                disabled={decisionLoading}
+                                className="flex items-center justify-center gap-1.5 py-2.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleDecision('Archived')}
                                 disabled={decisionLoading}
-                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-300 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
+                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200/80 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer"
                               >
-                                <XCircle className="w-3.5 h-3.5" />
                                 <span>Archive</span>
                               </button>
                             </div>
@@ -1685,6 +1717,8 @@ export const TalentPage: React.FC = () => {
                           className={`p-3.5 rounded-xl border ${
                             currentStage === 'Offer Extended'
                               ? 'bg-emerald-50/80 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25'
+                              : currentStage === 'Rejected'
+                              ? 'bg-rose-50/80 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/25'
                               : 'bg-zinc-100/80 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700'
                           }`}
                         >
@@ -1692,6 +1726,8 @@ export const TalentPage: React.FC = () => {
                             <div className="flex items-center gap-2">
                               {currentStage === 'Offer Extended' ? (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              ) : currentStage === 'Rejected' ? (
+                                <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                               ) : (
                                 <XCircle className="w-4 h-4 text-zinc-500 shrink-0" />
                               )}
@@ -1699,6 +1735,8 @@ export const TalentPage: React.FC = () => {
                                 className={`text-xs font-semibold ${
                                   currentStage === 'Offer Extended'
                                     ? 'text-emerald-800 dark:text-emerald-300'
+                                    : currentStage === 'Rejected'
+                                    ? 'text-rose-800 dark:text-rose-300'
                                     : 'text-zinc-700 dark:text-zinc-300'
                                 }`}
                               >
@@ -1714,6 +1752,8 @@ export const TalentPage: React.FC = () => {
                           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1.5">
                             {currentStage === 'Offer Extended'
                               ? 'Approved for offer dispatch. Compensation packet & onboarding handoff queued.'
+                              : currentStage === 'Rejected'
+                              ? 'Marked rejected after committee evaluation and retained for hiring auditability.'
                               : 'Moved out of active loop and retained in searchable talent archive.'}
                           </p>
                         </div>

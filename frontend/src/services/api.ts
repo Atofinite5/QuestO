@@ -79,9 +79,10 @@ export type ApplicantStage =
   | 'Application Reviewed'
   | 'Under Review'
   | 'Offer Extended'
+  | 'Rejected'
   | 'Archived';
 
-export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected';
 
 export interface CandidateLink {
   url: string;
