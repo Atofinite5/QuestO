@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Settings, X, Save, Check, Link as LinkIcon, Bot, RefreshCw } from 'lucide-react';
 import { ApiService } from '../services/api';
 
@@ -16,6 +16,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   const [useLive, setUseLive] = useState(currentConfig.webAppUrl ? (currentConfig.useLiveBackend !== false) : false);
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const fresh = ApiService.getSettings();
+    setGasUrl(fresh.webAppUrl);
+    setN8nUrl(fresh.n8nWebhookUrl);
+    setUseLive(fresh.webAppUrl ? fresh.useLiveBackend !== false : false);
+    setSaved(false);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

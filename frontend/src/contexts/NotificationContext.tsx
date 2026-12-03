@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, useMemo } from 'react';
 import { UserRole } from '../types';
 import { useAuth } from './AuthContext';
 
@@ -98,9 +98,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }));
   }, [allNotifications, user, userKey]);
 
-  const unreadCount = visibleNotifications.filter((n) => !n.read).length;
+  const unreadCount = useMemo(
+    () => visibleNotifications.filter((n) => !n.read).length,
+    [visibleNotifications]
+  );
 
-  const markAsRead = (id: string) => {
+  const markAsRead = useCallback((id: string) => {
     if (!userKey) return;
     setAllNotifications((prev) =>
       prev.map((n) =>
@@ -109,9 +112,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           : n
       )
     );
-  };
+  }, [userKey]);
 
-  const markAllAsRead = () => {
+  const markAllAsRead = useCallback(() => {
     if (!userKey) return;
     const visibleIds = new Set(visibleNotifications.map((n) => n.id));
     setAllNotifications((prev) =>
@@ -121,9 +124,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           : n
       )
     );
-  };
+  }, [userKey, visibleNotifications]);
 
-  const clearNotification = (id: string) => {
+  const clearNotification = useCallback((id: string) => {
     if (!userKey) return;
     setAllNotifications((prev) =>
       prev.map((n) =>
@@ -132,9 +135,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           : n
       )
     );
-  };
+  }, [userKey]);
 
-  const addNotification = ({
+  const addNotification = useCallback(({
     title,
     message,
     type = 'standup',
@@ -166,19 +169,22 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       dismissedBy: [],
     };
     setAllNotifications((prev) => [newNotif, ...prev].slice(0, 100));
-  };
+  }, [user?.companyId, user?.role]);
+
+  const contextValue = useMemo(
+    () => ({
+      notifications: visibleNotifications,
+      unreadCount,
+      markAsRead,
+      markAllAsRead,
+      clearNotification,
+      addNotification,
+    }),
+    [visibleNotifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification]
+  );
 
   return (
-    <NotificationContext.Provider
-      value={{
-        notifications: visibleNotifications,
-        unreadCount,
-        markAsRead,
-        markAllAsRead,
-        clearNotification,
-        addNotification,
-      }}
-    >
+    <NotificationContext.Provider value={contextValue}>
       {children}
     </NotificationContext.Provider>
   );
