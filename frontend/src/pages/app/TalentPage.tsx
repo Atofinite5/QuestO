@@ -2343,42 +2343,68 @@ export const TalentPage: React.FC = () => {
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1">
                     Resume / LinkedIn URL
                   </label>
-                  <input
-                    type="text"
-                    inputMode="url"
-                    value={form.resumeUrl}
-                    onChange={(e) => setForm((f) => ({ ...f, resumeUrl: e.target.value }))}
-                    onBlur={() => {
-                      if (form.resumeUrl.trim()) {
-                        setForm((f) => ({ ...f, resumeUrl: normalizeProfileUrl(f.resumeUrl) }));
-                      }
-                    }}
-                    placeholder="https://linkedin.com/in/..."
-                    className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="url"
+                      value={form.resumeUrl}
+                      onChange={(e) => setForm((f) => ({ ...f, resumeUrl: e.target.value }))}
+                      onBlur={() => {
+                        if (form.resumeUrl.trim()) {
+                          setForm((f) => ({ ...f, resumeUrl: normalizeProfileUrl(f.resumeUrl) }));
+                        }
+                      }}
+                      placeholder="https://linkedin.com/in/..."
+                      className="flex-1 min-w-0 px-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {sanitizeHttpUrl(form.resumeUrl) && (
+                      <a
+                        href={sanitizeHttpUrl(form.resumeUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open LinkedIn / Resume URL"
+                        className="p-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:border-indigo-300 transition-colors shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {/* Dedicated GitHub Profile / Repo Link */}
+              {/* Dedicated GitHub Profile Link */}
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1">
                   GitHub URL
                 </label>
-                <div className="relative">
-                  <GitPullRequest className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    inputMode="url"
-                    value={form.githubUrl}
-                    onChange={(e) => setForm((f) => ({ ...f, githubUrl: e.target.value }))}
-                    onBlur={() => {
-                      if (form.githubUrl.trim()) {
-                        setForm((f) => ({ ...f, githubUrl: normalizeProfileUrl(f.githubUrl) }));
-                      }
-                    }}
-                    placeholder="https://github.com/username"
-                    className="w-full pl-8 pr-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0">
+                    <GitPullRequest className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      inputMode="url"
+                      value={form.githubUrl}
+                      onChange={(e) => setForm((f) => ({ ...f, githubUrl: e.target.value }))}
+                      onBlur={() => {
+                        if (form.githubUrl.trim()) {
+                          setForm((f) => ({ ...f, githubUrl: normalizeProfileUrl(f.githubUrl) }));
+                        }
+                      }}
+                      placeholder="https://github.com/username"
+                      className="w-full pl-8 pr-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  {sanitizeHttpUrl(form.githubUrl) && (
+                    <a
+                      href={sanitizeHttpUrl(form.githubUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open GitHub Profile"
+                      className="p-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:border-indigo-300 transition-colors shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                 </div>
               </div>
 

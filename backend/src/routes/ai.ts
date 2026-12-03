@@ -1177,12 +1177,21 @@ function normalizeCandidateUrl(raw: string): string {
   }
 }
 
+function comparableUrlKey(url: string): string {
+  return String(url || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/\/+$/, '');
+}
+
 function extractUrlsFromText(text: string): string[] {
   const fullUrls =
     text.match(/https?:\/\/[^\s<>()[\]"',]+/gi) || [];
   const barePlatformUrls =
     text.match(
-      /\b(?:www\.)?(?:linkedin\.com|github\.com|leetcode\.com|codeforces\.com|codechef\.com|hackerrank\.com|kaggle\.com|medium\.com|dev\.to|hashnode\.dev|behance\.net|dribbble\.com|x\.com|twitter\.com|youtube\.com)\/[^\s<>()[\]"',]+/gi
+      /\b(?:www\.)?(?:linkedin\.com|github\.com|leetcode\.com|codeforces\.com|codechef\.com|hackerrank\.com|kaggle\.com|medium\.com|dev\.to|hashnode\.dev|behance\.net|dribbble\.com|figma\.com|coursera\.org|udemy\.com|credly\.com|edx\.org|x\.com|twitter\.com|youtube\.com)\/[^\s<>()[\]"',]+/gi
     ) || [];
 
   const out: string[] = [];
@@ -1190,7 +1199,7 @@ function extractUrlsFromText(text: string): string[] {
   for (const raw of [...fullUrls, ...barePlatformUrls]) {
     const norm = normalizeCandidateUrl(raw);
     if (!norm) continue;
-    const key = norm.toLowerCase().replace(/\/$/, '');
+    const key = comparableUrlKey(norm);
     if (!seen.has(key)) {
       seen.add(key);
       out.push(norm);
@@ -1206,6 +1215,39 @@ function describeCandidateLink(url: string): ParsedOtherLink {
     const pathParts = u.pathname.split('/').filter(Boolean);
     const handle = pathParts[pathParts.length - 1] || '';
 
+    if (host === 'github.com' && pathParts.length >= 2) {
+      return {
+        url,
+        label: 'Project Repo',
+        description: `GitHub repository for ${pathParts[0]}/${pathParts[1]} project`,
+      };
+    }
+    if (
+      host.includes('coursera.org') ||
+      host.includes('udemy.com') ||
+      host.includes('credly.com') ||
+      host.includes('edx.org') ||
+      host.includes('badgr.') ||
+      host.includes('cloudskillsboost.google') ||
+      host.includes('learn.microsoft.com') ||
+      host.startsWith('certificates.') ||
+      host.startsWith('verify.') ||
+      host.startsWith('credential.') ||
+      /certif|credential|badge|verify/i.test(u.pathname)
+    ) {
+      return {
+        url,
+        label: 'Certification',
+        description: `Verified certification or credential hosted on ${host}`,
+      };
+    }
+    if (host.includes('figma.com')) {
+      return {
+        url,
+        label: 'Figma Design',
+        description: `UI/UX prototype or Figma design file`,
+      };
+    }
     if (host.includes('leetcode.com')) {
       return {
         url,
@@ -1374,7 +1416,7 @@ function reconcileResumeLinks(
   const addUrl = (raw?: string) => {
     const norm = normalizeCandidateUrl(raw || '');
     if (!norm) return;
-    const key = norm.toLowerCase().replace(/\/$/, '');
+    const key = comparableUrlKey(norm);
     if (!seen.has(key)) {
       seen.add(key);
       pool.push(norm);
@@ -1389,39 +1431,42 @@ function reconcileResumeLinks(
   for (const u of discoveredUrls) addUrl(u);
 
   const isGithub = (u: string) => /^https?:\/\/(?:www\.)?github\.com\//i.test(u);
+  const isGithubMainProfile = (u: string) => {
+    if (!isGithub(u)) return false;
+    try {
+      const parts = new URL(u).pathname.split('/').filter(Boolean);
+      return parts.length <= 1;
+    } catch {
+      return false;
+    }
+  };
   const isLinkedin = (u: string) => /^https?:\/\/(?:[\w-]+\.)?linkedin\.com\//i.test(u);
   const isDocResume = (u: string) => /drive\.google\.com|dropbox\.com|docs\.google\.com|\.pdf($|\?)/i.test(u);
 
   const githubCandidates = pool.filter(isGithub);
-  const githubProfile = githubCandidates.find((u) => {
-    try {
-      const parts = new URL(u).pathname.split('/').filter(Boolean);
-      return parts.length === 1;
-    } catch {
-      return false;
-    }
-  });
-  const githubUrl = normalizeCandidateUrl(aiGithubUrl || '') && isGithub(normalizeCandidateUrl(aiGithubUrl || ''))
-    ? normalizeCandidateUrl(aiGithubUrl || '')
-    : githubProfile || githubCandidates[0] || '';
+  const githubProfile = githubCandidates.find(isGithubMainProfile);
+  const aiCleanGithub = normalizeCandidateUrl(aiGithubUrl || '');
+  const githubUrl =
+    githubProfile ||
+    (aiCleanGithub && isGithub(aiCleanGithub) ? aiCleanGithub : '') ||
+    githubCandidates[0] ||
+    '';
 
   const aiCleanResume = normalizeCandidateUrl(aiResumeUrl || '');
   const resumeUrl =
-    (aiCleanResume && !isGithub(aiCleanResume) ? aiCleanResume : '') ||
     pool.find(isLinkedin) ||
+    (aiCleanResume && !isGithub(aiCleanResume) ? aiCleanResume : '') ||
     pool.find(isDocResume) ||
     '';
 
-  const usedKeys = new Set(
-    [githubUrl, resumeUrl].filter(Boolean).map((u) => u.toLowerCase().replace(/\/$/, ''))
-  );
+  const usedKeys = new Set([githubUrl, resumeUrl].filter(Boolean).map(comparableUrlKey));
 
   const aiMetaByKey = new Map<string, { label: string; description: string }>();
   if (Array.isArray(aiOtherLinks)) {
     for (const item of aiOtherLinks) {
       const norm = normalizeCandidateUrl(item?.url || '');
       if (!norm) continue;
-      aiMetaByKey.set(norm.toLowerCase().replace(/\/$/, ''), {
+      aiMetaByKey.set(comparableUrlKey(norm), {
         label: String(item?.label || '').trim(),
         description: String(item?.description || '').trim(),
       });
@@ -1430,8 +1475,9 @@ function reconcileResumeLinks(
 
   const otherLinks: ParsedOtherLink[] = [];
   for (const url of pool) {
-    const key = url.toLowerCase().replace(/\/$/, '');
-    if (usedKeys.has(key)) continue;
+    const key = comparableUrlKey(url);
+    // Exclude main LinkedIn profile, main GitHub profile, and any URL already assigned above
+    if (usedKeys.has(key) || isLinkedin(url) || isGithubMainProfile(url)) continue;
     const base = describeCandidateLink(url);
     const aiMeta = aiMetaByKey.get(key);
     otherLinks.push({
@@ -1518,7 +1564,7 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
     summary?: string;
   }>(
     `Resume Text:\n"""\n${snippet}\n"""${linksHint}`,
-    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and extracted URLs, returning JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn or resume document URL if present, else empty string — do NOT put GitHub here), githubUrl (GitHub profile or repository URL if present, else empty string), otherLinks (array of objects { url, label, description } for all OTHER URLs in the resume such as LeetCode, Codeforces, Kaggle, personal portfolio website, live deployed projects, Medium/Dev.to blog, X/Twitter, etc., where label is a short 1-3 word platform/project name and description explains in 1 concise phrase what/where the link belongs to), role (best-fit role title), experienceYears (concise string like "Intern", "0-1 yr", "3-5 yrs"), skills (array of up to 10 concise technical/domain skills), summary (1-2 sentence candidate highlight grounded strictly in the resume). Never invent URLs or facts.',
+    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and extracted URLs, returning JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn profile or resume PDF/Drive URL ONLY — do NOT put GitHub or portfolio here), githubUrl (main GitHub profile URL https://github.com/<username> if present, else empty string), otherLinks (array of objects { url, label, description } ONLY for links OTHER than LinkedIn and main GitHub profile — e.g. LeetCode, Figma, personal portfolio websites, certification links, live project demos, or specific GitHub project repository links github.com/<owner>/<repo>, where label is 1-3 words and description clearly states which project/certification/profile it belongs to), role (best-fit role title), experienceYears (concise string like "Intern", "0-1 yr", "3-5 yrs"), skills (array of up to 10 concise technical/domain skills), summary (1-2 sentence candidate highlight grounded strictly in the resume). Never invent URLs or facts.',
     (d) => Boolean(d && (d.name || d.email || Array.isArray(d.skills)))
   );
 
