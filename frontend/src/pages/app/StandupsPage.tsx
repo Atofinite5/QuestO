@@ -11,7 +11,7 @@ import {
   FileText, Sparkles, Copy, Check,
   AlertTriangle, ShieldCheck, Zap, RefreshCw,
   TrendingUp, BellRing, Mic, Square, Upload, X,
-  Activity
+  Activity, Bot, RotateCcw, GitPullRequest, Loader2
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -294,6 +294,10 @@ export const StandupsPage: React.FC = () => {
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [isAutoFilled, setIsAutoFilled] = useState(false);
+  const [agentPrompt, setAgentPrompt] = useState('');
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [agentMeta, setAgentMeta] = useState<{ provider?: string; sources: string[] } | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
   const [preAutoFill, setPreAutoFill] = useState<{
     tasks: string;
     tomorrow: string;
@@ -383,9 +387,55 @@ export const StandupsPage: React.FC = () => {
     }
   };
 
+  const runAgentSynthesis = async (noteOverride?: string) => {
+    setAudioError(null);
+    setComposerError(null);
+    setIsSynthesizing(true);
+    try {
+      const ghAutofill = await ApiService.getGitHubStandupAutofill(user?.name || user?.email).catch(() => ({
+        status: 'offline',
+        count: 0,
+        tasksCompletedDraft: '',
+        pullRequests: [],
+      }));
+
+      const rawNote = noteOverride !== undefined ? noteOverride : agentPrompt;
+      const result = await ApiService.synthesizeStandupDraft({
+        noteText: rawNote,
+        githubSummary: ghAutofill.tasksCompletedDraft,
+        authorName: user?.name || form.name,
+        authorEmail: user?.email || form.email,
+      });
+
+      setPreAutoFill({
+        tasks: form.tasks,
+        tomorrow: form.tomorrow,
+        blockers: form.blockers,
+        isHardBlocker: form.isHardBlocker,
+        sentiment: form.sentiment,
+      });
+
+      setForm((f) => ({
+        ...f,
+        tasks: result.tasksCompleted || f.tasks,
+        tomorrow: result.tomorrowPlan || f.tomorrow,
+        blockers: result.blockers ?? '',
+        isHardBlocker: Boolean(result.isHardBlocker),
+        sentiment: result.sentiment || (result.isHardBlocker ? 'Blocked' : 'High Velocity'),
+      }));
+      setAgentMeta({ provider: result.provider, sources: result.sources || [] });
+      setIsAutoFilled(true);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : 'Unable to synthesize standup draft.');
+    } finally {
+      setIsSynthesizing(false);
+    }
+  };
+
   const transcribeBlob = async (blob: Blob, fileName: string) => {
     setIsTranscribingAudio(true);
     setAudioError(null);
+    setComposerError(null);
     try {
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -400,10 +450,9 @@ export const StandupsPage: React.FC = () => {
         prompt: 'Engineering daily standup update describing shipped work, tasks, and blockers.',
       });
       if (result.text) {
-        setForm(f => ({
-          ...f,
-          tasks: f.tasks ? `${f.tasks}\n${result.text}` : result.text,
-        }));
+        const combinedNote = agentPrompt ? `${agentPrompt}\n${result.text}` : result.text;
+        setAgentPrompt(combinedNote);
+        await runAgentSynthesis(combinedNote);
       }
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Audio transcription failed');
@@ -454,9 +503,10 @@ export const StandupsPage: React.FC = () => {
     await transcribeBlob(file, file.name);
   };
 
-  // 1-Click Auto-Fill Toggle from Real GitHub PRs + Assigned Tasks
+  // 1-Click Agent Auto-Fill Toggle from Real GitHub PRs + Assigned Quests
   const handleAutoFillFromTasks = async () => {
     setAudioError(null);
+    setComposerError(null);
 
     if (isAutoFilled) {
       setForm(f => ({
@@ -468,62 +518,21 @@ export const StandupsPage: React.FC = () => {
         sentiment: preAutoFill?.sentiment ?? 'High Velocity',
       }));
       setPreAutoFill(null);
+      setAgentMeta(null);
       setIsAutoFilled(false);
       return;
     }
 
-    const ghAutofill = await ApiService.getGitHubStandupAutofill(user?.name || user?.email);
-    const ghDraft = ghAutofill.tasksCompletedDraft.trim();
-
-    const myTasks = tasks.filter(t =>
-      (user?.email && t.assigneeEmail.toLowerCase() === user.email.toLowerCase()) ||
-      (user?.name && t.assignee.toLowerCase().includes(user.name.toLowerCase()))
-    );
-    const isLeadOrExec = isExec || user?.role === 'TEAM_LEAD';
-    const sourceTasks = myTasks.length > 0 ? myTasks : isLeadOrExec ? tasks : [];
-
-    if (sourceTasks.length === 0 && !ghDraft) {
-      setAudioError('No recent GitHub PRs or assigned quests found to auto-fill.');
-      return;
-    }
-
-    const completed = sourceTasks.filter(t => t.status === 'Done').slice(0, 5);
-    const planned = sourceTasks
-      .filter(t => t.status === 'In Progress' || t.status === 'In Review' || t.status === 'Ready' || t.status === 'Backlog')
-      .slice(0, 5);
-    const blocked = sourceTasks.filter(
-      t => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
-    );
-
-    const taskDoneStr = completed.map(t => `• ${t.title} (${t.taskId})`).join('\n');
-    const doneStr = [ghDraft, taskDoneStr].filter(Boolean).join('\n');
-    const planStr = planned.map(t => `• ${t.title} (${t.taskId})`).join('\n');
-    const blockStr = blocked
-      .map(t => `• BLOCKED: ${t.title} - ${t.blockerDetails || 'Awaiting external dependency'}`)
-      .join('\n');
-
-    setPreAutoFill({
-      tasks: form.tasks,
-      tomorrow: form.tomorrow,
-      blockers: form.blockers,
-      isHardBlocker: form.isHardBlocker,
-      sentiment: form.sentiment,
-    });
-
-    setForm(f => ({
-      ...f,
-      tasks: doneStr,
-      tomorrow: planStr,
-      blockers: blockStr,
-      isHardBlocker: blocked.length > 0,
-      sentiment: blocked.length > 0 ? 'Blocked' : 'High Velocity',
-    }));
-    setIsAutoFilled(true);
+    await runAgentSynthesis();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.tasks) return;
+    setComposerError(null);
+    if (!form.tasks.trim()) {
+      setComposerError('Add a quick line above and click "Draft with Agent", or write what you shipped today.');
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -567,6 +576,9 @@ export const StandupsPage: React.FC = () => {
         tomorrow: '',
         isHardBlocker: false,
       }));
+      setAgentPrompt('');
+      setAgentMeta(null);
+      setComposerError(null);
       setIsAutoFilled(false);
       setPreAutoFill(null);
     } finally {
@@ -1054,156 +1066,273 @@ export const StandupsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Right 5 Columns: Sticky Apple / Airbnb Standup Composer */}
-            <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-5 lg:sticky lg:top-6">
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800">
-                <div>
-                  <h2 className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-white">
-                    Submit Daily EOD Standup
-                  </h2>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Independently verified against your GitHub PRs &amp; task repos.
-                  </p>
-                  <div className="mt-1.5">
-                    {githubStatus?.connected ? (
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>GitHub OAuth: @{githubStatus.githubLogin}</span>
-                      </span>
-                    ) : githubStatus?.oauthReady ? (
-                      <a
-                        href={ApiService.getGitHubOAuthUrl(user?.email, '/app/standups')}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
-                      >
-                        <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
-                      </a>
-                    ) : (
-                      <Link
-                        to="/app/settings"
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
-                      >
-                        <span>Connect GitHub OAuth to Auto-Verify PRs →</span>
-                      </Link>
-                    )}
+            {/* Right 5 Columns: Agent-Driven EOD Standup Copilot */}
+            <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4 lg:sticky lg:top-6">
+              {/* Copilot Header & Telemetry Sources */}
+              <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-zinc-100 dark:border-zinc-800">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0 shadow-xs">
+                    <Bot className="w-4 h-4 text-indigo-400 dark:text-indigo-600" />
                   </div>
-                </div>
-
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
-                  <input
-                    ref={audioInputRef}
-                    type="file"
-                    accept="audio/*"
-                    onChange={handleAudioFileUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleToggleVoiceRecord}
-                    disabled={isTranscribingAudio}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 ${
-                      isRecordingAudio
-                        ? 'bg-rose-600 text-white animate-pulse'
-                        : 'text-zinc-700 dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700'
-                    }`}
-                    title="Record voice standup (Whisper Large v3)"
-                  >
-                    {isRecordingAudio ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-rose-500" />}
-                    <span>{isRecordingAudio ? 'Stop' : isTranscribingAudio ? 'Transcribing...' : 'Voice'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => audioInputRef.current?.click()}
-                    disabled={isTranscribingAudio || isRecordingAudio}
-                    className="p-1.5 rounded-full text-zinc-500 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
-                    title="Upload audio file for transcription"
-                  >
-                    <Upload className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAutoFillFromTasks}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer ${
-                      isAutoFilled
-                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                        : 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 shadow-2xs hover:text-indigo-600'
-                    }`}
-                    title={isAutoFilled ? 'Click again to clear auto-filled content' : 'Auto-draft from live quests'}
-                  >
-                    <Sparkles className="w-3 h-3 text-indigo-500" />
-                    <span>{isAutoFilled ? 'Clear' : 'Auto-Fill'}</span>
-                  </button>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-[14px] font-semibold tracking-tight text-zinc-950 dark:text-white">
+                        EOD Standup Copilot
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold ${
+                          isSynthesizing || isTranscribingAudio
+                            ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isSynthesizing || isTranscribingAudio
+                              ? 'bg-indigo-500 animate-ping'
+                              : 'bg-emerald-500'
+                          }`}
+                        />
+                        {isTranscribingAudio
+                          ? 'Listening'
+                          : isSynthesizing
+                          ? 'Drafting'
+                          : 'Agent Ready'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Autonomously compiles standups from GitHub PRs, Quests &amp; voice notes.
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              {audioError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300">
-                  {audioError}
+              {/* Connected Telemetry Pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {githubStatus?.connected ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                    <GitPullRequest className="w-3 h-3" />
+                    <span>GitHub @{githubStatus.githubLogin}</span>
+                  </span>
+                ) : githubStatus?.oauthReady ? (
+                  <a
+                    href={ApiService.getGitHubOAuthUrl(user?.email, '/app/standups')}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
+                  >
+                    <span>Connect GitHub PR Sync &rarr;</span>
+                  </a>
+                ) : (
+                  <Link
+                    to="/app/settings"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold transition-colors"
+                  >
+                    <span>Connect GitHub PR Sync &rarr;</span>
+                  </Link>
+                )}
+
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium">
+                  <Zap className="w-2.5 h-2.5 text-amber-500" />
+                  <span>{tasks.length} Quests Linked</span>
+                </span>
+
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium">
+                  <ShieldCheck className="w-2.5 h-2.5 text-indigo-500" />
+                  <span>Sentinel Verify</span>
+                </span>
+              </div>
+
+              {/* Agent Capture Bar (Prompt / Voice / Telemetry Auto-Draft) */}
+              <div className="rounded-2xl bg-zinc-50/90 dark:bg-zinc-950/75 border border-zinc-200/80 dark:border-zinc-800 p-3 space-y-2.5">
+                <input
+                  ref={audioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleAudioFileUpload}
+                  className="hidden"
+                />
+                <textarea
+                  rows={2}
+                  value={agentPrompt}
+                  onChange={(e) => setAgentPrompt(e.target.value)}
+                  placeholder="Optional: type 1 quick line or record voice (or click Draft with Agent to sync PRs & Quests automatically)..."
+                  className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none resize-none leading-relaxed"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/80">
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleToggleVoiceRecord}
+                      disabled={isTranscribingAudio || isSynthesizing}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 ${
+                        isRecordingAudio
+                          ? 'bg-rose-600 text-white animate-pulse'
+                          : 'bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-zinc-300'
+                      }`}
+                      title="Record voice note — auto-transcribes & drafts standup"
+                    >
+                      {isRecordingAudio ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-rose-500" />}
+                      <span>{isRecordingAudio ? 'Stop & Draft' : isTranscribingAudio ? 'Transcribing...' : 'Voice'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => audioInputRef.current?.click()}
+                      disabled={isTranscribingAudio || isRecordingAudio || isSynthesizing}
+                      className="p-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-700 text-zinc-500 dark:text-zinc-300 hover:text-zinc-800 dark:hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                      title="Upload audio clip"
+                    >
+                      <Upload className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5">
+                    {isAutoFilled && (
+                      <button
+                        type="button"
+                        onClick={handleAutoFillFromTasks}
+                        disabled={isSynthesizing}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                        title="Revert drafted fields"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSynthesizing || isTranscribingAudio}
+                      onClick={() => void runAgentSynthesis()}
+                      className="px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      {isSynthesizing ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>{isSynthesizing ? 'Synthesizing...' : isAutoFilled ? 'Re-Sync Agent' : 'Draft with Agent'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {agentMeta && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-500/25 text-[10.5px] text-indigo-800 dark:text-indigo-200">
+                  <span className="font-medium flex items-center gap-1.5">
+                    <Sparkles className="w-3 h-3 text-indigo-500 shrink-0" />
+                    Agent compiled from:{' '}
+                    <strong>{agentMeta.sources.length ? agentMeta.sources.join(' · ') : 'Telemetry'}</strong>
+                  </span>
+                  {agentMeta.provider && (
+                    <span className="font-mono text-[9.5px] uppercase px-1.5 py-0.5 rounded bg-white/80 dark:bg-zinc-900/80 text-indigo-600 dark:text-indigo-300">
+                      {agentMeta.provider}
+                    </span>
+                  )}
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-                    Shipped Today <span className="text-rose-500">*</span>
-                  </label>
+              {(audioError || composerError) && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                  <span>{composerError || audioError}</span>
+                  <button
+                    type="button"
+                    onClick={() => { setAudioError(null); setComposerError(null); }}
+                    className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Structured Editable Agent Output Cards */}
+              <form noValidate onSubmit={handleSubmit} className="space-y-3">
+                <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 p-3 space-y-1.5 focus-within:border-indigo-400 transition-colors">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      01 · Shipped Today
+                    </label>
+                    {isAutoFilled && form.tasks && (
+                      <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                        Agent Draft
+                      </span>
+                    )}
+                  </div>
                   <textarea
-                    required
                     rows={3}
                     value={form.tasks}
-                    onChange={e => setForm(f => ({ ...f, tasks: e.target.value }))}
-                    placeholder="List tasks, PRs shipped, or benchmarks completed..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50/75 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs leading-relaxed outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400 transition-colors resize-none"
+                    onChange={e => {
+                      if (composerError) setComposerError(null);
+                      setForm(f => ({ ...f, tasks: e.target.value }));
+                    }}
+                    placeholder="Agent will list merged PRs & closed quests here, or type directly..."
+                    className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 leading-relaxed outline-none placeholder:text-zinc-400 resize-none"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-                    Planned For Tomorrow <span className="text-rose-500">*</span>
-                  </label>
+                <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 p-3 space-y-1.5 focus-within:border-indigo-400 transition-colors">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      02 · Next Execution Focus
+                    </label>
+                    {isAutoFilled && form.tomorrow && (
+                      <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                        Queue Synced
+                      </span>
+                    )}
+                  </div>
                   <textarea
-                    required
                     rows={2}
                     value={form.tomorrow}
                     onChange={e => setForm(f => ({ ...f, tomorrow: e.target.value }))}
-                    placeholder="List top engineering priorities for tomorrow..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50/75 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs leading-relaxed outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400 transition-colors resize-none"
+                    placeholder="Top priorities inferred from active sprint queue..."
+                    className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 leading-relaxed outline-none placeholder:text-zinc-400 resize-none"
                   />
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Blockers &amp; Dependencies
+                <div
+                  className={`rounded-xl border p-3 space-y-1.5 transition-colors ${
+                    form.isHardBlocker
+                      ? 'bg-rose-50/40 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40'
+                      : 'bg-white dark:bg-zinc-950/60 border-zinc-200/80 dark:border-zinc-800 focus-within:border-indigo-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      03 · Blocker &amp; Risk Radar
                     </label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-400 font-medium cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={form.isHardBlocker}
-                        onChange={e => setForm(f => ({ ...f, isHardBlocker: e.target.checked }))}
-                        className="rounded border-zinc-300 text-rose-600"
-                      />
-                      <span>Hard Blocker</span>
-                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setForm(f => ({ ...f, isHardBlocker: !f.isHardBlocker }))}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                        form.isHardBlocker
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400'
+                      }`}
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                      <span>{form.isHardBlocker ? 'P0 Escalation Active' : 'Flag P0 Blocker'}</span>
+                    </button>
                   </div>
                   <textarea
                     rows={2}
                     value={form.blockers}
                     onChange={e => setForm(f => ({ ...f, blockers: e.target.value }))}
-                    placeholder="Describe any dependency requiring CTO unblocking..."
-                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed outline-none transition-colors resize-none ${
-                      form.isHardBlocker
-                        ? 'bg-rose-50/40 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/40 focus:border-rose-500'
-                        : 'bg-zinc-50/75 dark:bg-zinc-950 border-zinc-200/80 dark:border-zinc-800 focus:bg-white dark:focus:bg-zinc-900 focus:border-zinc-400'
-                    }`}
+                    placeholder="None — or describe dependencies for automatic CTO escalation..."
+                    className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 leading-relaxed outline-none placeholder:text-zinc-400 resize-none"
                   />
                 </div>
 
-                {/* Clean Velocity Sentiment Selector */}
+                {/* Agent-Inferred Velocity Pulse */}
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
-                    Velocity Sentiment
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Velocity Signal
+                    </label>
+                    {isAutoFilled && (
+                      <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium">
+                        Inferred by Copilot
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-xs">
                     {[
                       { id: 'High Velocity', label: 'High Velocity', icon: TrendingUp, tone: 'text-emerald-500' },
                       { id: 'On Track', label: 'Solid Progress', icon: CheckCircle2, tone: 'text-indigo-500' },
@@ -1233,18 +1362,18 @@ export const StandupsPage: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isSynthesizing}
                   className="w-full py-2.5 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Synthesizing Check-In...</span>
+                      <span>Dispatching to Sentinel...</span>
                     </>
                   ) : (
                     <>
                       <Send className="w-3.5 h-3.5" />
-                      <span>Submit EOD Standup</span>
+                      <span>Approve &amp; Dispatch Standup</span>
                       <span className="px-2 py-0.5 rounded-full bg-white/15 dark:bg-zinc-900/15 text-[10px] font-mono">
                         +20 XP
                       </span>
@@ -1257,7 +1386,7 @@ export const StandupsPage: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold">Standup Logged (+20 XP)</span>
+                    <span className="font-semibold">Standup Verified &amp; Logged (+20 XP)</span>
                     <p className="text-[11px] mt-0.5 opacity-90">
                       {lastResult.message || 'Sentinel evaluated report and updated delivery radar.'}
                     </p>

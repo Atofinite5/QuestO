@@ -506,6 +506,133 @@ aiRouter.post('/standup/triage', async (req, res) => {
   });
 });
 
+/* ─── 3b. Autonomous Standup Copilot Synthesis ─────────────── */
+aiRouter.post('/standup/synthesize', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const { noteText, githubSummary, authorName, authorEmail } = req.body || {};
+  const rawNote = String(noteText || '').trim();
+  const cleanEmail = String(authorEmail || '').trim().toLowerCase();
+  const cleanName = String(authorName || '').trim().toLowerCase();
+
+  const orgTasks = await DataService.getTasks(orgId);
+  const myTasks = orgTasks.filter(
+    (t) =>
+      (cleanEmail && String(t.assigneeEmail || '').toLowerCase() === cleanEmail) ||
+      (cleanName && String(t.assignee || '').toLowerCase().includes(cleanName))
+  );
+  const relevantTasks = myTasks.length > 0 ? myTasks : orgTasks.slice(0, 10);
+
+  const completedTasks = relevantTasks.filter((t) => t.status === 'Done').slice(0, 5);
+  const activeTasks = relevantTasks
+    .filter((t) => t.status === 'In Progress' || t.status === 'In Review' || t.status === 'Ready')
+    .slice(0, 5);
+  const blockedTasks = relevantTasks.filter(
+    (t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
+  );
+
+  const ghPrs = store.pullRequests
+    .filter(
+      (p) =>
+        !cleanName ||
+        String(p.authorLogin || '')
+          .toLowerCase()
+          .includes(cleanName.split(' ')[0])
+    )
+    .slice(0, 6);
+
+  const ghText = [
+    String(githubSummary || '').trim(),
+    ...ghPrs.map((p) => `- PR #${p.prNumber} [${p.state}] ${p.title} (${p.repo})`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const taskContext = [
+    completedTasks.length
+      ? `Completed Quests:\n${completedTasks.map((t) => `- ${t.taskId}: ${t.title}`).join('\n')}`
+      : '',
+    activeTasks.length
+      ? `In-Progress / Planned Quests:\n${activeTasks.map((t) => `- ${t.taskId} [${t.status}]: ${t.title}`).join('\n')}`
+      : '',
+    blockedTasks.length
+      ? `Flagged Blockers:\n${blockedTasks.map((t) => `- ${t.taskId}: ${t.title} (${t.blockerDetails || 'P0 Blocker'})`).join('\n')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const sources: string[] = [];
+  if (ghText) sources.push('GitHub PRs');
+  if (relevantTasks.length > 0) sources.push('Sprint Quests');
+  if (rawNote) sources.push('Engineer Prompt / Voice');
+
+  if (!rawNote && !ghText && relevantTasks.length === 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'No GitHub activity, assigned quests, or prompt note found yet. Enter a short note or voice memo for the agent.',
+    });
+  }
+
+  const live = await AiService.generateJson<{
+    tasksCompleted?: string;
+    tomorrowPlan?: string;
+    blockers?: string;
+    isHardBlocker?: boolean;
+    sentiment?: 'High Velocity' | 'On Track' | 'Blocked' | 'Overloaded';
+  }>(
+    [
+      rawNote ? `Engineer Raw Update / Voice Note:\n"""\n${rawNote}\n"""` : '',
+      ghText ? `GitHub Activity:\n${ghText}` : '',
+      taskContext ? `Quest Board Telemetry:\n${taskContext}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    'You are an autonomous Engineering Standup Copilot. Synthesize an accurate, crisp, executive-ready daily EOD standup grounded strictly in the provided Engineer Note, GitHub Activity, and Quest Board Telemetry (never invent work or PRs). Return JSON with keys: tasksCompleted (bullet-formatted concise lines with "• "), tomorrowPlan (bullet-formatted concrete next priorities with "• "), blockers (concise blocker string or empty string if none), isHardBlocker (boolean), sentiment (exactly one of "High Velocity", "On Track", "Blocked", "Overloaded").',
+    (d) => Boolean(d && (d.tasksCompleted || d.tomorrowPlan))
+  );
+
+  const formatBullets = (val: unknown) =>
+    String(val || '')
+      .replace(/,\s*•\s*/g, '\n• ')
+      .replace(/\s+•\s+/g, '\n• ')
+      .trim();
+
+  if (live) {
+    return res.json({
+      status: 'success',
+      provider: live.provider,
+      tasksCompleted: formatBullets(live.data.tasksCompleted),
+      tomorrowPlan: formatBullets(live.data.tomorrowPlan),
+      blockers: formatBullets(live.data.blockers),
+      isHardBlocker: Boolean(live.data.isHardBlocker),
+      sentiment: live.data.sentiment || (live.data.isHardBlocker ? 'Blocked' : 'High Velocity'),
+      sources,
+    });
+  }
+
+  const fallbackDone = [
+    rawNote ? `• ${rawNote}` : '',
+    ghText,
+    ...completedTasks.map((t) => `• ${t.title} (${t.taskId})`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const fallbackTomorrow = activeTasks.map((t) => `• ${t.title} (${t.taskId})`).join('\n') || '• Continue sprint execution & PR verification';
+  const fallbackBlockers = blockedTasks.map((t) => `• ${t.title}: ${t.blockerDetails || 'Needs CTO review'}`).join('\n');
+  const hasBlocker = blockedTasks.length > 0 || /\b(block|blocked|stuck|waiting)\b/i.test(rawNote);
+
+  return res.json({
+    status: 'success',
+    provider: 'telemetry-sync',
+    tasksCompleted: fallbackDone || '• Synced active sprint deliverables',
+    tomorrowPlan: fallbackTomorrow,
+    blockers: fallbackBlockers,
+    isHardBlocker: hasBlocker,
+    sentiment: hasBlocker ? 'Blocked' : 'High Velocity',
+    sources,
+  });
+});
+
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const orgId = resolveRequestOrgId(req);

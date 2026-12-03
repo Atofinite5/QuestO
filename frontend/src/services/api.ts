@@ -241,6 +241,16 @@ export interface StandupTriageResult {
   suggestedAction: string;
 }
 
+export interface StandupSynthesisResult {
+  provider?: string;
+  tasksCompleted: string;
+  tomorrowPlan: string;
+  blockers: string;
+  isHardBlocker: boolean;
+  sentiment: 'High Velocity' | 'On Track' | 'Blocked' | 'Overloaded';
+  sources: string[];
+}
+
 export interface CompetencyScore {
   dimension: string;
   score: number;
@@ -1701,6 +1711,25 @@ export class ApiService {
     );
     if (remote?.status === 'success') return remote;
     return { status: 'offline', count: 0, tasksCompletedDraft: '', pullRequests: [] };
+  }
+
+  public static async synthesizeStandupDraft(payload: {
+    noteText?: string;
+    githubSummary?: string;
+    authorName?: string;
+    authorEmail?: string;
+  }): Promise<StandupSynthesisResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/standup/synthesize`, {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Agent standup synthesis failed (HTTP ${res.status})`);
+    }
+    return data as StandupSynthesisResult;
   }
 
   public static async startCandidateTrial(
