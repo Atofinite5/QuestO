@@ -393,13 +393,7 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
 const EXECUTIVE_HIERARCHY_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
 
 const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string }> = [
-  { name: 'Admin Root', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
-  { name: 'Aarav Mehta', email: 'ceo@questo.app', role: 'CEO' },
-  { name: 'Arjun CTO', email: 'cto@questo.app', role: 'CTO' },
-  { name: 'Bhargav (CTO Mail)', email: 'bhargav@questo.sbs', role: 'CTO' },
-  { name: 'Vikram Singh', email: 'lead@questo.app', role: 'TEAM_LEAD' },
-  { name: 'Priya Nair', email: 'engineer@questo.app', role: 'ENGINEER' },
-  { name: 'Rohan Das', email: 'intern@questo.app', role: 'INTERN' },
+  { name: 'Vikram Singhania', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
 ];
 
 async function getWorkspaceDirectory(): Promise<Array<{ name: string; email: string; role: string }>> {

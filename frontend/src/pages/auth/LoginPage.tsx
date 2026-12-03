@@ -26,7 +26,7 @@ export const LoginPage: React.FC = () => {
     { id: 'Tenant Leadership', label: 'Tenant Leadership', count: devAccounts.filter(a => a.category === 'Tenant Leadership').length },
     { id: 'Engineering', label: 'Engineering Team', count: devAccounts.filter(a => a.category === 'Engineering').length },
     { id: 'External Tenant', label: 'External Tenant B', count: devAccounts.filter(a => a.category === 'External Tenant').length },
-  ] as const;
+  ].filter(c => c.id === 'All' || c.count > 0);
 
   const filteredAccounts = activeCategory === 'All'
     ? devAccounts
@@ -137,7 +137,7 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 font-mono font-semibold shrink-0">
-            <span>{devAccounts.length} Profiles Ready</span>
+            <span>{devAccounts.length} {devAccounts.length === 1 ? 'Profile' : 'Profiles'} Ready</span>
           </div>
         </div>
 
