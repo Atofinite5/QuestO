@@ -91,7 +91,7 @@ export const RootRouter: React.FC = () => {
           path="talent" 
           element={
             <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']} 
               featureTitle="Talent & Candidate Evaluation Pipeline"
             >
               <TalentPage />
@@ -105,7 +105,7 @@ export const RootRouter: React.FC = () => {
           path="analytics"
           element={
             <RequireRole
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']}
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']}
               featureTitle="Organization Velocity & Analytics"
             >
               <AnalyticsPage />
@@ -113,12 +113,12 @@ export const RootRouter: React.FC = () => {
           }
         />
         
-        {/* Settings — restricted to Super Admin, CEO, and CTO */}
+        {/* Settings — restricted to Executive Leadership */}
         <Route 
           path="settings" 
           element={
             <RequireRole 
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']} 
               featureTitle="System Infrastructure & Integration Settings"
             >
               <AppSettingsPage />

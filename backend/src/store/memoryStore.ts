@@ -177,6 +177,22 @@ export interface DeveloperGithubAuthRecord {
   connectedAt: string;
 }
 
+export interface SlackWorkspaceAuthRecord {
+  companyId: string;
+  teamId: string;
+  teamName: string;
+  workspaceUrl?: string;
+  accessToken: string;
+  authedUserId?: string;
+  botUserId?: string;
+  connectedByEmail?: string;
+  defaultChannelId?: string;
+  defaultChannelName?: string;
+  channels: Array<{ id: string; name: string; isPrivate?: boolean }>;
+  memberCount: number;
+  connectedAt: string;
+}
+
 export interface WorkVerificationRecord {
   key: string;
   targetType: 'task' | 'standup';
@@ -196,7 +212,7 @@ export interface WorkVerificationRecord {
   verifiedAt: string;
 }
 
-export type IntegrationProviderId = 'github' | 'slack' | 'mail' | 'calendar' | 'sheets' | 'n8n';
+export type IntegrationProviderId = 'github' | 'slack' | 'teams' | 'mail' | 'calendar' | 'sheets' | 'n8n';
 
 export interface IntegrationConnectorRecord {
   id: IntegrationProviderId;
@@ -264,6 +280,19 @@ export const store = {
       description: 'Pulls real standup messages & blocker alerts from your Slack workspace channels.',
     },
     {
+      id: 'teams',
+      name: 'Microsoft Teams',
+      category: 'Messaging',
+      mode: 'ACP Pull + Webhook',
+      acpTool: 'teams.fetch_channels_and_meetings',
+      webhookPath: '/api/integrations/teams/webhook',
+      enabled: false,
+      target: '',
+      eventsIngested: 0,
+      lastSyncAt: '',
+      description: 'Creates live Microsoft Teams meetings & manages workspace team channels from Questo.',
+    },
+    {
       id: 'mail',
       name: 'Email (SMTP / Gmail)',
       category: 'Email',
@@ -319,6 +348,7 @@ export const store = {
   integrationSignals: [] as IntegrationSignalRecord[],
   workVerifications: {} as Record<string, WorkVerificationRecord>,
   developerGithubAuth: {} as Record<string, DeveloperGithubAuthRecord>,
+  workspaceSlackAuth: {} as Record<string, SlackWorkspaceAuthRecord>,
   integrationSecrets: {} as Partial<
     Record<
       IntegrationProviderId,
@@ -340,7 +370,7 @@ export const store = {
   oauthApps: {} as Partial<Record<IntegrationProviderId, { clientId: string; clientSecret: string; appSlug?: string; webhookSecret?: string }>>,
   meetingPolicy: {
     allowMemberMeetings: false,
-    updatedBy: 'cto@questo.app',
+    updatedBy: '',
     updatedAt: '',
   },
 };

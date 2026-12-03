@@ -69,10 +69,10 @@ aiRouter.post('/agent', async (req, res) => {
   const topLeader = [...team].sort((a, b) => b.totalXp - a.totalXp)[0];
   const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
 
-  const isRestrictedRole = ['INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase());
-  const canResolveBlockers = ['SUPER_ADMIN', 'CTO'].includes(role);
-  const canApproveLeaves = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
-  const canManageTasks = ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(role);
+  const isRestrictedRole = ['DEVELOPER', 'MARKETER', 'OTHER', 'INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase());
+  const canResolveBlockers = ['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(role);
+  const canApproveLeaves = ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
+  const canManageTasks = ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
   const validRoutes = isRestrictedRole
     ? ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings']
     : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings', '/app/talent', '/app/analytics'];
@@ -387,7 +387,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
   const actorEmail = String(req.body?.actorEmail || 'sentinel-copilot@questo.app');
 
   if (actionType === 'acknowledge_blocker') {
-    if (!['SUPER_ADMIN', 'CTO'].includes(actorRole)) {
+    if (!['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'CTO or Super Admin clearance required to post blocker directives.' });
     }
     const updateId = String(payload?.updateId || '');
@@ -403,7 +403,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
   }
 
   if (actionType === 'approve_leave') {
-    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'Leadership clearance required to approve leave requests.' });
     }
     const leaveId = String(payload?.leaveId || '');
@@ -418,7 +418,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
   }
 
   if (actionType === 'reassign_task') {
-    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'Leadership or Team Lead clearance required to reassign quests.' });
     }
     const taskId = String(payload?.taskId || '');
@@ -446,7 +446,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
         message: `Invalid task status. Must be one of: ${VALID_TASK_STATUSES.join(', ')}`,
       });
     }
-    if (status === 'Done' && !['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'].includes(actorRole)) {
+    if (status === 'Done' && !['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({
         status: 'error',
         message: 'Leadership or Team Lead clearance required to approve quests as Done.',

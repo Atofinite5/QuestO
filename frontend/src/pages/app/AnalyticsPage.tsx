@@ -284,7 +284,7 @@ export const AnalyticsPage: React.FC = () => {
                   onClick={() => setScope(s.id as any)}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                     scope === s.id
-                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-sm'
+                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white '
                       : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
                   }`}
                 >
@@ -471,7 +471,7 @@ export const AnalyticsPage: React.FC = () => {
                   type="button"
                   onClick={() => setStageMetric('count')}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    stageMetric === 'count' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-500'
+                    stageMetric === 'count' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-500'
                   }`}
                 >
                   Quests
@@ -480,7 +480,7 @@ export const AnalyticsPage: React.FC = () => {
                   type="button"
                   onClick={() => setStageMetric('xp')}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                    stageMetric === 'xp' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-500'
+                    stageMetric === 'xp' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-500'
                   }`}
                 >
                   XP Value
@@ -580,7 +580,7 @@ export const AnalyticsPage: React.FC = () => {
                     >
                       <div className="flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className={`w-5 h-5 rounded-full bg-gradient-to-br ${m.avatarColor} text-white text-[9px] font-bold flex items-center justify-center shrink-0`}>
+                          <span className="w-5 h-5 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] text-white dark:text-[#09090B] text-[9px] font-bold flex items-center justify-center shrink-0">
                             {m.initials}
                           </span>
                           <span className="font-semibold text-zinc-800 dark:text-zinc-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
@@ -729,7 +729,7 @@ export const AnalyticsPage: React.FC = () => {
                     >
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-2.5">
-                          <div className={`w-7 h-7 rounded-full bg-gradient-to-br ${member.avatarColor} flex items-center justify-center text-white font-bold text-[10px] shrink-0`}>
+                          <div className="w-7 h-7 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-[10px] shrink-0">
                             {member.initials}
                           </div>
                           <div>
@@ -778,7 +778,7 @@ export const AnalyticsPage: React.FC = () => {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
             <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${selectedMember.avatarColor} flex items-center justify-center text-white font-bold text-sm`}>
+                <div className="w-9 h-9 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-sm">
                   {selectedMember.initials}
                 </div>
                 <div>
@@ -801,7 +801,7 @@ export const AnalyticsPage: React.FC = () => {
                   </div>
                   <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
                     <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Day Streak</p>
-                    <p className="font-mono font-bold text-zinc-900 dark:text-white mt-0.5">{selectedMember.streakDays}d 🔥</p>
+                    <p className="font-mono font-bold text-[#F59E0B] mt-0.5 tabular-nums">{selectedMember.streakDays}d</p>
                   </div>
                   <div className="bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2.5">
                     <p className="text-zinc-400 text-[10px] uppercase tracking-wider">Completed</p>
@@ -874,8 +874,8 @@ export const AnalyticsPage: React.FC = () => {
                     Manage Leaves
                   </button>
                   {praiseSent && (
-                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                      🎉 Recognition logged for {praiseSent}!
+                    <span className="text-xs font-semibold text-[#16A34A]">
+                      Recognition logged for {praiseSent}
                     </span>
                   )}
                 </div>

@@ -90,27 +90,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in">
-      <div 
-        className="w-full max-w-lg rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 sm:p-8 space-y-6 animate-scale-in text-zinc-900 dark:text-white"
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md">
+      <div
+        className="w-full max-w-lg rounded-2xl bg-[#0B1430] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.5)] p-6 sm:p-8 space-y-6 text-white"
         onClick={e => e.stopPropagation()}
       >
-        
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-zinc-100 dark:border-zinc-800">
+        <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+            <div className="p-2.5 rounded-xl bg-[#1F6BFF]/15 text-[#60A5FA] border border-[#3B82F6]/30">
               <Settings className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-lg font-bold">Backend Integrations</h3>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Check legacy Apps Script connectivity</p>
+              <p className="text-xs text-white/60">Verify Questo microservice &amp; webhook connectivity</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

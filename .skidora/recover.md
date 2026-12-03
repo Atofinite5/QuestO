@@ -22,3 +22,15 @@
 - [2026-12-03] Removed all seeded operational data (`memoryStore.ts`), disabled auto-seeding (`dataService.ts`), purged seeded rows from Supabase, and pushed to `main`.
 - [2026-12-03] Cleared non-SUPER_ADMIN personas from `DEV_ACCOUNTS` (`AuthContext.tsx`) and `DEV_WORKSPACE_DIRECTORY` (`backend/src/index.ts`), leaving only `admin@questo.app` (`SUPER_ADMIN`).
 - [2026-12-02] Deployed & activated 7 production workflows on quest01.app.n8n.cloud (incl. WtdCAE1S4Uj6rw2j Master Orchestrator), synced questo/n8n/*.json, wired resolveN8nWebhookUrl() in backend, verified HTTP 200 + live EOD-to-n8n executions (1..10 success).
+
+- [2026-12-03] Removed leftover demo CTO/member refs; built multi-tenant Workspace & Invite Code infra (`workspaceService.ts`, `workspaces.ts`: `CEO/CTO/CMO/CBO/HR` create+invite vs `DEVELOPER/MARKETER/OTHER` code-join+track-switch), updated UI & verified 401/403/200/201 + clean builds.
+
+- [2026-12-03] Designed & delivered Unblocked Grid brand SVG/PNG system (mark/lockup/reversed/app-icon/favicon16-32), updated Logo.tsx/ThemeContext/index.css/tailwind/DashboardLayout/Navbar/LoginPage/core pages to calm Engineering-Tool light-default theme, verified clean tsc/vite/backend builds & brand renders.
+
+- [2026-12-03] Replaced manual Slack OAuth Client ID/Secret entity form with 1-click "Sign in with Slack" OAuth login & auto-pull (channels, members, messages, channel switcher) across `memoryStore.ts`, `integrations.ts`, `api.ts`, and `AppSettingsPage.tsx`.
+
+- [2026-12-03] Updated Hostinger Mail token (verified live send from team@questo.sbs / prefers tech@questo.sbs when mailbox exists), added workspace domain/team grouping (workspaceService.ts, workspaces.ts), MS Teams connector/Graph meetings (meetingProvider.ts, integrations.ts), and team-by-team scheduler UI (MeetingsPage.tsx, AppSettingsPage.tsx).
+
+- [2026-12-03] Restored and finalized deep-navy `#050B1F` / electric-blue `#1F6BFF` AI SaaS landing page (`App.tsx`, `Navbar.tsx`, `Hero.tsx`, `FeatureShowcase.tsx`, `InteractiveApp.tsx`, `Footer.tsx`, `CommandPalette.tsx`, `SettingsModal.tsx`); verified clean build & live render.
+- [2026-12-04] Updated Navbar to medium size (`h-[84px]` top / `h-16` scrolled), matched Hero & Footer electric-blue aurora-to-white fade from reference, kept light sections below Hero; `tsc && vite build` passes (`1440`/`375` zero overflow).
+- [2026-12-04] Updated Navbar to medium size (`h-[84px]` top / `h-16` scrolled), matched Hero & Footer electric-blue aurora-to-white fade from reference, kept light sections below Hero; `tsc && vite build` passes (`1440`/`375` zero overflow).

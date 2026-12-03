@@ -12,16 +12,16 @@ interface ThemeContextType {
 const THEME_STORAGE_KEY = 'questo_theme';
 
 function getStoredTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') {
       return saved;
     }
-    // Default to dark mode for Questo brand aesthetic
-    return 'dark';
+    // Light mode is default per engineering-tool design guidelines
+    return 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

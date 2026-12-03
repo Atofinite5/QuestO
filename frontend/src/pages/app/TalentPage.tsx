@@ -845,7 +845,7 @@ export const TalentPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowAddModal(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 rounded-full text-xs font-semibold tracking-tight shadow-sm transition-all cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 rounded-full text-xs font-semibold tracking-tight  transition-all cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>Add Candidate</span>
@@ -1049,7 +1049,7 @@ export const TalentPage: React.FC = () => {
                     if (normalizeApplicantStage(candidate.decision) === stage.id) return;
                     void handleDecision(stage.id, candidate, candidate.feedback || '');
                   }}
-                  className={`w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-3xl border p-4 overflow-hidden transition-all duration-150 ${
+                  className={`w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-xl border p-4 overflow-hidden transition-all duration-150 ${
                     isDropTarget
                       ? 'bg-indigo-50/60 dark:bg-indigo-950/25 border-indigo-400/80 dark:border-indigo-500/60 ring-2 ring-indigo-500/20'
                       : 'bg-zinc-100/75 dark:bg-zinc-900/50 border-zinc-200/65 dark:border-zinc-800/80'
@@ -1101,7 +1101,7 @@ export const TalentPage: React.FC = () => {
           </div>
         ) : (
           /* ── Apple / Airbnb Crisp Table View ── */
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-x-auto">
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900">
@@ -1267,11 +1267,11 @@ export const TalentPage: React.FC = () => {
 
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+            className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-3 sm:p-6"
             onClick={closeDossier}
           >
             <div
-              className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/90 dark:border-zinc-800 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.22)] w-full max-w-4xl flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+              className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/90 dark:border-zinc-800 shadow-[0_8px_24px_rgba(0,0,0,0.08)] w-full max-w-4xl flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
               onClick={(e) => e.stopPropagation()}
             >
               {/* ── Recruiting ATS Candidate Header ── */}
@@ -1368,7 +1368,7 @@ export const TalentPage: React.FC = () => {
                           isArchivedCurrent
                             ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 font-semibold'
                             : isCurrent
-                            ? 'bg-zinc-950 dark:bg-white border-zinc-950 dark:border-white text-white dark:text-zinc-950 font-semibold shadow-xs'
+                            ? 'bg-zinc-950 dark:bg-white border-zinc-950 dark:border-white text-white dark:text-zinc-950 font-semibold '
                             : isPassed
                             ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:border-emerald-300 cursor-pointer'
                             : 'bg-zinc-50 dark:bg-zinc-950/40 border-zinc-200/70 dark:border-zinc-800 text-zinc-500 hover:border-zinc-300 dark:hover:border-zinc-700 disabled:hover:border-zinc-200/70 cursor-pointer disabled:cursor-default'
@@ -1560,7 +1560,7 @@ export const TalentPage: React.FC = () => {
                                 type="button"
                                 onClick={() => void handleDecision('Offer Extended')}
                                 disabled={decisionLoading}
-                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
+                                className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold rounded-full transition-colors disabled:opacity-50 cursor-pointer "
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
                                 <span>Extend Offer</span>
@@ -1678,7 +1678,7 @@ export const TalentPage: React.FC = () => {
                         type="button"
                         onClick={handleScreenCandidate}
                         disabled={screeningLoading}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 shadow-xs"
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 "
                       >
                         {screeningLoading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1978,11 +1978,11 @@ export const TalentPage: React.FC = () => {
       {/* ── Add Candidate Modal (ATS + AI Resume Parser) ── */}
       {showAddModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
           onClick={() => { setShowAddModal(false); resetAddForm(); }}
         >
           <div
-            className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl w-full max-w-xl flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-[0_8px_24px_rgba(0,0,0,0.08)] w-full max-w-xl flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -2078,7 +2078,7 @@ export const TalentPage: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400 shadow-xs">
+                      <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400 ">
                         {parsingResume ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : parsedMeta ? (
@@ -2318,7 +2318,7 @@ export const TalentPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-colors shadow-xs cursor-pointer"
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-colors  cursor-pointer"
                   >
                     Add to Pipeline
                   </button>
