@@ -1,0 +1,783 @@
+import { Request, Response, Router } from 'express';
+import { DataService, getSupabaseClient, GOVERNING_ORG_ID, resolveRequestOrgId } from '../services/dataService.js';
+import { renderQuestOEmailTemplate, sendEmail } from '../services/mailService.js';
+import {
+  ALL_PERMISSIONS,
+  computeEffectivePermissions,
+  generateTempPassword,
+  hashPassword,
+  PERMISSION_LABELS,
+  sanitizePermissionsList,
+  sanitizeWorkspaceUser,
+  signAuthToken,
+  validatePasswordStrength,
+  verifyAuthToken,
+  verifyPassword,
+} from '../services/userAuthService.js';
+import { PermissionKey, store, WorkspaceUserRecord } from '../store/memoryStore.js';
+import { isValidEmail } from '../utils/security.js';
+
+export const usersRouter = Router();
+
+const ALLOWED_TENANT_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+const ALLOWED_ALL_ROLES = new Set(['SUPER_ADMIN', ...ALLOWED_TENANT_ROLES]);
+const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+
+interface IamCaller {
+  authorized: boolean;
+  email: string;
+  role: string;
+  orgId: string;
+  reason?: string;
+}
+
+async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<IamCaller> {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (bearer) {
+    const payload = verifyAuthToken(bearer);
+    if (!payload) {
+      return { authorized: false, email: '', role: '', orgId: '', reason: 'Invalid or expired session token.' };
+    }
+    const dbUser = await DataService.getWorkspaceUserByEmail(payload.email);
+    if (dbUser) {
+      if (dbUser.status === 'Suspended') {
+        return { authorized: false, email: dbUser.email, role: dbUser.role, orgId: dbUser.orgId, reason: 'Your account is suspended.' };
+      }
+      const perms = computeEffectivePermissions(dbUser.role, dbUser.permissionGrants, dbUser.permissionRevokes);
+      const canManage = dbUser.role === 'SUPER_ADMIN' || perms.includes('manage_users');
+      const orgMatch = dbUser.role === 'SUPER_ADMIN' || !targetOrgId || dbUser.orgId === targetOrgId;
+      return {
+        authorized: canManage && orgMatch,
+        email: dbUser.email,
+        role: dbUser.role,
+        orgId: dbUser.orgId,
+        reason: !canManage ? 'User management permission required.' : !orgMatch ? 'Cross-organization access denied.' : undefined,
+      };
+    }
+    const isAdmin = ADMIN_ROLES.has(payload.role);
+    const orgMatch = payload.role === 'SUPER_ADMIN' || !targetOrgId || payload.orgId === targetOrgId;
+    return {
+      authorized: isAdmin && orgMatch,
+      email: payload.email,
+      role: payload.role,
+      orgId: payload.orgId,
+      reason: !isAdmin ? 'Organizational Head clearance required.' : !orgMatch ? 'Cross-organization access denied.' : undefined,
+    };
+  }
+
+  const rawRole = String(req.headers['x-questo-role'] || req.body?.actorRole || req.query?.actorRole || '')
+    .trim()
+    .toUpperCase();
+  const rawEmail = String(req.headers['x-questo-actor'] || req.body?.actorEmail || '').trim().toLowerCase();
+
+  if (!rawRole) {
+    return {
+      authorized: false,
+      email: rawEmail,
+      role: '',
+      orgId: targetOrgId || '',
+      reason: 'Authentication or Organizational Head role clearance is required.',
+    };
+  }
+
+  if (rawEmail) {
+    const callerRecord = await DataService.getWorkspaceUserByEmail(rawEmail);
+    if (callerRecord) {
+      if (callerRecord.status === 'Suspended') {
+        return { authorized: false, email: rawEmail, role: callerRecord.role, orgId: callerRecord.orgId, reason: 'Account is suspended.' };
+      }
+      const perms = computeEffectivePermissions(callerRecord.role, callerRecord.permissionGrants, callerRecord.permissionRevokes);
+      const canManage = callerRecord.role === 'SUPER_ADMIN' || perms.includes('manage_users');
+      return {
+        authorized: canManage,
+        email: rawEmail,
+        role: callerRecord.role,
+        orgId: callerRecord.orgId,
+        reason: canManage ? undefined : 'Insufficient RBAC permissions for User Management.',
+      };
+    }
+  }
+
+  const allowed = ADMIN_ROLES.has(rawRole);
+  return {
+    authorized: allowed,
+    email: rawEmail || `${rawRole.toLowerCase()}@questo.app`,
+    role: rawRole,
+    orgId: targetOrgId || '',
+    reason: allowed ? undefined : 'Only Organizational Heads (CEO / CTO / Super Admin) can manage users and permissions.',
+  };
+}
+
+async function resolveCompanyName(orgId: string): Promise<string> {
+  if (!orgId || orgId === GOVERNING_ORG_ID) return 'Questo Global HQ';
+  const orgs = await DataService.getOrgs();
+  const match = orgs.find((o) => o.id === orgId);
+  return match?.name || 'QuestO Organization';
+}
+
+async function syncTeamDirectoryUser(user: WorkspaceUserRecord): Promise<void> {
+  const initials =
+    user.name
+      .split(/\s+/)
+      .map((p) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'QU';
+
+  await DataService.upsertTeamMember({
+    email: user.email,
+    orgId: user.orgId,
+    name: user.name,
+    role: user.role,
+    title: user.position || user.role.replace('_', ' '),
+    department: user.department || 'Engineering',
+    reportsTo: '',
+    totalXp: 0,
+    level: 1,
+    streakDays: 0,
+    tasksCompleted: 0,
+    deliveryReliability: 100,
+    avatarColor:
+      user.role === 'CEO'
+        ? 'from-amber-500 to-orange-600'
+        : user.role === 'CTO'
+        ? 'from-indigo-500 to-violet-600'
+        : user.role === 'TRIAL_CANDIDATE'
+        ? 'from-amber-500 to-orange-600'
+        : 'from-indigo-500 to-purple-600',
+    initials,
+    joinedAt: (user.invitedAt || new Date().toISOString()).split('T')[0].split(' ')[0],
+    status: user.status === 'Suspended' ? 'Inactive' : 'Active',
+  });
+}
+
+async function recordIamAudit(
+  action: string,
+  severity: 'INFO' | 'WARN' | 'CRITICAL',
+  caller: IamCaller,
+  targetEmail: string,
+  orgId: string,
+  metadata?: Record<string, unknown>
+): Promise<void> {
+  await DataService.recordSecurityEvent({
+    id: `iam-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    createdAt: new Date().toISOString().replace('T', ' ').substring(0, 19),
+    category: severity === 'WARN' || action === 'USER_REMOVED' ? 'SECURITY' : 'AUTH',
+    action,
+    severity,
+    actorEmail: caller.email || 'org-admin@questo.app',
+    actorName: caller.email || 'Organizational Head',
+    actorRole: caller.role || 'CEO',
+    companyId: orgId || GOVERNING_ORG_ID,
+    route: '/app/users',
+    method: 'iam-control-plane',
+    ipAddress: 'server',
+    userAgent: 'QuestO IAM',
+    metadata: {
+      targetEmail,
+      orgId: orgId || GOVERNING_ORG_ID,
+      ...(metadata || {}),
+    },
+  });
+}
+
+async function countActiveAdmins(orgId: string): Promise<WorkspaceUserRecord[]> {
+  const users = await DataService.getWorkspaceUsers(orgId || undefined);
+  return users.filter(
+    (u) =>
+      u.status !== 'Suspended' &&
+      computeEffectivePermissions(u.role, u.permissionGrants, u.permissionRevokes).includes('manage_users')
+  );
+}
+
+/* ─── 1. Enterprise Credential Login & Password Rotation ────── */
+usersRouter.post('/auth/login', async (req: Request, res: Response) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
+  if (!isValidEmail(email) || !password) {
+    return res.status(400).json({ status: 'error', message: 'Valid email and password are required.' });
+  }
+
+  const record = await DataService.getWorkspaceUserByEmail(email);
+  if (!record || !verifyPassword(password, record.passwordHash)) {
+    return res.status(401).json({ status: 'error', message: 'Invalid workspace email or password.' });
+  }
+
+  if (record.status === 'Suspended') {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Your account has been suspended by your Organizational Head. Contact your administrator.',
+    });
+  }
+
+  if (record.orgId) {
+    const orgs = await DataService.getOrgs();
+    const org = orgs.find((o) => o.id === record.orgId);
+    if (org && org.status === 'SUSPENDED') {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Your organization workspace is currently suspended.',
+      });
+    }
+  }
+
+  const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+  const updatedRecord: WorkspaceUserRecord = {
+    ...record,
+    status: record.status === 'Invited' ? 'Active' : record.status,
+    lastLoginAt: nowStr,
+  };
+  await DataService.upsertWorkspaceUser(updatedRecord);
+
+  const companyName = await resolveCompanyName(updatedRecord.orgId);
+  const permissions = computeEffectivePermissions(
+    updatedRecord.role,
+    updatedRecord.permissionGrants,
+    updatedRecord.permissionRevokes
+  );
+  const token = signAuthToken({
+    email: updatedRecord.email,
+    role: updatedRecord.role,
+    orgId: updatedRecord.orgId || GOVERNING_ORG_ID,
+  });
+
+  await DataService.recordSecurityEvent({
+    id: `auth-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    createdAt: nowStr,
+    category: 'AUTH',
+    action: 'USER_LOGIN',
+    severity: 'INFO',
+    actorEmail: updatedRecord.email,
+    actorName: updatedRecord.name,
+    actorRole: updatedRecord.role,
+    companyId: updatedRecord.orgId || GOVERNING_ORG_ID,
+    route: '/login',
+    method: 'iam-scrypt-password',
+    ipAddress: String(req.socket.remoteAddress || '').replace('::ffff:', ''),
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 180),
+    metadata: { companyName, mustChangePassword: updatedRecord.mustChangePassword },
+  });
+
+  const initials =
+    updatedRecord.name
+      .split(/\s+/)
+      .map((p) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'QU';
+
+  return res.json({
+    status: 'success',
+    token,
+    user: {
+      id: `usr-${updatedRecord.email}`,
+      email: updatedRecord.email,
+      name: updatedRecord.name,
+      role: updatedRecord.role,
+      position: updatedRecord.position || updatedRecord.role.replace('_', ' '),
+      department: updatedRecord.department,
+      companyId: updatedRecord.orgId || GOVERNING_ORG_ID,
+      companyName,
+      permissions,
+      mustChangePassword: updatedRecord.mustChangePassword,
+      avatarColor:
+        updatedRecord.role === 'CEO'
+          ? 'from-amber-500 to-orange-600'
+          : updatedRecord.role === 'CTO'
+          ? 'from-indigo-500 to-violet-600'
+          : 'from-indigo-500 to-purple-600',
+      initials,
+    },
+  });
+});
+
+usersRouter.post('/auth/change-password', async (req: Request, res: Response) => {
+  const { currentPassword, newPassword } = req.body || {};
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const tokenPayload = bearer ? verifyAuthToken(bearer) : null;
+
+  const email = String(tokenPayload?.email || req.body?.email || '').trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    return res.status(401).json({ status: 'error', message: 'Valid authenticated session is required.' });
+  }
+
+  const record = await DataService.getWorkspaceUserByEmail(email);
+  if (!record) {
+    return res.status(404).json({ status: 'error', message: 'User account not found.' });
+  }
+
+  // Require either a valid bearer session token OR matching currentPassword
+  const hasValidToken = Boolean(tokenPayload && tokenPayload.email === record.email);
+  const hasValidCurrentPw = typeof currentPassword === 'string' && verifyPassword(currentPassword, record.passwordHash);
+  if (!hasValidToken && !hasValidCurrentPw) {
+    return res.status(401).json({ status: 'error', message: 'Current password is incorrect.' });
+  }
+  if (typeof currentPassword === 'string' && currentPassword && !hasValidCurrentPw) {
+    return res.status(401).json({ status: 'error', message: 'Current password is incorrect.' });
+  }
+
+  const strengthError = validatePasswordStrength(String(newPassword || ''));
+  if (strengthError) {
+    return res.status(400).json({ status: 'error', message: strengthError });
+  }
+
+  const nextHash = hashPassword(String(newPassword));
+  const updated: WorkspaceUserRecord = {
+    ...record,
+    passwordHash: nextHash,
+    mustChangePassword: false,
+    status: record.status === 'Invited' ? 'Active' : record.status,
+  };
+  await DataService.upsertWorkspaceUser(updated);
+
+  await recordIamAudit(
+    'PASSWORD_ROTATED',
+    'INFO',
+    { authorized: true, email: updated.email, role: updated.role, orgId: updated.orgId },
+    updated.email,
+    updated.orgId
+  );
+
+  return res.json({ status: 'success', user: sanitizeWorkspaceUser(updated) });
+});
+
+/* ─── 2. User Management & RBAC Directory (Org Head) ───────── */
+usersRouter.get('/users', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const [users, teamMembers, securityEvents] = await Promise.all([
+    DataService.getWorkspaceUsers(orgId || undefined),
+    DataService.getTeam(orgId || undefined),
+    DataService.getSecurityEvents(120),
+  ]);
+
+  // Include legacy team_members who don't yet have a workspace_users row
+  const knownEmails = new Set(users.map((u) => u.email.toLowerCase()));
+  const merged = [...users];
+  for (const m of teamMembers) {
+    const cleanEmail = String(m.email || '').trim().toLowerCase();
+    if (!cleanEmail || knownEmails.has(cleanEmail)) continue;
+    merged.push({
+      email: cleanEmail,
+      orgId: m.orgId || orgId,
+      name: m.name,
+      position: m.title || m.role.replace('_', ' '),
+      department: m.department || 'Engineering',
+      role: String(m.role || 'ENGINEER').toUpperCase(),
+      permissionGrants: [],
+      permissionRevokes: [],
+      passwordHash: '',
+      mustChangePassword: false,
+      status: m.status === 'Inactive' ? 'Suspended' : 'Active',
+      invitedBy: 'directory-sync',
+      invitedAt: m.joinedAt || '',
+      lastLoginAt: '',
+    });
+  }
+
+  const scopedAudit = securityEvents
+    .filter(
+      (ev) =>
+        ['USER_INVITED', 'CREDENTIALS_RESET', 'PERMISSIONS_UPDATED', 'USER_SUSPENDED', 'USER_REACTIVATED', 'USER_REMOVED', 'PASSWORD_ROTATED', 'USER_LOGIN'].includes(
+          ev.action
+        ) &&
+        (!orgId || ev.companyId === orgId || !ev.companyId)
+    )
+    .slice(0, 40);
+
+  return res.json({
+    status: 'success',
+    users: merged.map(sanitizeWorkspaceUser),
+    auditEvents: scopedAudit,
+    availablePermissions: ALL_PERMISSIONS,
+  });
+});
+
+usersRouter.post('/users/invite', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const { name, email, role, position, department, permissionGrants, permissionRevokes, customNote } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
+
+  if (!isValidEmail(cleanEmail)) {
+    return res.status(400).json({ status: 'error', message: 'A valid corporate email address is required.' });
+  }
+
+  const requestedRole = String(role || 'ENGINEER').trim().toUpperCase();
+  if (!ALLOWED_ALL_ROLES.has(requestedRole)) {
+    return res.status(400).json({ status: 'error', message: `Unsupported role: ${requestedRole}` });
+  }
+  if (requestedRole === 'SUPER_ADMIN' && caller.role !== 'SUPER_ADMIN') {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can assign SUPER_ADMIN clearance.',
+    });
+  }
+
+  const existing = await DataService.getWorkspaceUserByEmail(cleanEmail);
+  if (existing && (!orgId || existing.orgId === orgId)) {
+    return res.status(409).json({
+      status: 'error',
+      message: `A user with email ${cleanEmail} already exists in this organization. Edit their permissions or reset credentials instead.`,
+    });
+  }
+
+  const grants = sanitizePermissionsList(permissionGrants);
+  const revokes = sanitizePermissionsList(permissionRevokes);
+  const effectivePermissions = computeEffectivePermissions(requestedRole, grants, revokes);
+  const tempPassword = generateTempPassword(16);
+  const passwordHash = hashPassword(tempPassword);
+  const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+  const cleanPosition = String(position || '').trim() || requestedRole.replace('_', ' ');
+  const cleanDept = String(department || 'Engineering').trim();
+
+  const newUser: WorkspaceUserRecord = {
+    email: cleanEmail,
+    orgId,
+    name: cleanName,
+    position: cleanPosition,
+    department: cleanDept,
+    role: requestedRole,
+    permissionGrants: grants,
+    permissionRevokes: revokes,
+    passwordHash,
+    mustChangePassword: true,
+    status: 'Invited',
+    invitedBy: caller.email,
+    invitedAt: nowStr,
+    lastLoginAt: '',
+  };
+
+  await DataService.upsertWorkspaceUser(newUser);
+  await syncTeamDirectoryUser(newUser);
+
+  // Best-effort Supabase Auth provisioning so SSO/Supabase password flow also recognizes the user
+  const sb = getSupabaseClient();
+  if (sb) {
+    try {
+      await sb.auth.admin.createUser({
+        email: cleanEmail,
+        password: tempPassword,
+        email_confirm: true,
+        user_metadata: {
+          name: cleanName,
+          role: requestedRole,
+          position: cleanPosition,
+          department: cleanDept,
+          orgId,
+        },
+      });
+    } catch {
+      /* Ignore duplicate/non-fatal Supabase admin sync errors; workspace_users remains authoritative */
+    }
+  }
+
+  const companyName = await resolveCompanyName(orgId);
+  const readablePerms = effectivePermissions.map((p) => PERMISSION_LABELS[p] || p);
+  const rendered = renderQuestOEmailTemplate('user_credentials_invite', {
+    name: cleanName,
+    email: cleanEmail,
+    role: requestedRole,
+    position: cleanPosition,
+    department: cleanDept,
+    companyName,
+    tempPassword,
+    permissions: readablePerms,
+    customNote: String(customNote || '').trim(),
+  });
+
+  const mailResult = await sendEmail({
+    to: [cleanEmail],
+    subject: rendered.subject,
+    text: rendered.text,
+    html: rendered.html,
+  });
+
+  if (mailResult.sent) {
+    store.integrationSignals.unshift({
+      id: `sig-iam-${Date.now()}`,
+      provider: 'mail',
+      kind: 'webhook',
+      title: `Provisioned & Emailed ${cleanName}`,
+      summary: `Sent onboarding credentials (${requestedRole} · ${cleanPosition}) to ${cleanEmail}.`,
+      author: mailResult.from,
+      timestamp: nowStr,
+      severity: 'info',
+    });
+    if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
+  }
+
+  await recordIamAudit('USER_INVITED', 'INFO', caller, cleanEmail, orgId, {
+    role: requestedRole,
+    position: cleanPosition,
+    department: cleanDept,
+    effectivePermissions,
+    emailSent: mailResult.sent,
+  });
+
+  return res.status(201).json({
+    status: mailResult.sent ? 'success' : 'partial',
+    user: sanitizeWorkspaceUser(newUser),
+    temporaryPassword: tempPassword,
+    emailSent: mailResult.sent,
+    from: mailResult.from,
+    emailError: mailResult.error,
+  });
+});
+
+usersRouter.patch('/users/:email/permissions', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
+  let existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+
+  // Hydrate from legacy team_members if user existed before IAM table
+  if (!existing) {
+    const team = await DataService.getTeam(orgId || undefined);
+    const m = team.find((t) => t.email.toLowerCase() === targetEmail);
+    if (m) {
+      existing = {
+        email: targetEmail,
+        orgId: m.orgId || orgId,
+        name: m.name,
+        position: m.title || m.role.replace('_', ' '),
+        department: m.department || 'Engineering',
+        role: String(m.role || 'ENGINEER').toUpperCase(),
+        permissionGrants: [],
+        permissionRevokes: [],
+        passwordHash: '',
+        mustChangePassword: false,
+        status: m.status === 'Inactive' ? 'Suspended' : 'Active',
+        invitedBy: caller.email,
+        invitedAt: m.joinedAt || '',
+        lastLoginAt: '',
+      };
+    }
+  }
+
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
+  }
+
+  const nextRole = req.body?.role ? String(req.body.role).trim().toUpperCase() : existing.role;
+  if (!ALLOWED_ALL_ROLES.has(nextRole)) {
+    return res.status(400).json({ status: 'error', message: `Unsupported role: ${nextRole}` });
+  }
+  if (nextRole === 'SUPER_ADMIN' && caller.role !== 'SUPER_ADMIN') {
+    return res.status(403).json({ status: 'error', message: 'Cannot escalate to SUPER_ADMIN.' });
+  }
+
+  const nextGrants: PermissionKey[] =
+    req.body?.permissionGrants !== undefined
+      ? sanitizePermissionsList(req.body.permissionGrants)
+      : existing.permissionGrants;
+  const nextRevokes: PermissionKey[] =
+    req.body?.permissionRevokes !== undefined
+      ? sanitizePermissionsList(req.body.permissionRevokes)
+      : existing.permissionRevokes;
+
+  const nextEffective = computeEffectivePermissions(nextRole, nextGrants, nextRevokes);
+  const hadManage = computeEffectivePermissions(
+    existing.role,
+    existing.permissionGrants,
+    existing.permissionRevokes
+  ).includes('manage_users');
+  const keepsManage = nextEffective.includes('manage_users');
+
+  if (hadManage && !keepsManage) {
+    if (caller.email && caller.email === targetEmail) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Self-lockout protection: You cannot revoke User Management rights from yourself.',
+      });
+    }
+    const admins = await countActiveAdmins(existing.orgId);
+    if (admins.length <= 1) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Last-admin protection: At least one active Organizational Head must retain User Management permissions.',
+      });
+    }
+  }
+
+  const updated: WorkspaceUserRecord = {
+    ...existing,
+    role: nextRole,
+    position: typeof req.body?.position === 'string' && req.body.position.trim() ? req.body.position.trim() : existing.position,
+    department:
+      typeof req.body?.department === 'string' && req.body.department.trim()
+        ? req.body.department.trim()
+        : existing.department,
+    permissionGrants: nextGrants,
+    permissionRevokes: nextRevokes,
+  };
+
+  await DataService.upsertWorkspaceUser(updated);
+  await syncTeamDirectoryUser(updated);
+
+  await recordIamAudit('PERMISSIONS_UPDATED', 'INFO', caller, targetEmail, existing.orgId, {
+    prevRole: existing.role,
+    nextRole: updated.role,
+    position: updated.position,
+    effectivePermissions: nextEffective,
+  });
+
+  return res.json({ status: 'success', user: sanitizeWorkspaceUser(updated) });
+});
+
+usersRouter.patch('/users/:email/status', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
+  const nextStatus = String(req.body?.status || '').trim();
+  if (nextStatus !== 'Active' && nextStatus !== 'Suspended') {
+    return res.status(400).json({ status: 'error', message: 'Status must be Active or Suspended.' });
+  }
+
+  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
+  }
+
+  if (nextStatus === 'Suspended') {
+    if (caller.email && caller.email === targetEmail) {
+      return res.status(400).json({ status: 'error', message: 'You cannot suspend your own active account.' });
+    }
+    const admins = await countActiveAdmins(existing.orgId);
+    const isAdmin = computeEffectivePermissions(existing.role, existing.permissionGrants, existing.permissionRevokes).includes(
+      'manage_users'
+    );
+    if (isAdmin && admins.length <= 1) {
+      return res.status(400).json({ status: 'error', message: 'Cannot suspend the last active Organizational Head.' });
+    }
+  }
+
+  const updated: WorkspaceUserRecord = { ...existing, status: nextStatus };
+  await DataService.upsertWorkspaceUser(updated);
+  await syncTeamDirectoryUser(updated);
+
+  await recordIamAudit(
+    nextStatus === 'Suspended' ? 'USER_SUSPENDED' : 'USER_REACTIVATED',
+    nextStatus === 'Suspended' ? 'WARN' : 'INFO',
+    caller,
+    targetEmail,
+    existing.orgId
+  );
+
+  return res.json({ status: 'success', user: sanitizeWorkspaceUser(updated) });
+});
+
+usersRouter.post('/users/:email/reset-credentials', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
+  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
+  }
+
+  const tempPassword = generateTempPassword(16);
+  const updated: WorkspaceUserRecord = {
+    ...existing,
+    passwordHash: hashPassword(tempPassword),
+    mustChangePassword: true,
+    status: existing.status === 'Suspended' ? 'Suspended' : 'Invited',
+  };
+  await DataService.upsertWorkspaceUser(updated);
+
+  const companyName = await resolveCompanyName(updated.orgId);
+  const effectivePermissions = computeEffectivePermissions(
+    updated.role,
+    updated.permissionGrants,
+    updated.permissionRevokes
+  );
+  const rendered = renderQuestOEmailTemplate('credentials_reset', {
+    name: updated.name,
+    email: updated.email,
+    role: updated.role,
+    position: updated.position,
+    department: updated.department,
+    companyName,
+    tempPassword,
+    permissions: effectivePermissions.map((p) => PERMISSION_LABELS[p] || p),
+  });
+
+  const mailResult = await sendEmail({
+    to: [updated.email],
+    subject: rendered.subject,
+    text: rendered.text,
+    html: rendered.html,
+  });
+
+  await recordIamAudit('CREDENTIALS_RESET', 'WARN', caller, updated.email, updated.orgId, {
+    emailSent: mailResult.sent,
+  });
+
+  return res.json({
+    status: mailResult.sent ? 'success' : 'partial',
+    user: sanitizeWorkspaceUser(updated),
+    temporaryPassword: tempPassword,
+    emailSent: mailResult.sent,
+    from: mailResult.from,
+    emailError: mailResult.error,
+  });
+});
+
+usersRouter.delete('/users/:email', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req) || '';
+  const caller = await resolveIamCaller(req, orgId);
+  if (!caller.authorized) {
+    return res.status(403).json({ status: 'error', message: caller.reason || 'Forbidden' });
+  }
+
+  const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
+  if (caller.email && caller.email === targetEmail) {
+    return res.status(400).json({ status: 'error', message: 'Self-lockout protection: You cannot remove your own account.' });
+  }
+
+  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  if (existing && (!orgId || !existing.orgId || existing.orgId === orgId)) {
+    const admins = await countActiveAdmins(existing.orgId);
+    const isAdmin = computeEffectivePermissions(existing.role, existing.permissionGrants, existing.permissionRevokes).includes(
+      'manage_users'
+    );
+    if (isAdmin && admins.length <= 1 && (await DataService.getWorkspaceUsers(existing.orgId || undefined)).length > 1) {
+      return res.status(400).json({ status: 'error', message: 'Last-admin protection: Cannot remove the last active Organizational Head.' });
+    }
+  }
+
+  const removedWorkspace = await DataService.removeWorkspaceUser(targetEmail, orgId || undefined);
+  const removedTeam = await DataService.removeTeamMember(targetEmail, orgId || undefined);
+
+  if (!removedWorkspace && !removedTeam) {
+    return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
+  }
+
+  await recordIamAudit('USER_REMOVED', 'WARN', caller, targetEmail, orgId);
+  return res.json({ status: 'success', email: targetEmail });
+});

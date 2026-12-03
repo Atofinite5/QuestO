@@ -128,7 +128,7 @@ export const RoadmapsPage: React.FC = () => {
   };
 
   const handleAcceptAndProvision = async () => {
-    if (!generatedRoadmap || !PERMISSIONS.canCreateRoadmaps(user?.role) || isProvisioning) return;
+    if (!generatedRoadmap || !PERMISSIONS.canCreateRoadmaps(user) || isProvisioning) return;
     setIsProvisioning(true);
 
     const baseDate = new Date();

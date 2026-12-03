@@ -6,7 +6,46 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
-import type { TaskItem } from '../types';
+import type { PermissionKey, TaskItem, User, UserRole } from '../types';
+
+export interface WorkspaceUserItem {
+  email: string;
+  orgId: string;
+  name: string;
+  position: string;
+  department: string;
+  role: UserRole;
+  permissionGrants: PermissionKey[];
+  permissionRevokes: PermissionKey[];
+  effectivePermissions: PermissionKey[];
+  mustChangePassword: boolean;
+  status: 'Invited' | 'Active' | 'Suspended';
+  invitedBy: string;
+  invitedAt: string;
+  lastLoginAt: string;
+}
+
+export interface WorkspaceInvitePayload {
+  name: string;
+  email: string;
+  role: UserRole;
+  position: string;
+  department: string;
+  permissionGrants?: PermissionKey[];
+  permissionRevokes?: PermissionKey[];
+  customNote?: string;
+}
+
+export interface WorkspaceInviteResult {
+  ok: boolean;
+  status: string;
+  message?: string;
+  user?: WorkspaceUserItem;
+  temporaryPassword?: string;
+  emailSent: boolean;
+  from?: string;
+  emailError?: string;
+}
 
 export interface InternEodPayload {
   internName: string;
@@ -71,6 +110,8 @@ export interface RoadmapMilestone {
 
 export interface TenantOrgItem {
   id: string;
+  parentOrgId?: string;
+  rootAdminEmail?: string;
   name: string;
   slug: string;
   status: 'ACTIVE' | 'PROVISIONING' | 'SUSPENDED';
@@ -441,15 +482,85 @@ const DEFAULT_ORGS: TenantOrgItem[] = [];
 export class ApiService {
   public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
   public static readonly DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzfKfERN-CkVpQkVjJ6lTi8tsZPFULo9MnCz4b2N4gebAgbxsoostzHZ1ahlpkzGcPaQg/exec';
+  private static activeOrgId = '';
+  private static authToken = '';
+  private static actorRole = '';
+  private static actorEmail = '';
+
+  public static setActiveOrgId(orgId?: string | null): void {
+    const clean = String(orgId || '').trim();
+    this.activeOrgId = !clean || clean === 'questo-global-platform' ? '' : clean;
+  }
+
+  public static getActiveOrgId(): string {
+    return this.activeOrgId;
+  }
+
+  public static setAuthContext(ctx: { token?: string | null; role?: string | null; email?: string | null }): void {
+    if (ctx.token !== undefined) this.authToken = String(ctx.token || '').trim();
+    if (ctx.role !== undefined) this.actorRole = String(ctx.role || '').trim().toUpperCase();
+    if (ctx.email !== undefined) this.actorEmail = String(ctx.email || '').trim().toLowerCase();
+  }
+
+  private static scopedKey(key: string): string {
+    if (!this.activeOrgId || key === STORAGE_ORGS_KEY || key === SETTINGS_KEY) return key;
+    return `${key}::${this.activeOrgId}`;
+  }
+
+  private static buildHeaders(extra?: HeadersInit): Record<string, string> {
+    const base: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (this.activeOrgId) {
+      base['X-Questo-Org-Id'] = this.activeOrgId;
+    }
+    if (this.authToken) {
+      base.Authorization = `Bearer ${this.authToken}`;
+    }
+    if (this.actorRole) {
+      base['X-Questo-Role'] = this.actorRole;
+    }
+    if (this.actorEmail) {
+      base['X-Questo-Actor'] = this.actorEmail;
+    }
+    if (extra && !Array.isArray(extra) && !(extra instanceof Headers)) {
+      Object.assign(base, extra);
+    }
+    return base;
+  }
+
+  private static async requestJsonStrict<T = any>(
+    path: string,
+    init?: RequestInit
+  ): Promise<{ ok: boolean; status: number; data: T | null; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}${path}`, {
+        ...init,
+        headers: this.buildHeaders(init?.headers),
+        signal: init?.signal || AbortSignal.timeout(12000),
+      });
+      const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+      return {
+        ok: res.ok,
+        status: res.status,
+        data,
+        message: data?.message || (!res.ok ? `HTTP ${res.status}` : undefined),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        message: err instanceof Error ? err.message : 'Backend service unreachable',
+      };
+    }
+  }
 
   private static async requestBackend<T = any>(path: string, init?: RequestInit): Promise<T | null> {
     try {
       const res = await fetch(`${this.API_BASE_URL}${path}`, {
         ...init,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(init?.headers || {}),
-        },
+        headers: this.buildHeaders(init?.headers),
         signal: init?.signal || AbortSignal.timeout(8000),
       });
       if (!res.ok) return null;
@@ -461,15 +572,16 @@ export class ApiService {
 
   private static writeLocal(key: string, value: unknown): void {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(this.scopedKey(key), JSON.stringify(value));
     } catch {
       /* ignore QuotaExceededError / private mode restrictions */
     }
   }
 
   private static readLocal<T>(key: string, fallback: T[]): T[] {
+    const targetKey = this.scopedKey(key);
     try {
-      const saved = localStorage.getItem(key);
+      const saved = localStorage.getItem(targetKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -915,8 +1027,8 @@ export class ApiService {
   ): Promise<{ allowMemberMeetings: boolean; updatedBy: string; updatedAt: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ allowMemberMeetings, actorEmail, workspaceId }),
+      headers: this.buildHeaders(),
+      body: JSON.stringify({ allowMemberMeetings, actorEmail }),
       signal: AbortSignal.timeout(5000),
     });
     const data = await res.json().catch(() => null);
@@ -1108,7 +1220,7 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/meetings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify(meeting),
         signal: AbortSignal.timeout(12000),
       });
@@ -1159,7 +1271,7 @@ export class ApiService {
   }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/${encodeURIComponent(meetingId)}/invite`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ recipientEmail, actorEmail }),
       signal: AbortSignal.timeout(12000),
     });
@@ -1176,6 +1288,9 @@ export class ApiService {
     role: string;
     department?: string;
     customNote?: string;
+    sendEmail?: boolean;
+    actorRole?: string;
+    actorEmail?: string;
   }): Promise<{
     status: string;
     emailSent: boolean;
@@ -1184,9 +1299,10 @@ export class ApiService {
     member?: import('../types').TeamMember;
   }> {
     try {
-      const res = await fetch(`${this.API_BASE_URL}/api/mail/invite`, {
+      const endpoint = payload.sendEmail === false ? '/api/team' : '/api/mail/invite';
+      const res = await fetch(`${this.API_BASE_URL}${endpoint}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(12000),
       });
@@ -1211,6 +1327,61 @@ export class ApiService {
     }
   }
 
+  public static async updateTeamMemberRole(
+    email: string,
+    role: string,
+    actor?: { actorRole?: string; actorEmail?: string }
+  ): Promise<{ success: boolean; member?: import('../types').TeamMember; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/team/${encodeURIComponent(email)}/role`, {
+        method: 'PATCH',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ role, ...(actor || {}) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { success: false, message: data?.message || `HTTP ${res.status}` };
+      }
+      if (data?.member) {
+        const list = this.readLocal<import('../types').TeamMember>(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+        this.writeLocal(
+          STORAGE_TEAM_KEY,
+          list.map((m) => (m.email.toLowerCase() === email.toLowerCase() ? data.member : m))
+        );
+      }
+      return { success: true, member: data?.member };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Backend unreachable' };
+    }
+  }
+
+  public static async removeTeamMember(
+    email: string,
+    actor?: { actorRole?: string; actorEmail?: string }
+  ): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/team/${encodeURIComponent(email)}`, {
+        method: 'DELETE',
+        headers: this.buildHeaders(),
+        body: JSON.stringify(actor || {}),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { success: false, message: data?.message || `HTTP ${res.status}` };
+      }
+      const list = this.readLocal<import('../types').TeamMember>(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+      this.writeLocal(
+        STORAGE_TEAM_KEY,
+        list.filter((m) => m.email.toLowerCase() !== email.toLowerCase())
+      );
+      return { success: true };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Backend unreachable' };
+    }
+  }
+
   // ── Team ──────────────────────────────────────────────────────────────────
 
   private static readonly DEFAULT_TEAM: import('../types').TeamMember[] = [];
@@ -1222,6 +1393,155 @@ export class ApiService {
       return remote.team;
     }
     return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+  }
+
+  // ── Enterprise User Management & Auth (IAM / RBAC) ────────────────────────
+
+  public static async loginWithWorkspaceCredentials(
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; message?: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }
+    );
+    return {
+      ok: res.ok && Boolean(res.data?.user),
+      status: res.status,
+      token: res.data?.token,
+      user: res.data?.user,
+      message: res.message,
+    };
+  }
+
+  public static async changeWorkspacePassword(payload: {
+    email: string;
+    currentPassword?: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; message?: string; user?: WorkspaceUserItem }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      '/api/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return { ok: res.ok, message: res.message, user: res.data?.user };
+  }
+
+  public static async getWorkspaceUsers(): Promise<{
+    ok: boolean;
+    users: WorkspaceUserItem[];
+    auditEvents: PlatformAuditEvent[];
+    message?: string;
+  }> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      users?: WorkspaceUserItem[];
+      auditEvents?: PlatformAuditEvent[];
+      message?: string;
+    }>('/api/users');
+    return {
+      ok: res.ok,
+      users: Array.isArray(res.data?.users) ? res.data.users : [],
+      auditEvents: Array.isArray(res.data?.auditEvents) ? res.data.auditEvents : [],
+      message: res.message,
+    };
+  }
+
+  public static async inviteWorkspaceUser(payload: WorkspaceInvitePayload): Promise<WorkspaceInviteResult> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      user?: WorkspaceUserItem;
+      temporaryPassword?: string;
+      emailSent?: boolean;
+      from?: string;
+      emailError?: string;
+      message?: string;
+    }>('/api/users/invite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      ok: res.ok,
+      status: res.data?.status || (res.ok ? 'success' : 'error'),
+      message: res.message,
+      user: res.data?.user,
+      temporaryPassword: res.data?.temporaryPassword,
+      emailSent: Boolean(res.data?.emailSent),
+      from: res.data?.from,
+      emailError: res.data?.emailError,
+    };
+  }
+
+  public static async updateWorkspaceUserPermissions(
+    email: string,
+    payload: {
+      role?: UserRole;
+      position?: string;
+      department?: string;
+      permissionGrants?: PermissionKey[];
+      permissionRevokes?: PermissionKey[];
+    }
+  ): Promise<{ ok: boolean; user?: WorkspaceUserItem; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}/permissions`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    return { ok: res.ok, user: res.data?.user, message: res.message };
+  }
+
+  public static async updateWorkspaceUserStatus(
+    email: string,
+    status: 'Active' | 'Suspended'
+  ): Promise<{ ok: boolean; user?: WorkspaceUserItem; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    );
+    return { ok: res.ok, user: res.data?.user, message: res.message };
+  }
+
+  public static async resetWorkspaceUserCredentials(email: string): Promise<WorkspaceInviteResult> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      user?: WorkspaceUserItem;
+      temporaryPassword?: string;
+      emailSent?: boolean;
+      from?: string;
+      emailError?: string;
+      message?: string;
+    }>(`/api/users/${encodeURIComponent(email)}/reset-credentials`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return {
+      ok: res.ok,
+      status: res.data?.status || (res.ok ? 'success' : 'error'),
+      message: res.message,
+      user: res.data?.user,
+      temporaryPassword: res.data?.temporaryPassword,
+      emailSent: Boolean(res.data?.emailSent),
+      from: res.data?.from,
+      emailError: res.data?.emailError,
+    };
+  }
+
+  public static async removeWorkspaceUser(email: string): Promise<{ ok: boolean; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}`,
+      { method: 'DELETE' }
+    );
+    return { ok: res.ok, message: res.message };
   }
 
   // ── Platform Organizations ────────────────────────────────────────────────
@@ -1238,14 +1558,17 @@ export class ApiService {
   public static async createOrganization(
     name: string,
     plan: TenantOrgItem['plan'],
-    region = 'us-east-1'
+    region = 'us-east-1',
+    rootAdminEmail?: string
   ): Promise<TenantOrgItem> {
     const remote = await this.requestBackend<{ status: string; org?: TenantOrgItem }>('/api/orgs', {
       method: 'POST',
-      body: JSON.stringify({ name, plan, region }),
+      body: JSON.stringify({ name, plan, region, rootAdminEmail: rootAdminEmail?.trim() || undefined }),
     });
     const newOrg: TenantOrgItem = remote?.org || {
       id: `org-${Date.now()}`,
+      parentOrgId: 'questo-global-platform',
+      rootAdminEmail: rootAdminEmail?.trim() || '',
       name,
       slug: name.toLowerCase().replace(/[^a-z0-9]/g, '-'),
       status: 'ACTIVE',
@@ -1372,7 +1695,7 @@ export class ApiService {
   }): Promise<{ status: string; message: string; executedAt?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/ai/agent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
     });

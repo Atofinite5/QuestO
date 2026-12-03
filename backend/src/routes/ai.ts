@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { DataService } from '../services/dataService.js';
+import { DataService, resolveRequestOrgId } from '../services/dataService.js';
 import { AiService } from '../services/aiService.js';
 import { store } from '../store/memoryStore.js';
 
@@ -32,6 +32,7 @@ interface AgentProposedAction {
 }
 
 aiRouter.post('/agent', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const userPrompt = String(req.body?.prompt || 'Executive workspace brief').trim();
   const role = String(req.body?.role || 'CTO').toUpperCase();
   const userName = String(req.body?.userName || '').trim();
@@ -40,12 +41,12 @@ aiRouter.post('/agent', async (req, res) => {
   const history = Array.isArray(req.body?.history) ? req.body.history.slice(-4) : [];
 
   const [eods, tasks, leaves, team, applicants, meetings] = await Promise.all([
-    DataService.getEods(),
-    DataService.getTasks(),
-    DataService.getLeaves(),
-    DataService.getTeam(),
-    DataService.getApplicants(),
-    DataService.getMeetings(),
+    DataService.getEods(orgId),
+    DataService.getTasks(orgId),
+    DataService.getLeaves(orgId),
+    DataService.getTeam(orgId),
+    DataService.getApplicants(orgId),
+    DataService.getMeetings(orgId),
   ]);
 
   const activeBlockers = eods.filter((e) => e.hasBlocker && !e.reviewStatus.includes('Acknowledged'));
@@ -382,6 +383,7 @@ aiRouter.post('/agent', async (req, res) => {
 });
 
 aiRouter.post('/agent/execute', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { actionType, role, payload } = req.body || {};
   const actorRole = String(role || '').toUpperCase();
   const actorEmail = String(req.body?.actorEmail || 'sentinel-copilot@questo.app');
@@ -392,7 +394,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
     }
     const updateId = String(payload?.updateId || '');
     const feedback = String(payload?.feedback || 'Acknowledged and unblocked via Sentinel Copilot.');
-    const updated = await DataService.acknowledgeEod(updateId, feedback);
+    const updated = await DataService.acknowledgeEod(updateId, feedback, orgId);
     if (!updated) return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found.` });
     return res.json({
       status: 'success',
@@ -407,7 +409,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'Leadership clearance required to approve leave requests.' });
     }
     const leaveId = String(payload?.leaveId || '');
-    const updated = await DataService.updateLeaveStatus(leaveId, 'Approved', actorEmail);
+    const updated = await DataService.updateLeaveStatus(leaveId, 'Approved', actorEmail, orgId);
     if (!updated) return res.status(404).json({ status: 'error', message: `Leave ${leaveId} not found.` });
     return res.json({
       status: 'success',
@@ -424,7 +426,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
     const taskId = String(payload?.taskId || '');
     const assignee = String(payload?.assignee || '');
     const assigneeEmail = String(payload?.assigneeEmail || '');
-    const tasks = await DataService.getTasks();
+    const tasks = await DataService.getTasks(orgId);
     const task = tasks.find((t) => t.taskId === taskId);
     if (!task) return res.status(404).json({ status: 'error', message: `Quest ${taskId} not found.` });
     await DataService.upsertTask({ ...task, assignee, assigneeEmail });
@@ -452,7 +454,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
         message: 'Leadership or Team Lead clearance required to approve quests as Done.',
       });
     }
-    const result = await DataService.updateTaskStatus(taskId, status);
+    const result = await DataService.updateTaskStatus(taskId, status, orgId);
     if (!result.task) return res.status(404).json({ status: 'error', message: `Quest ${taskId} not found.` });
     return res.json({
       status: 'success',
@@ -506,11 +508,12 @@ aiRouter.post('/standup/triage', async (req, res) => {
 
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const visionText = String(req.body?.visionText || 'Build core platform milestone');
   const internName = String(req.body?.internName || 'Team Member');
   const weeksCount = Math.min(6, Math.max(2, Number(req.body?.weeksCount || 4)));
 
-  const leavesList = await DataService.getLeaves();
+  const leavesList = await DataService.getLeaves(orgId);
   const leaveNote = leavesList
     .filter((l) => l.status !== 'Rejected')
     .map((l) => `${l.employeeName}: ${l.daysCount}d (${l.startDate})`)
@@ -892,9 +895,10 @@ function setLeaveImpactCached(key: string, val: Omit<LeaveImpactCacheEntry, 'cac
 }
 
 aiRouter.post('/leaves/impact', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { employeeEmail, employeeName, daysCount } = req.body || {};
   const leaveDays = Math.max(1, Number(daysCount || 1));
-  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(), DataService.getTeam()]);
+  const [allTasks, allTeam] = await Promise.all([DataService.getTasks(orgId), DataService.getTeam(orgId)]);
 
   const openTasks = allTasks
     .filter(

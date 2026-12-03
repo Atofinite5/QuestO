@@ -7,7 +7,13 @@ import { isValidEmail, stripHeaderControls } from '../utils/security.js';
 
 const HOSTINGER_MAIL_BASE = 'https://api.mail.hostinger.com/api/v1';
 
-export type QuestOEmailTemplate = 'member_invite' | 'trial_invite' | 'meeting_invite' | 'offer_invite';
+export type QuestOEmailTemplate =
+  | 'member_invite'
+  | 'trial_invite'
+  | 'meeting_invite'
+  | 'offer_invite'
+  | 'user_credentials_invite'
+  | 'credentials_reset';
 
 export interface SmtpConfig {
   host: string;
@@ -470,7 +476,11 @@ export function renderQuestOEmailTemplate(
     name?: string;
     email?: string;
     role?: string;
+    position?: string;
     department?: string;
+    companyName?: string;
+    tempPassword?: string;
+    permissions?: string[];
     customNote?: string;
     tasks?: Array<{ taskId: string; title: string; xpBounty: number; deadline: string }>;
     meetingTitle?: string;
@@ -555,6 +565,76 @@ export function renderQuestOEmailTemplate(
       loginUrl
     );
     const text = `Congratulations ${firstName}! Offer extended for ${data.role || 'Engineering'} on QuestO. Sign in at ${loginUrl}`;
+    return { subject, text, html };
+  }
+
+  if (kind === 'user_credentials_invite' || kind === 'credentials_reset') {
+    const isReset = kind === 'credentials_reset';
+    const orgLabel = data.companyName || 'QuestO Workspace';
+    const roleLabel = String(data.role || 'ENGINEER').replace(/_/g, ' ');
+    const positionLabel = data.position || roleLabel;
+    const permList = (data.permissions || []).slice(0, 12);
+    const permsHtml = permList.length
+      ? `<div style="margin:14px 0;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#71717a;margin-bottom:6px;">Granted Access &amp; Capabilities</div><div>${permList
+          .map(
+            (p) =>
+              `<span style="display:inline-block;margin:2px 4px 2px 0;padding:3px 8px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;font-size:11px;color:#27272a;">${escapeHtml(p)}</span>`
+          )
+          .join('')}</div></div>`
+      : `<p style="font-size:12px;color:#71717a;">Assigned standard workspace contributor access.</p>`;
+
+    const subject = isReset
+      ? `[${orgLabel}] Your QuestO login credentials have been reset`
+      : `[${orgLabel}] Welcome to QuestO — Your login credentials & ${positionLabel} role`;
+
+    const html = wrapEmailLayout(
+      isReset ? 'Credentials Reset' : `${orgLabel} Onboarding`,
+      isReset ? `Updated Sign-In Credentials, ${firstName}` : `Welcome to ${orgLabel}, ${firstName}`,
+      `<p>Hi ${escapeHtml(firstName)},</p>
+       <p>${
+         isReset
+           ? `Your organizational administrator has reset your workspace credentials at <strong>${escapeHtml(orgLabel)}</strong>.`
+           : `Your account has been provisioned at <strong>${escapeHtml(orgLabel)}</strong>.`
+       }</p>
+       <div style="margin:16px 0;padding:14px 16px;border-radius:14px;background:#f8fafc;border:1px solid #e2e8f0;">
+         <div style="font-size:12px;margin-bottom:6px;"><strong>Position:</strong> ${escapeHtml(positionLabel)}${data.department ? ` · ${escapeHtml(data.department)}` : ''}</div>
+         <div style="font-size:12px;margin-bottom:10px;"><strong>RBAC Role:</strong> <span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#4338ca;font-weight:700;font-size:11px;">${escapeHtml(roleLabel)}</span></div>
+         <div style="border-top:1px solid #e2e8f0;padding-top:10px;font-size:12px;">
+           <div style="margin-bottom:4px;"><strong>Login Portal:</strong> <a href="${escapeHtml(loginUrl)}" style="color:#4f46e5;">${escapeHtml(loginUrl)}</a></div>
+           <div style="margin-bottom:4px;"><strong>Email:</strong> <code style="background:#ffffff;padding:2px 6px;border-radius:6px;border:1px solid #e2e8f0;">${escapeHtml(data.email || '')}</code></div>
+           <div><strong>Temporary Password:</strong> <code style="background:#ffffff;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;color:#0f172a;letter-spacing:0.03em;">${escapeHtml(data.tempPassword || '')}</code></div>
+         </div>
+       </div>
+       ${permsHtml}
+       ${data.customNote ? `<p style="padding:12px 14px;border-radius:12px;background:#eef2ff;color:#312e81;">${escapeHtml(data.customNote)}</p>` : ''}
+       <p style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
+         <strong>Security Notice:</strong> This temporary password expires on first sign-in. You will be prompted immediately to set a personal password.
+       </p>`,
+      'Sign In to QuestO',
+      loginUrl
+    );
+
+    const text = [
+      `Hi ${firstName},`,
+      '',
+      isReset
+        ? `Your QuestO credentials for ${orgLabel} have been reset.`
+        : `Welcome to ${orgLabel}! Your QuestO workspace account has been provisioned.`,
+      '',
+      `Position: ${positionLabel}${data.department ? ` (${data.department})` : ''}`,
+      `Assigned Role: ${roleLabel}`,
+      permList.length ? `Permissions: ${permList.join(', ')}` : 'Permissions: Standard workspace execution access',
+      '',
+      `Login Portal: ${loginUrl}`,
+      `Email: ${data.email || ''}`,
+      `Temporary Password: ${data.tempPassword || ''}`,
+      '',
+      'Security Notice: You will be required to rotate this temporary password on first sign-in.',
+      data.customNote ? `\nNote from your admin:\n${data.customNote}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     return { subject, text, html };
   }
 

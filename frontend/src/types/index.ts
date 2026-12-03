@@ -47,11 +47,27 @@ export interface WorkspaceSummary {
   invites?: WorkspaceInvite[];
 }
 
+export type PermissionKey =
+  | 'manage_users'
+  | 'manage_settings'
+  | 'view_analytics'
+  | 'access_talent'
+  | 'make_hiring_decisions'
+  | 'create_roadmaps'
+  | 'assign_tasks'
+  | 'resolve_blockers'
+  | 'approve_leaves'
+  | 'manage_meeting_policy';
+
 export interface User {
   id: string;
   email: string;
   name: string;
   role: UserRole;
+  position?: string;
+  department?: string;
+  permissions?: PermissionKey[];
+  mustChangePassword?: boolean;
   companyId: string;
   companyName: string;
   avatarColor: string;

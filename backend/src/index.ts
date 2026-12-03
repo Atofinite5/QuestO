@@ -4,12 +4,11 @@ import { env } from './config/env.js';
 import { MeetingRecord, store, TaskRecord } from './store/memoryStore.js';
 import { callGasGateway } from './services/gasGateway.js';
 import { AiService } from './services/aiService.js';
-import { DataService } from './services/dataService.js';
+import { DataService, GOVERNING_ORG_ID, resolveRequestOrgId } from './services/dataService.js';
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
-import { workspacesRouter } from './routes/workspaces.js';
-import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, resolveTeamMemberEmails } from './services/workspaceService.js';
+import { usersRouter } from './routes/users.js';
 import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -91,8 +90,9 @@ app.get('/health', async (_req, res) => {
 });
 
 /* ─── Daily Standups / EODs ────────────────────────────────── */
-app.get('/api/eods', async (_req, res) => {
-  if (env.gasWebAppUrl) {
+app.get('/api/eods', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  if (env.gasWebAppUrl && !orgId) {
     try {
       const json = await callGasGateway('GET_INTERN_EODS', { limit: 30 });
       if (json?.status === 'success' && Array.isArray(json.eods)) {
@@ -102,11 +102,12 @@ app.get('/api/eods', async (_req, res) => {
       console.warn('[backend] GAS GET_INTERN_EODS fallback:', err);
     }
   }
-  const eods = await DataService.getEods();
+  const eods = await DataService.getEods(orgId);
   res.json({ status: 'success', eods });
 });
 
 app.post('/api/eods', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const {
     internName,
     internEmail,
@@ -153,6 +154,7 @@ app.post('/api/eods', async (req, res) => {
   const cleanInternEmail = internEmail.trim();
   const newItem = {
     updateId: `EOD-${randomIdSuffix(3)}`,
+    orgId: orgId || '',
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     internEmail: cleanInternEmail,
     internName: String(internName || cleanInternEmail.split('@')[0]).trim(),
@@ -194,9 +196,10 @@ app.post('/api/eods', async (req, res) => {
 });
 
 app.patch('/api/eods/:id/acknowledge', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const { feedback } = req.body || {};
-  const item = await DataService.acknowledgeEod(id, feedback);
+  const item = await DataService.acknowledgeEod(id, feedback, orgId);
   if (!item) {
     return res.status(404).json({ status: 'error', message: 'Standup update not found' });
   }
@@ -210,18 +213,21 @@ app.patch('/api/eods/:id/acknowledge', async (req, res) => {
 });
 
 /* ─── Tasks & Quests ───────────────────────────────────────── */
-app.get('/api/tasks', async (_req, res) => {
-  const tasks = await DataService.getTasks();
+app.get('/api/tasks', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const tasks = await DataService.getTasks(orgId);
   res.json({ status: 'success', tasks });
 });
 
 app.post('/api/tasks', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const raw = req.body || {};
   if (!raw?.taskId || !raw?.title) {
     return res.status(400).json({ status: 'error', message: 'taskId and title are required' });
   }
   const task: TaskRecord = {
     taskId: String(raw.taskId).trim(),
+    orgId: orgId || '',
     title: String(raw.title).trim(),
     description: String(raw.description || ''),
     assignee: String(raw.assignee || 'Unassigned').trim(),
@@ -250,6 +256,7 @@ app.post('/api/tasks', async (req, res) => {
 });
 
 app.post('/api/tasks/batch', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const incoming = Array.isArray(req.body?.tasks) ? (req.body.tasks as TaskRecord[]) : [];
   if (incoming.length === 0) {
     return res.status(400).json({ status: 'error', message: 'tasks array is required' });
@@ -261,6 +268,7 @@ app.post('/api/tasks/batch', async (req, res) => {
     .filter((t) => t?.taskId && t?.title)
     .map((raw) => ({
       taskId: String(raw.taskId).trim(),
+      orgId: orgId || (typeof raw.orgId === 'string' ? raw.orgId : '') || '',
       title: String(raw.title).trim(),
       description: String(raw.description || ''),
       assignee: String(raw.assignee || 'Unassigned').trim(),
@@ -277,7 +285,7 @@ app.post('/api/tasks/batch', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'Each task requires taskId and title' });
   }
   await DataService.upsertTasksBatch(normalized);
-  const tasks = await DataService.getTasks();
+  const tasks = await DataService.getTasks(orgId);
   res.status(201).json({ status: 'success', count: normalized.length, tasks });
 });
 
@@ -295,6 +303,7 @@ const VALID_APPLICANT_DECISIONS = [
 ] as const;
 
 app.patch('/api/tasks/:id/status', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const { status } = req.body || {};
   if (!VALID_TASK_STATUSES.includes(status)) {
@@ -303,7 +312,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
       message: `Invalid status. Must be one of: ${VALID_TASK_STATUSES.join(', ')}`,
     });
   }
-  const result = await DataService.updateTaskStatus(id, status);
+  const result = await DataService.updateTaskStatus(id, status, orgId);
   if (!result.task) {
     return res.status(404).json({ status: 'error', message: 'Task not found' });
   }
@@ -324,24 +333,28 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
 });
 
 /* ─── Team ─────────────────────────────────────────────────── */
-app.get('/api/team', async (_req, res) => {
-  const team = await DataService.getTeam();
+app.get('/api/team', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const team = await DataService.getTeam(orgId);
   res.json({ status: 'success', team });
 });
 
 /* ─── Leaves & PTO ─────────────────────────────────────────── */
-app.get('/api/leaves', async (_req, res) => {
-  const leaves = await DataService.getLeaves();
+app.get('/api/leaves', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const leaves = await DataService.getLeaves(orgId);
   res.json({ status: 'success', leaves });
 });
 
 app.post('/api/leaves', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const raw = req.body || {};
   if (!raw?.leaveId || !isValidEmail(raw?.employeeEmail)) {
     return res.status(400).json({ status: 'error', message: 'leaveId and valid employeeEmail are required' });
   }
   const leave = {
     leaveId: String(raw.leaveId).trim(),
+    orgId: orgId || '',
     employeeEmail: String(raw.employeeEmail).trim(),
     employeeName: String(raw.employeeName || String(raw.employeeEmail).split('@')[0]).trim(),
     leaveType: String(raw.leaveType || 'PTO').trim(),
@@ -370,6 +383,7 @@ app.post('/api/leaves', async (req, res) => {
 });
 
 app.patch('/api/leaves/:id/status', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const { status, approverEmail } = req.body || {};
   if (!VALID_LEAVE_STATUSES.includes(status)) {
@@ -378,7 +392,7 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
       message: `Invalid leave status. Must be one of: ${VALID_LEAVE_STATUSES.join(', ')}`,
     });
   }
-  const item = await DataService.updateLeaveStatus(id, status, approverEmail);
+  const item = await DataService.updateLeaveStatus(id, status, approverEmail, orgId);
   if (!item) {
     return res.status(404).json({ status: 'error', message: 'Leave request not found' });
   }
@@ -394,7 +408,12 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
 
 const EXECUTIVE_HIERARCHY_ROLES = HIERARCHY_ROLES;
 
-async function getWorkspaceDirectory(workspaceId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
+const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string }> = [
+  { name: 'Vikram Singhania', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
+];
+
+async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
+  const team = await DataService.getTeam(orgId);
   const byEmail = new Map<string, { name: string; email: string; role: string }>();
 
   for (const wsMember of getAllWorkspaceDirectoryEntries(workspaceId)) {
@@ -424,21 +443,23 @@ async function getWorkspaceDirectory(workspaceId?: string): Promise<Array<{ name
 }
 
 /* ─── Meetings & Hierarchy Controls ────────────────────────── */
-app.get('/api/meetings', async (_req, res) => {
-  const meetings = await DataService.getMeetings();
+app.get('/api/meetings', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const meetings = await DataService.getMeetings(orgId);
   res.json({ status: 'success', meetings });
 });
 
 app.get('/api/meetings/policy', async (req, res) => {
-  const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : undefined;
-  const directory = await getWorkspaceDirectory(workspaceId || undefined);
+  const orgId = resolveRequestOrgId(req);
+  const directory = await getWorkspaceDirectory(orgId);
   res.json({ status: 'success', policy: store.meetingPolicy, directory });
 });
 
 app.patch('/api/meetings/policy', async (req, res) => {
-  const { allowMemberMeetings, actorEmail, workspaceId } = req.body || {};
+  const orgId = resolveRequestOrgId(req);
+  const { allowMemberMeetings, actorEmail } = req.body || {};
   const cleanActor = String(actorEmail || '').trim().toLowerCase();
-  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
+  const directory = await getWorkspaceDirectory(orgId);
   const actor = directory.find((u) => u.email.toLowerCase() === cleanActor);
 
   if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
@@ -458,12 +479,13 @@ app.patch('/api/meetings/policy', async (req, res) => {
 });
 
 app.post('/api/meetings', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const meeting = req.body;
   if (!meeting?.meetingId || !meeting?.title) {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
 
-  const directory = await getWorkspaceDirectory(meeting.workspaceId ? String(meeting.workspaceId) : undefined);
+  const directory = await getWorkspaceDirectory(orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
   const organizer = dirMap.get(organizerEmail);
@@ -563,6 +585,7 @@ app.post('/api/meetings', async (req, res) => {
 
   const savedMeeting: MeetingRecord = {
     meetingId: safeMeetingId,
+    orgId: orgId || '',
     title: String(meeting.title).trim(),
     scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
     duration: safeDuration,
@@ -634,14 +657,15 @@ app.post('/api/meetings', async (req, res) => {
 });
 
 app.post('/api/meetings/:id/invite', async (req, res) => {
-  const { recipientEmail, actorEmail, workspaceId } = req.body || {};
-  const meetings = await DataService.getMeetings();
+  const orgId = resolveRequestOrgId(req);
+  const { recipientEmail, actorEmail } = req.body || {};
+  const meetings = await DataService.getMeetings(orgId);
   const targetMeeting = meetings.find((m) => m.meetingId === req.params.id);
   if (!targetMeeting) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
 
-  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
+  const directory = await getWorkspaceDirectory(orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
 
@@ -721,29 +745,38 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   });
 });
 
-/* ─── Direct Member / Intern Invite Pipeline (SMTP / Mail) ──── */
-app.post('/api/mail/invite', async (req, res) => {
-  const { name, email, role, department, title, customNote, enrollInTeam, actorEmail, workspaceId } = req.body || {};
+const TENANT_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+const TENANT_MEMBER_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+
+function checkTenantAdminHeaderOrBody(req: express.Request): { ok: true } | { ok: false; message: string } {
+  const rawRole = req.body?.actorRole || req.headers['x-questo-role'];
+  if (!rawRole) return { ok: true };
+  const role = String(rawRole).trim().toUpperCase();
+  if (!TENANT_ADMIN_ROLES.has(role)) {
+    return {
+      ok: false,
+      message: 'Only Tenant Organization Admins (CEO / CTO) or Parent Super Admin can manage members and roles.',
+    };
+  }
+  return { ok: true };
+}
+
+/* ─── Direct Member Add / Role Management / Invite Pipeline ── */
+async function enrollMemberHandler(req: express.Request, res: express.Response, defaultSendEmail: boolean) {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
+  const orgId = resolveRequestOrgId(req);
+  const { name, email, role, department, title, customNote, enrollInTeam, sendEmail: sendEmailFlag } = req.body || {};
   const cleanEmail = String(email || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
   }
   const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
 
-  if (actorEmail) {
-    const dir = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : undefined);
-    const actor = dir.find((u) => u.email.toLowerCase() === String(actorEmail).trim().toLowerCase());
-    if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
-      return res.status(403).json({
-        status: 'error',
-        message: 'Only hierarchy leadership (CEO, CTO, CMO, CBO, HR) can send workspace invites.',
-      });
-    }
-  }
-
-  const requestedRole = String(role || 'DEVELOPER').toUpperCase();
-  const ALLOWED_INVITE_ROLES = new Set(['DEVELOPER', 'MARKETER', 'OTHER', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
-  const normalizedRole = ALLOWED_INVITE_ROLES.has(requestedRole) ? requestedRole : 'DEVELOPER';
+  const requestedRole = String(role || 'ENGINEER').trim().toUpperCase();
+  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'ENGINEER';
 
   const initials =
     cleanName
@@ -757,17 +790,31 @@ app.post('/api/mail/invite', async (req, res) => {
   if (enrollInTeam !== false) {
     enrolledMember = {
       email: cleanEmail,
+      orgId: orgId || '',
       name: cleanName,
       role: normalizedRole,
-      title: String(title || '').trim() || normalizedRole.replace('_', ' '),
+      title:
+        String(title || '').trim() ||
+        (normalizedRole === 'CEO'
+          ? 'Tenant Organization Admin'
+          : normalizedRole === 'CTO'
+          ? 'Chief Technology Officer'
+          : normalizedRole === 'INTERN'
+          ? 'Engineering Intern'
+          : normalizedRole.replace('_', ' ')),
       department: String(department || 'Engineering').trim(),
-      reportsTo: String(actorEmail || ''),
+      reportsTo: '',
       totalXp: 0,
       level: 1,
       streakDays: 0,
       tasksCompleted: 0,
       deliveryReliability: 100,
-      avatarColor: normalizedRole === 'TRIAL_CANDIDATE' ? 'from-amber-500 to-orange-600' : 'from-indigo-500 to-violet-600',
+      avatarColor:
+        normalizedRole === 'CEO'
+          ? 'from-amber-500 to-orange-600'
+          : normalizedRole === 'TRIAL_CANDIDATE'
+          ? 'from-amber-500 to-orange-600'
+          : 'from-indigo-500 to-violet-600',
       initials,
       joinedAt: new Date().toISOString().split('T')[0],
       status: 'Active' as const,
@@ -775,48 +822,128 @@ app.post('/api/mail/invite', async (req, res) => {
     await DataService.upsertTeamMember(enrolledMember);
   }
 
-  const templateKind = normalizedRole === 'TRIAL_CANDIDATE' ? 'trial_invite' : 'member_invite';
-  const rendered = renderQuestOEmailTemplate(templateKind, {
-    name: cleanName,
-    email: cleanEmail,
-    role: normalizedRole,
-    department: String(department || 'Engineering'),
-    customNote: String(customNote || '').trim(),
-  });
-
-  const mailResult = await sendEmail({
-    to: [cleanEmail],
-    subject: rendered.subject,
-    text: rendered.text,
-    html: rendered.html,
-  });
-
-  if (mailResult.sent) {
-    store.integrationSignals.unshift({
-      id: `sig-mail-${Date.now()}`,
-      provider: 'mail',
-      kind: 'webhook',
-      title: `Invite Sent to ${cleanName}`,
-      summary: `Dispatched ${normalizedRole} workspace invite from ${mailResult.from} to ${cleanEmail}.`,
-      author: mailResult.from,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      severity: 'info',
+  const shouldSendEmail = typeof sendEmailFlag === 'boolean' ? sendEmailFlag : defaultSendEmail;
+  let mailResult: { sent: boolean; from?: string; messageId?: string; error?: string } = { sent: false };
+  if (shouldSendEmail) {
+    const templateKind = normalizedRole === 'TRIAL_CANDIDATE' ? 'trial_invite' : 'member_invite';
+    const rendered = renderQuestOEmailTemplate(templateKind, {
+      name: cleanName,
+      email: cleanEmail,
+      role: normalizedRole,
+      department: String(department || 'Engineering'),
+      customNote: String(customNote || '').trim(),
     });
-    if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
+
+    mailResult = await sendEmail({
+      to: [cleanEmail],
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+    });
+
+    if (mailResult.sent) {
+      store.integrationSignals.unshift({
+        id: `sig-mail-${Date.now()}`,
+        provider: 'mail',
+        kind: 'webhook',
+        title: `Invite Sent to ${cleanName}`,
+        summary: `Dispatched ${normalizedRole} workspace invite from ${mailResult.from} to ${cleanEmail}.`,
+        author: mailResult.from || 'QuestO',
+        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        severity: 'info',
+      });
+      if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
+    }
   }
 
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TEAM_MEMBER_ADDED',
+    target: `${cleanName} <${cleanEmail}> · ${normalizedRole}`,
+    region: orgId || 'global',
+    outcome: '201 CREATED',
+    metadata: { orgId: orgId || undefined, role: normalizedRole, emailSent: mailResult.sent },
+  });
+
   return res.status(201).json({
-    status: mailResult.sent ? 'success' : 'partial',
+    status: !shouldSendEmail || mailResult.sent ? 'success' : 'partial',
     member: enrolledMember,
     emailSent: mailResult.sent,
     from: mailResult.from,
     messageId: mailResult.messageId,
     emailError: mailResult.error,
   });
+}
+
+app.post('/api/team', async (req, res) => enrollMemberHandler(req, res, false));
+app.post('/api/mail/invite', async (req, res) => enrollMemberHandler(req, res, true));
+
+app.patch('/api/team/:email/role', async (req, res) => {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
+  const orgId = resolveRequestOrgId(req);
+  const email = decodeURIComponent(req.params.email || '').trim();
+  const requestedRole = String(req.body?.role || '').trim().toUpperCase();
+  if (!TENANT_MEMBER_ROLES.has(requestedRole)) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Invalid role. Must be one of: ${Array.from(TENANT_MEMBER_ROLES).join(', ')}`,
+    });
+  }
+  const updated = await DataService.updateTeamMemberRole(
+    email,
+    requestedRole,
+    orgId,
+    req.body?.title,
+    req.body?.department
+  );
+  if (!updated) {
+    return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
+  }
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TEAM_MEMBER_ROLE_UPDATED',
+    target: `${updated.name} <${updated.email}> -> ${updated.role}`,
+    region: orgId || 'global',
+    outcome: '200 OK',
+    metadata: { orgId: orgId || undefined, role: updated.role },
+  });
+  return res.json({ status: 'success', member: updated });
+});
+
+app.delete('/api/team/:email', async (req, res) => {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
+  const orgId = resolveRequestOrgId(req);
+  const email = decodeURIComponent(req.params.email || '').trim();
+  const removed = await DataService.removeTeamMember(email, orgId);
+  if (!removed) {
+    return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
+  }
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'SECURITY',
+    severity: 'WARN',
+    action: 'TEAM_MEMBER_REMOVED',
+    target: email,
+    region: orgId || 'global',
+    outcome: '200 OK',
+    metadata: { orgId: orgId || undefined },
+  });
+  return res.json({ status: 'success', email });
 });
 
 app.get('/api/meetings/:id/ics', async (req, res) => {
-  const meetings = await DataService.getMeetings();
+  const orgId = resolveRequestOrgId(req);
+  const meetings = await DataService.getMeetings(orgId);
   const target = meetings.find((m) => m.meetingId === req.params.id);
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
@@ -829,12 +956,14 @@ app.get('/api/meetings/:id/ics', async (req, res) => {
 });
 
 /* ─── Talent Pipeline / Applicants ─────────────────────────── */
-app.get('/api/applicants', async (_req, res) => {
-  const applicants = await DataService.getApplicants();
+app.get('/api/applicants', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const applicants = await DataService.getApplicants(orgId);
   res.json({ status: 'success', applicants });
 });
 
 app.post('/api/applicants', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const appItem = req.body;
   if (!appItem?.name) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
@@ -844,6 +973,7 @@ app.post('/api/applicants', async (req, res) => {
     : ('Application Received' as const);
   const newApp = {
     appId: appItem.appId ? String(appItem.appId).trim() : `APP-${randomIdSuffix(3)}`,
+    orgId: orgId || '',
     name: String(appItem.name).trim(),
     email: String(appItem.email || '').trim(),
     role: String(appItem.role || 'Software Engineering Intern').trim(),
@@ -864,6 +994,7 @@ app.post('/api/applicants', async (req, res) => {
 });
 
 app.patch('/api/applicants/:id/decision', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const { decision, feedback } = req.body || {};
   if (!VALID_APPLICANT_DECISIONS.includes(decision)) {
@@ -872,16 +1003,17 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
       message: `Invalid decision. Must be one of: ${VALID_APPLICANT_DECISIONS.join(', ')}`,
     });
   }
-  const target = await DataService.decideApplicant(id, decision, feedback);
+  const target = await DataService.decideApplicant(id, decision, feedback, orgId);
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Applicant not found' });
   }
   if ((decision === 'Selected' || decision === 'Offer Extended') && target.email) {
-    const team = await DataService.getTeam();
+    const team = await DataService.getTeam(target.orgId || orgId);
     const existingMember = team.find((m) => m.email.toLowerCase() === target.email.toLowerCase());
     if (existingMember && existingMember.role === 'TRIAL_CANDIDATE') {
       await DataService.upsertTeamMember({
         ...existingMember,
+        orgId: target.orgId || orgId || existingMember.orgId || '',
         role: target.role.toLowerCase().includes('intern') ? 'INTERN' : 'ENGINEER',
         title: target.role || existingMember.title,
       });
@@ -911,17 +1043,19 @@ app.patch('/api/applicants/:id/decision', async (req, res) => {
 });
 
 app.post('/api/applicants/:id/start-trial', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const githubHandle = String(req.body?.githubHandle || '')
     .trim()
     .replace(/^@/, '');
 
-  const applicants = await DataService.getApplicants();
+  const applicants = await DataService.getApplicants(orgId);
   const target = applicants.find((a) => a.appId === id);
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Applicant not found' });
   }
 
+  const scopedOrgId = target.orgId || orgId || '';
   const now = new Date();
   const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
   const deadline = new Date(now.getTime() + 3 * 86_400_000).toISOString().replace('T', ' ').substring(0, 19);
@@ -930,6 +1064,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   const trialTasks: TaskRecord[] = [
     {
       taskId: `QST-TRL-${suffix}1`,
+      orgId: scopedOrgId,
       title: `[Trial] Debug & ship fix + test for ${target.name}`,
       description: `3-Day Work-Sample Quest for ${target.role}. Fix edge-case failure, add regression test, and open a PR referencing QST-TRL-${suffix}1.`,
       assignee: target.name,
@@ -943,6 +1078,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
     },
     {
       taskId: `QST-TRL-${suffix}2`,
+      orgId: scopedOrgId,
       title: `[Trial] Audit AI-generated PR & review checklist`,
       description: `Identify security/logic defects in sample PR, document findings in standup, and verify fixes with clean diff referencing QST-TRL-${suffix}2.`,
       assignee: target.name,
@@ -967,6 +1103,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
 
   await DataService.upsertTeamMember({
     email: target.email,
+    orgId: scopedOrgId,
     name: target.name,
     role: 'TRIAL_CANDIDATE',
     title: `${target.role} (3-Day Trial)`,
@@ -986,7 +1123,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
   const handleTag = githubHandle ? ` · GitHub: @${githubHandle}` : '';
   const cleanedFeedback = (target.feedback || '').replace(/\[Trial Active[^\]]*\]\s*/g, '').trim();
   const updatedFeedback = `[Trial Active: 3-Day Work Sample${handleTag}] ${cleanedFeedback}`.trim();
-  await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback);
+  await DataService.decideApplicant(target.appId, target.decision || 'Under Review', updatedFeedback, orgId);
 
   let emailStatus: { sent: boolean; from?: string; error?: string } | undefined;
   if (target.email && isMailConfigured()) {
@@ -1051,12 +1188,32 @@ const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) =
   if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
 };
 app.get('/api/orgs', async (_req, res) => {
-  const orgs = await DataService.getOrgs();
-  res.json({ status: 'success', orgs });
+  const [orgs, team] = await Promise.all([DataService.getOrgs(), DataService.getTeam()]);
+  const memberCountByOrg = new Map<string, number>();
+  for (const m of team) {
+    const key = String(m.orgId || '').trim();
+    if (!key) continue;
+    memberCountByOrg.set(key, (memberCountByOrg.get(key) || 0) + 1);
+  }
+  const enriched = orgs.map((org) => ({
+    ...org,
+    parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
+    memberCount: Math.max(org.memberCount || 1, memberCountByOrg.get(org.id) || 0),
+  }));
+  res.json({
+    status: 'success',
+    governingOrg: {
+      id: GOVERNING_ORG_ID,
+      name: 'Questo Global HQ',
+      role: 'GOVERNING_ORGANIZATION',
+      rootEmail: 'admin@questo.app',
+    },
+    orgs: enriched,
+  });
 });
 
 app.post('/api/orgs', async (req, res) => {
-  const { name, plan, region } = req.body || {};
+  const { name, plan, region, rootAdminEmail } = req.body || {};
   const trimmedName = String(name || '').trim();
   if (!trimmedName) {
     return res.status(400).json({ status: 'error', message: 'name is required' });
@@ -1074,9 +1231,12 @@ app.post('/api/orgs', async (req, res) => {
   const resolvedPlan = allowedPlans.includes(plan) ? plan : 'Enterprise 2.0';
   const allowedRegions = ['us-east-1', 'eu-central-1', 'ap-south-1', 'ap-southeast-1'];
   const resolvedRegion = allowedRegions.includes(String(region)) ? String(region) : 'us-east-1';
+  const cleanAdminEmail = isValidEmail(rootAdminEmail) ? String(rootAdminEmail).trim().toLowerCase() : '';
 
   const newOrg = {
     id: `org-${Date.now()}`,
+    parentOrgId: GOVERNING_ORG_ID,
+    rootAdminEmail: cleanAdminEmail,
     name: trimmedName,
     slug: uniqueSlug,
     status: 'ACTIVE' as const,
@@ -1088,15 +1248,37 @@ app.post('/api/orgs', async (req, res) => {
     region: resolvedRegion,
   };
   await DataService.createOrg(newOrg);
+  if (cleanAdminEmail) {
+    const adminName = cleanAdminEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    const initials = adminName.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase() || 'TA';
+    await DataService.upsertTeamMember({
+      email: cleanAdminEmail,
+      orgId: newOrg.id,
+      name: adminName,
+      role: 'CEO',
+      title: 'Tenant Organization Admin',
+      department: 'Executive',
+      reportsTo: '',
+      totalXp: 0,
+      level: 1,
+      streakDays: 0,
+      tasksCompleted: 0,
+      deliveryReliability: 100,
+      avatarColor: 'from-amber-500 to-orange-600',
+      initials,
+      joinedAt: newOrg.createdAt,
+      status: 'Active',
+    });
+  }
   pushRuntimeAudit({
-    actor: String(req.body?.actorEmail || 'system'),
+    actor: 'admin@questo.app',
     category: 'TENANT',
     severity: 'INFO',
     action: 'TENANT_PROVISIONED',
     target: `${newOrg.name} (${newOrg.slug})`,
     region: newOrg.region,
     outcome: '201 CREATED',
-    metadata: { orgId: newOrg.id, plan: newOrg.plan, region: newOrg.region },
+    metadata: { orgId: newOrg.id, parentOrgId: newOrg.parentOrgId, plan: newOrg.plan, region: newOrg.region, rootAdminEmail: cleanAdminEmail || undefined },
   });
   res.status(201).json({ status: 'success', org: newOrg });
 });
@@ -1325,8 +1507,8 @@ app.use('/api/github', githubApiRouter);
 /* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
 app.use('/api/integrations', integrationsRouter);
 
-/* ─── Multi-Tenant Workspace & Invite Infrastructure ───────── */
-app.use('/api', workspacesRouter);
+/* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
+app.use('/api', usersRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {

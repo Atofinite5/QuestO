@@ -31,7 +31,7 @@ function buildGoogleCalendarUrl(m: MeetingItem): string {
 
 export const MeetingsPage: React.FC = () => {
   const { user } = useAuth();
-  const isExecutive = PERMISSIONS.isExecutiveHierarchy(user?.role);
+  const isExecutive = PERMISSIONS.isExecutiveHierarchy(user);
 
   const [meetings, setMeetings] = useState<MeetingItem[]>([]);
   const [directory, setDirectory] = useState<Array<{ name: string; email: string; role: string }>>([]);

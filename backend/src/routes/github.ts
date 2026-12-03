@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
-import { DataService } from '../services/dataService.js';
+import { DataService, resolveRequestOrgId } from '../services/dataService.js';
 import { GitHubSlackNotification, resolveN8nWebhookUrl, SlackService } from '../services/slackService.js';
 import { WorkVerificationService } from '../services/workVerificationService.js';
 import { PullRequestRecord, store } from '../store/memoryStore.js';
@@ -363,11 +363,12 @@ githubApiRouter.get('/standup-autofill', (req: Request, res: Response) => {
 
 /* ─── Trial Candidate Proof-of-Work Scorecard ───────────────── */
 githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
   const email = String(req.query.email || '').trim().toLowerCase();
   const name = String(req.query.name || '').trim().toLowerCase();
   const githubLogin = String(req.query.githubLogin || '').trim().replace(/^@/, '').toLowerCase();
 
-  const [tasks, eods] = await Promise.all([DataService.getTasks(), DataService.getEods()]);
+  const [tasks, eods] = await Promise.all([DataService.getTasks(orgId), DataService.getEods(orgId)]);
 
   const trialTasks = tasks.filter(
     (t) =>
@@ -431,9 +432,10 @@ githubApiRouter.get('/verifications', (_req: Request, res: Response) => {
 });
 
 githubApiRouter.post('/verify-task/:taskId', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
   const { taskId } = req.params;
   const { prUrl, repo } = (req.body || {}) as { prUrl?: string; repo?: string };
-  const tasks = await DataService.getTasks();
+  const tasks = await DataService.getTasks(orgId);
   const task = tasks.find((t) => t.taskId.toUpperCase() === String(taskId).toUpperCase());
   if (!task) {
     return res.status(404).json({ status: 'error', message: `Task ${taskId} not found` });
@@ -443,8 +445,9 @@ githubApiRouter.post('/verify-task/:taskId', async (req: Request, res: Response)
 });
 
 githubApiRouter.post('/verify-standup/:updateId', async (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
   const { updateId } = req.params;
-  const eods = await DataService.getEods();
+  const eods = await DataService.getEods(orgId);
   const standup = eods.find((e) => e.updateId.toUpperCase() === String(updateId).toUpperCase());
   if (!standup) {
     return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found` });

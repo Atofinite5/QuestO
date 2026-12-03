@@ -829,7 +829,7 @@ export const AppSettingsPage: React.FC = () => {
                   Saved
                 </span>
               ) : <span />}
-              {PERMISSIONS.canManageSettings(user?.role) && (
+              {PERMISSIONS.canManageSettings(user) && (
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 cursor-pointer"

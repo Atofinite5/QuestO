@@ -782,7 +782,7 @@ export const LeavesPage: React.FC = () => {
                               </span>
                             </button>
 
-                            {!PERMISSIONS.canApproveLeaves(user?.role) ? (
+                            {!PERMISSIONS.canApproveLeaves(user) ? (
                               <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-500/10 px-3 py-1.5 rounded-full">
                                 Awaiting manager review
                               </span>

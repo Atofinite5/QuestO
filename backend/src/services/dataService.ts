@@ -2,14 +2,18 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env.js';
 import {
   store,
+  PermissionKey,
   StandupRecord,
   TaskRecord,
+  TeamMemberRecord,
+  WorkspaceUserRecord,
   LeaveRecord,
   MeetingRecord,
   ApplicantRecord,
   OrganizationRecord,
   SecurityAuditRecord,
 } from '../store/memoryStore.js';
+import { sanitizePermissionsList } from './userAuthService.js';
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -29,9 +33,60 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
+/* ─── Tenant Org Scoping Helpers ─────────────────────────────── */
+export const GOVERNING_ORG_ID = 'questo-global-platform';
+
+export function normalizeOrgId(orgId?: string | null): string | undefined {
+  const clean = String(orgId || '').trim();
+  if (!clean || clean === GOVERNING_ORG_ID) return undefined;
+  return clean;
+}
+
+export function resolveRequestOrgId(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, unknown>;
+  body?: Record<string, unknown>;
+}): string | undefined {
+  const hdr = req.headers?.['x-questo-org-id'];
+  const hdrVal = Array.isArray(hdr) ? hdr[0] : hdr;
+  const qVal = typeof req.query?.orgId === 'string' ? req.query.orgId : undefined;
+  const bVal = typeof req.body?.orgId === 'string' ? req.body.orgId : undefined;
+  return normalizeOrgId(hdrVal || qVal || bVal);
+}
+
+const recordOrgCache = new Map<string, string>();
+function rememberRecordOrg(table: string, pk: string, orgId?: string): void {
+  const clean = normalizeOrgId(orgId);
+  if (!clean || !pk) return;
+  const key = `${table}:${pk.toLowerCase()}`;
+  if (recordOrgCache.size >= 2000 && !recordOrgCache.has(key)) {
+    const oldest = recordOrgCache.keys().next().value;
+    if (oldest) recordOrgCache.delete(oldest);
+  }
+  recordOrgCache.set(key, clean);
+}
+
+function resolveRecordOrg(table: string, pk: string, dbOrgId?: unknown): string {
+  const fromDb = normalizeOrgId(typeof dbOrgId === 'string' ? dbOrgId : '');
+  if (fromDb) return fromDb;
+  return recordOrgCache.get(`${table}:${String(pk || '').toLowerCase()}`) || '';
+}
+
+function filterByOrg<T extends { orgId?: string }>(items: T[], orgId?: string): T[] {
+  const clean = normalizeOrgId(orgId);
+  if (!clean) return items;
+  return items.filter((item) => (item.orgId || '') === clean);
+}
+
+function omitOrgFields<T extends Record<string, unknown>>(payload: T): Record<string, unknown> {
+  const { org_id: _o, parent_org_id: _p, root_admin_email: _r, ...rest } = payload;
+  return rest;
+}
+
 /* ─── Snake_case <-> CamelCase Row Mappers ─────────────────── */
 const mapStandupFromDb = (r: any): StandupRecord => ({
   updateId: r.update_id,
+  orgId: resolveRecordOrg('standups', r.update_id, r.org_id),
   timestamp: r.timestamp,
   internEmail: r.intern_email,
   internName: r.intern_name,
@@ -48,6 +103,7 @@ const mapStandupFromDb = (r: any): StandupRecord => ({
 
 const mapStandupToDb = (s: StandupRecord) => ({
   update_id: s.updateId,
+  org_id: normalizeOrgId(s.orgId) || '',
   timestamp: s.timestamp,
   intern_email: s.internEmail,
   intern_name: s.internName,
@@ -83,6 +139,7 @@ function cacheTaskRepo(taskId: string, repo?: string): void {
 
 const mapTaskFromDb = (r: any): TaskRecord => ({
   taskId: r.task_id,
+  orgId: resolveRecordOrg('tasks', r.task_id, r.org_id),
   title: r.title,
   description: r.description,
   assignee: r.assignee,
@@ -100,6 +157,7 @@ const mapTaskFromDb = (r: any): TaskRecord => ({
 
 const mapTaskToDb = (t: TaskRecord, includeRepo = true) => ({
   task_id: t.taskId,
+  org_id: normalizeOrgId(t.orgId) || '',
   title: t.title,
   description: t.description,
   assignee: t.assignee,
@@ -117,6 +175,7 @@ const mapTaskToDb = (t: TaskRecord, includeRepo = true) => ({
 
 const mapTeamFromDb = (r: any) => ({
   email: r.email,
+  orgId: resolveRecordOrg('team_members', r.email, r.org_id),
   name: r.name,
   role: r.role,
   title: r.title,
@@ -135,6 +194,7 @@ const mapTeamFromDb = (r: any) => ({
 
 const mapTeamToDb = (m: (typeof store.team)[number]) => ({
   email: m.email,
+  org_id: normalizeOrgId(m.orgId) || '',
   name: m.name,
   role: m.role,
   title: m.title,
@@ -153,6 +213,7 @@ const mapTeamToDb = (m: (typeof store.team)[number]) => ({
 
 const mapLeaveFromDb = (r: any): LeaveRecord => ({
   leaveId: r.leave_id,
+  orgId: resolveRecordOrg('leaves', r.leave_id, r.org_id),
   employeeEmail: r.employee_email,
   employeeName: r.employee_name,
   leaveType: r.leave_type,
@@ -171,6 +232,7 @@ const mapLeaveFromDb = (r: any): LeaveRecord => ({
 
 const mapLeaveToDb = (l: LeaveRecord, includeDocumentCols = true) => ({
   leave_id: l.leaveId,
+  org_id: normalizeOrgId(l.orgId) || '',
   employee_email: l.employeeEmail,
   employee_name: l.employeeName,
   leave_type: l.leaveType,
@@ -193,6 +255,7 @@ const mapLeaveToDb = (l: LeaveRecord, includeDocumentCols = true) => ({
 
 const mapMeetingFromDb = (r: any): MeetingRecord => ({
   meetingId: r.meeting_id,
+  orgId: resolveRecordOrg('meetings', r.meeting_id, r.org_id),
   title: r.title,
   attendees: Array.isArray(r.attendees) ? r.attendees : [],
   meetLink: r.meet_link,
@@ -206,6 +269,7 @@ const mapMeetingFromDb = (r: any): MeetingRecord => ({
 
 const mapMeetingToDb = (m: MeetingRecord) => ({
   meeting_id: m.meetingId,
+  org_id: normalizeOrgId(m.orgId) || '',
   title: m.title,
   attendees: m.attendees || [],
   meet_link: m.meetLink,
@@ -219,6 +283,7 @@ const mapMeetingToDb = (m: MeetingRecord) => ({
 
 const mapApplicantFromDb = (r: any): ApplicantRecord => ({
   appId: r.app_id,
+  orgId: resolveRecordOrg('applicants', r.app_id, r.org_id),
   name: r.name,
   email: r.email,
   role: r.role,
@@ -231,6 +296,7 @@ const mapApplicantFromDb = (r: any): ApplicantRecord => ({
 
 const mapApplicantToDb = (a: ApplicantRecord) => ({
   app_id: a.appId,
+  org_id: normalizeOrgId(a.orgId) || '',
   name: a.name,
   email: a.email,
   role: a.role,
@@ -243,6 +309,8 @@ const mapApplicantToDb = (a: ApplicantRecord) => ({
 
 const mapOrgFromDb = (r: any): OrganizationRecord => ({
   id: r.id,
+  parentOrgId: r.parent_org_id || GOVERNING_ORG_ID,
+  rootAdminEmail: r.root_admin_email || '',
   name: r.name,
   slug: r.slug,
   status: r.status,
@@ -256,6 +324,8 @@ const mapOrgFromDb = (r: any): OrganizationRecord => ({
 
 const mapOrgToDb = (o: OrganizationRecord) => ({
   id: o.id,
+  parent_org_id: o.parentOrgId || GOVERNING_ORG_ID,
+  root_admin_email: o.rootAdminEmail || '',
   name: o.name,
   slug: o.slug,
   status: o.status,
@@ -265,6 +335,40 @@ const mapOrgToDb = (o: OrganizationRecord) => ({
   ai_tokens_used: o.aiTokensUsed,
   created_at: o.createdAt,
   region: o.region,
+});
+
+const mapWorkspaceUserFromDb = (r: any): WorkspaceUserRecord => ({
+  email: String(r.email || '').toLowerCase(),
+  orgId: resolveRecordOrg('workspace_users', r.email, r.org_id),
+  name: String(r.name || ''),
+  position: String(r.position || ''),
+  department: String(r.department || 'Engineering'),
+  role: String(r.role || 'ENGINEER').toUpperCase(),
+  permissionGrants: sanitizePermissionsList(r.permission_grants) as PermissionKey[],
+  permissionRevokes: sanitizePermissionsList(r.permission_revokes) as PermissionKey[],
+  passwordHash: String(r.password_hash || ''),
+  mustChangePassword: Boolean(r.must_change_password),
+  status: r.status === 'Suspended' ? 'Suspended' : r.status === 'Active' ? 'Active' : 'Invited',
+  invitedBy: String(r.invited_by || ''),
+  invitedAt: String(r.invited_at || ''),
+  lastLoginAt: String(r.last_login_at || ''),
+});
+
+const mapWorkspaceUserToDb = (u: WorkspaceUserRecord) => ({
+  email: u.email.toLowerCase(),
+  org_id: normalizeOrgId(u.orgId) || '',
+  name: u.name,
+  position: u.position || '',
+  department: u.department || 'Engineering',
+  role: u.role.toUpperCase(),
+  permission_grants: u.permissionGrants || [],
+  permission_revokes: u.permissionRevokes || [],
+  password_hash: u.passwordHash || '',
+  must_change_password: Boolean(u.mustChangePassword),
+  status: u.status,
+  invited_by: u.invitedBy || '',
+  invited_at: u.invitedAt || '',
+  last_login_at: u.lastLoginAt || '',
 });
 
 const mapSecurityFromDb = (r: any): SecurityAuditRecord => ({
@@ -318,6 +422,56 @@ async function execDbWrite(label: string, op: PromiseLike<{ error: { message: st
   return true;
 }
 
+async function fetchTableScoped<T extends { orgId?: string }>(
+  sb: SupabaseClient,
+  table: string,
+  orderCol: string,
+  limit: number,
+  mapper: (r: any) => T,
+  orgId?: string
+): Promise<T[] | null> {
+  const cleanOrg = normalizeOrgId(orgId);
+  if (cleanOrg) {
+    const { data, error } = await sb
+      .from(table)
+      .select('*')
+      .eq('org_id', cleanOrg)
+      .order(orderCol, { ascending: false })
+      .limit(limit);
+    if (!error && data) return data.map(mapper);
+    // Fallback if org_id migration hasn't been applied in Postgres yet
+    const fallback = await sb.from(table).select('*').order(orderCol, { ascending: false }).limit(limit);
+    if (!fallback.error && fallback.data) return filterByOrg(fallback.data.map(mapper), cleanOrg);
+    return null;
+  }
+  const { data, error } = await sb.from(table).select('*').order(orderCol, { ascending: false }).limit(limit);
+  if (!error && data) return data.map(mapper);
+  return null;
+}
+
+async function upsertRowCompat(
+  sb: SupabaseClient,
+  table: string,
+  label: string,
+  row: Record<string, unknown>,
+  altRow?: Record<string, unknown>
+): Promise<void> {
+  const ok = await execDbWrite(label, sb.from(table).upsert(row));
+  if (ok) return;
+  const fallback = altRow ?? omitOrgFields(row);
+  const okAlt = await execDbWrite(`${label}-compat`, sb.from(table).upsert(fallback));
+  if (!okAlt && altRow) {
+    await execDbWrite(`${label}-legacy`, sb.from(table).upsert(omitOrgFields(altRow)));
+  }
+}
+
+function matchesOrgScope(recordOrgId: string | undefined, scopedOrgId?: string): boolean {
+  const cleanScope = normalizeOrgId(scopedOrgId);
+  if (!cleanScope) return true;
+  const cleanRec = normalizeOrgId(recordOrgId);
+  return !cleanRec || cleanRec === cleanScope;
+}
+
 /* ─── Unified DataService (Supabase Postgres -> Memory Fallback) ─ */
 export class DataService {
   public static async checkHealth(): Promise<{
@@ -353,36 +507,56 @@ export class DataService {
   }
 
   // ── Standups ──
-  public static async getEods(): Promise<StandupRecord[]> {
+  public static async getEods(orgId?: string): Promise<StandupRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('standups').select('*').order('timestamp', { ascending: false }).limit(100);
-      if (!error && data) return data.map(mapStandupFromDb);
+      const rows = await fetchTableScoped(sb, 'standups', 'timestamp', 100, mapStandupFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.eods;
+    return filterByOrg(store.eods, orgId);
   }
 
   public static async createEod(item: StandupRecord, replaceExisting = false): Promise<void> {
+    const cleanOrg = normalizeOrgId(item.orgId) || '';
+    const scopedItem: StandupRecord = { ...item, orgId: cleanOrg };
+    rememberRecordOrg('standups', scopedItem.updateId, cleanOrg);
+
     if (replaceExisting) {
-      store.eods = [item, ...store.eods.filter((e) => e.internEmail.toLowerCase() !== item.internEmail.toLowerCase())];
+      store.eods = [
+        scopedItem,
+        ...store.eods.filter(
+          (e) =>
+            !(
+              e.internEmail.toLowerCase() === scopedItem.internEmail.toLowerCase() &&
+              (e.orgId || '') === cleanOrg
+            )
+        ),
+      ];
     } else {
-      store.eods.unshift(item);
+      store.eods.unshift(scopedItem);
       if (store.eods.length > 300) store.eods.length = 300;
     }
     const sb = getSupabaseClient();
     if (sb) {
       if (replaceExisting) {
-        await execDbWrite('delete-eod', sb.from('standups').delete().ilike('intern_email', item.internEmail));
+        const delQuery = cleanOrg
+          ? sb.from('standups').delete().ilike('intern_email', scopedItem.internEmail).eq('org_id', cleanOrg)
+          : sb.from('standups').delete().ilike('intern_email', scopedItem.internEmail);
+        const deleted = await execDbWrite('delete-eod', delQuery);
+        if (!deleted && cleanOrg) {
+          await execDbWrite('delete-eod-compat', sb.from('standups').delete().ilike('intern_email', scopedItem.internEmail));
+        }
       }
-      await execDbWrite('upsert-eod', sb.from('standups').upsert(mapStandupToDb(item)));
+      await upsertRowCompat(sb, 'standups', 'upsert-eod', mapStandupToDb(scopedItem));
     }
   }
 
-  public static async acknowledgeEod(updateId: string, feedback: string): Promise<StandupRecord | null> {
+  public static async acknowledgeEod(updateId: string, feedback: string, orgId?: string): Promise<StandupRecord | null> {
     const reviewStatus = '✅ Acknowledged & Unblocked by CTO';
     const ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
 
     const memItem = store.eods.find((e) => e.updateId === updateId);
+    if (memItem && !matchesOrgScope(memItem.orgId, orgId)) return null;
     if (memItem) {
       memItem.reviewStatus = reviewStatus;
       memItem.ctoFeedback = ctoFeedback;
@@ -390,6 +564,11 @@ export class DataService {
 
     const sb = getSupabaseClient();
     if (sb) {
+      const existing = await sb.from('standups').select('*').eq('update_id', updateId).maybeSingle();
+      if (!existing.error && existing.data) {
+        const mappedExisting = mapStandupFromDb(existing.data);
+        if (!matchesOrgScope(mappedExisting.orgId, orgId)) return null;
+      }
       const { data, error } = await sb
         .from('standups')
         .update({ review_status: reviewStatus, cto_feedback: ctoFeedback })
@@ -403,53 +582,67 @@ export class DataService {
   }
 
   // ── Tasks ──
-  public static async getTasks(): Promise<TaskRecord[]> {
+  public static async getTasks(orgId?: string): Promise<TaskRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('tasks').select('*').order('created_at', { ascending: false }).limit(250);
-      if (!error && data) return data.map(mapTaskFromDb);
+      const rows = await fetchTableScoped(sb, 'tasks', 'created_at', 250, mapTaskFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.tasks;
+    return filterByOrg(store.tasks, orgId);
   }
 
   public static async upsertTask(task: TaskRecord): Promise<void> {
-    cacheTaskRepo(task.taskId, task.repo);
-    const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
-    if (idx >= 0) store.tasks[idx] = task;
+    const scopedTask: TaskRecord = { ...task, orgId: normalizeOrgId(task.orgId) || '' };
+    rememberRecordOrg('tasks', scopedTask.taskId, scopedTask.orgId);
+    cacheTaskRepo(scopedTask.taskId, scopedTask.repo);
+
+    const idx = store.tasks.findIndex((t) => t.taskId === scopedTask.taskId);
+    if (idx >= 0) store.tasks[idx] = scopedTask;
     else {
-      store.tasks.unshift(task);
+      store.tasks.unshift(scopedTask);
       if (store.tasks.length > 500) store.tasks.length = 500;
     }
 
     const sb = getSupabaseClient();
     if (sb) {
-      const ok = await execDbWrite('upsert-task', sb.from('tasks').upsert(mapTaskToDb(task, true)));
-      if (!ok) {
-        await execDbWrite('upsert-task-legacy', sb.from('tasks').upsert(mapTaskToDb(task, false)));
-      }
+      await upsertRowCompat(sb, 'tasks', 'upsert-task', mapTaskToDb(scopedTask, true), mapTaskToDb(scopedTask, false));
     }
   }
 
   public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<void> {
-    for (const task of tasks) {
-      cacheTaskRepo(task.taskId, task.repo);
-      const idx = store.tasks.findIndex((t) => t.taskId === task.taskId);
-      if (idx >= 0) store.tasks[idx] = task;
-      else store.tasks.unshift(task);
-    }
+    const scopedTasks = tasks.map((task) => {
+      const cleanOrg = normalizeOrgId(task.orgId) || '';
+      const scopedTask: TaskRecord = { ...task, orgId: cleanOrg };
+      rememberRecordOrg('tasks', scopedTask.taskId, cleanOrg);
+      cacheTaskRepo(scopedTask.taskId, scopedTask.repo);
+      const idx = store.tasks.findIndex((t) => t.taskId === scopedTask.taskId);
+      if (idx >= 0) store.tasks[idx] = scopedTask;
+      else store.tasks.unshift(scopedTask);
+      return scopedTask;
+    });
     if (store.tasks.length > 500) store.tasks.length = 500;
     const sb = getSupabaseClient();
     if (sb) {
-      const ok = await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, true))));
+      const ok = await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(scopedTasks.map((t) => mapTaskToDb(t, true))));
       if (!ok) {
-        await execDbWrite('upsert-tasks-batch-legacy', sb.from('tasks').upsert(tasks.map((t) => mapTaskToDb(t, false))));
+        const okLegacy = await execDbWrite(
+          'upsert-tasks-batch-compat',
+          sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, true))))
+        );
+        if (!okLegacy) {
+          await execDbWrite(
+            'upsert-tasks-batch-legacy',
+            sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, false))))
+          );
+        }
       }
     }
   }
 
   public static async updateTaskStatus(
     taskId: string,
-    status: TaskRecord['status']
+    status: TaskRecord['status'],
+    orgId?: string
   ): Promise<{ task?: TaskRecord; xpAwarded?: number; assigneeName?: string }> {
     return withTaskXpLock(async () => {
       const sb = getSupabaseClient();
@@ -461,7 +654,7 @@ export class DataService {
       if (!task) {
         task = store.tasks.find((t) => t.taskId === taskId);
       }
-      if (!task) return {};
+      if (!task || !matchesOrgScope(task.orgId, orgId)) return {};
 
       const prevStatus = task.status;
       task.status = status;
@@ -479,7 +672,7 @@ export class DataService {
       else if (status !== 'Done' && prevStatus === 'Done') xpDiff = -task.xpBounty;
 
       if (xpDiff !== 0) {
-        const team = await this.getTeam();
+        const team = await this.getTeam(task.orgId || orgId);
         const assigneeEmail = (task.assigneeEmail || '').toLowerCase();
         const assigneeName = (task.assignee || '').toLowerCase();
         const member = team.find(
@@ -496,7 +689,9 @@ export class DataService {
           member.tasksCompleted = nextCompleted;
           member.level = nextLevel;
 
-          const memIdx = store.team.findIndex((m) => m.email.toLowerCase() === member.email.toLowerCase());
+          const memIdx = store.team.findIndex(
+            (m) => m.email.toLowerCase() === member.email.toLowerCase() && (m.orgId || '') === (member.orgId || '')
+          );
           if (memIdx >= 0) {
             store.team[memIdx].totalXp = nextXp;
             store.team[memIdx].tasksCompleted = nextCompleted;
@@ -528,50 +723,166 @@ export class DataService {
   }
 
   // ── Team ──
-  public static async getTeam() {
+  public static async getTeam(orgId?: string) {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('team_members').select('*').order('total_xp', { ascending: false }).limit(250);
-      if (!error && data) return data.map(mapTeamFromDb);
+      const rows = await fetchTableScoped(sb, 'team_members', 'total_xp', 250, mapTeamFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.team;
+    return filterByOrg(store.team, orgId);
   }
 
   public static async upsertTeamMember(member: (typeof store.team)[number]): Promise<void> {
-    const idx = store.team.findIndex((m) => m.email.toLowerCase() === member.email.toLowerCase());
-    if (idx >= 0) store.team[idx] = { ...store.team[idx], ...member };
-    else store.team.push(member);
+    const cleanOrg = normalizeOrgId(member.orgId) || '';
+    const scopedMember = { ...member, orgId: cleanOrg };
+    rememberRecordOrg('team_members', scopedMember.email, cleanOrg);
+
+    const idx = store.team.findIndex(
+      (m) => m.email.toLowerCase() === scopedMember.email.toLowerCase() && (m.orgId || '') === cleanOrg
+    );
+    if (idx >= 0) store.team[idx] = { ...store.team[idx], ...scopedMember };
+    else store.team.push(scopedMember);
 
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-team-member', sb.from('team_members').upsert(mapTeamToDb(member)));
+    if (sb) await upsertRowCompat(sb, 'team_members', 'upsert-team-member', mapTeamToDb(scopedMember));
+  }
+
+  public static async updateTeamMemberRole(
+    email: string,
+    role: string,
+    orgId?: string,
+    title?: string,
+    department?: string
+  ): Promise<TeamMemberRecord | null> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    const team = await this.getTeam(cleanOrg || undefined);
+    const existing = team.find((m) => m.email.toLowerCase() === cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return null;
+
+    const updated: TeamMemberRecord = {
+      ...existing,
+      orgId: existing.orgId || cleanOrg,
+      role: String(role).toUpperCase(),
+      title: typeof title === 'string' && title.trim() ? title.trim() : String(role).replace('_', ' '),
+      department: typeof department === 'string' && department.trim() ? department.trim() : existing.department,
+    };
+    await this.upsertTeamMember(updated);
+    return updated;
+  }
+
+  public static async removeTeamMember(email: string, orgId?: string): Promise<boolean> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    if (!cleanEmail) return false;
+
+    const team = await this.getTeam(cleanOrg || undefined);
+    const existing = team.find((m) => m.email.toLowerCase() === cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return false;
+
+    store.team = store.team.filter(
+      (m) => !(m.email.toLowerCase() === cleanEmail && (!cleanOrg || (m.orgId || '') === cleanOrg))
+    );
+    recordOrgCache.delete(`team_members:${cleanEmail}`);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      const delQuery = cleanOrg
+        ? sb.from('team_members').delete().ilike('email', cleanEmail).eq('org_id', cleanOrg)
+        : sb.from('team_members').delete().ilike('email', cleanEmail);
+      const ok = await execDbWrite('delete-team-member', delQuery);
+      if (!ok && cleanOrg) {
+        await execDbWrite('delete-team-member-compat', sb.from('team_members').delete().ilike('email', cleanEmail));
+      }
+    }
+    return true;
+  }
+
+  // ── Workspace Users (IAM / Enterprise RBAC) ──
+  public static async getWorkspaceUsers(orgId?: string): Promise<WorkspaceUserRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const rows = await fetchTableScoped(sb, 'workspace_users', 'invited_at', 300, mapWorkspaceUserFromDb, orgId);
+      if (rows) return rows;
+    }
+    return filterByOrg(store.workspaceUsers, orgId);
+  }
+
+  public static async getWorkspaceUserByEmail(email: string): Promise<WorkspaceUserRecord | null> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).maybeSingle();
+      if (!error && data) return mapWorkspaceUserFromDb(data);
+    }
+    return store.workspaceUsers.find((u) => u.email.toLowerCase() === cleanEmail) || null;
+  }
+
+  public static async upsertWorkspaceUser(user: WorkspaceUserRecord): Promise<void> {
+    const cleanOrg = normalizeOrgId(user.orgId) || '';
+    const cleanEmail = user.email.trim().toLowerCase();
+    const scopedUser: WorkspaceUserRecord = { ...user, email: cleanEmail, orgId: cleanOrg };
+    rememberRecordOrg('workspace_users', cleanEmail, cleanOrg);
+
+    const idx = store.workspaceUsers.findIndex((u) => u.email.toLowerCase() === cleanEmail);
+    if (idx >= 0) store.workspaceUsers[idx] = scopedUser;
+    else store.workspaceUsers.unshift(scopedUser);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      await execDbWrite('upsert-workspace-user', sb.from('workspace_users').upsert(mapWorkspaceUserToDb(scopedUser)));
+    }
+  }
+
+  public static async removeWorkspaceUser(email: string, orgId?: string): Promise<boolean> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    if (!cleanEmail) return false;
+
+    const existing = await this.getWorkspaceUserByEmail(cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return false;
+
+    store.workspaceUsers = store.workspaceUsers.filter((u) => u.email.toLowerCase() !== cleanEmail);
+    recordOrgCache.delete(`workspace_users:${cleanEmail}`);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      const q = cleanOrg
+        ? sb.from('workspace_users').delete().ilike('email', cleanEmail).eq('org_id', cleanOrg)
+        : sb.from('workspace_users').delete().ilike('email', cleanEmail);
+      await execDbWrite('delete-workspace-user', q);
+    }
+    return true;
   }
 
   // ── Leaves ──
-  public static async getLeaves(): Promise<LeaveRecord[]> {
+  public static async getLeaves(orgId?: string): Promise<LeaveRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('leaves').select('*').order('submitted_at', { ascending: false }).limit(250);
-      if (!error && data) return data.map(mapLeaveFromDb);
+      const rows = await fetchTableScoped(sb, 'leaves', 'submitted_at', 250, mapLeaveFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.leaves;
+    return filterByOrg(store.leaves, orgId);
   }
 
   public static async createLeave(leave: LeaveRecord): Promise<void> {
-    store.leaves.unshift(leave);
+    const scopedLeave: LeaveRecord = { ...leave, orgId: normalizeOrgId(leave.orgId) || '' };
+    rememberRecordOrg('leaves', scopedLeave.leaveId, scopedLeave.orgId);
+
+    store.leaves.unshift(scopedLeave);
     if (store.leaves.length > 300) store.leaves.length = 300;
     const sb = getSupabaseClient();
     if (sb) {
-      const { error } = await sb.from('leaves').upsert(mapLeaveToDb(leave, true));
-      if (error) {
-        await execDbWrite('upsert-leave-compat', sb.from('leaves').upsert(mapLeaveToDb(leave, false)));
-      }
+      await upsertRowCompat(sb, 'leaves', 'upsert-leave', mapLeaveToDb(scopedLeave, true), mapLeaveToDb(scopedLeave, false));
     }
   }
 
   public static async updateLeaveStatus(
     leaveId: string,
     status: LeaveRecord['status'],
-    approverEmail?: string
+    approverEmail?: string,
+    orgId?: string
   ): Promise<LeaveRecord | null> {
     const sb = getSupabaseClient();
     let item: LeaveRecord | undefined;
@@ -580,7 +891,7 @@ export class DataService {
       if (!error && data) item = mapLeaveFromDb(data);
     }
     if (!item) item = store.leaves.find((l) => l.leaveId === leaveId);
-    if (!item) return null;
+    if (!item || !matchesOrgScope(item.orgId, orgId)) return null;
 
     item.status = status;
     if (status === 'Approved') {
@@ -592,29 +903,32 @@ export class DataService {
     const memIdx = store.leaves.findIndex((l) => l.leaveId === leaveId);
     if (memIdx >= 0) store.leaves[memIdx] = item;
 
-    if (sb) await execDbWrite('update-leave-status', sb.from('leaves').upsert(mapLeaveToDb(item)));
+    if (sb) await upsertRowCompat(sb, 'leaves', 'update-leave-status', mapLeaveToDb(item, true), mapLeaveToDb(item, false));
     return item;
   }
 
   // ── Meetings ──
-  public static async getMeetings(): Promise<MeetingRecord[]> {
+  public static async getMeetings(orgId?: string): Promise<MeetingRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('meetings').select('*').order('scheduled_at', { ascending: false }).limit(250);
-      if (!error && data) return data.map(mapMeetingFromDb);
+      const rows = await fetchTableScoped(sb, 'meetings', 'scheduled_at', 250, mapMeetingFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.meetings;
+    return filterByOrg(store.meetings, orgId);
   }
 
   public static async createMeeting(meeting: MeetingRecord): Promise<void> {
-    const idx = store.meetings.findIndex((m) => m.meetingId === meeting.meetingId);
-    if (idx >= 0) store.meetings[idx] = meeting;
+    const scopedMeeting: MeetingRecord = { ...meeting, orgId: normalizeOrgId(meeting.orgId) || '' };
+    rememberRecordOrg('meetings', scopedMeeting.meetingId, scopedMeeting.orgId);
+
+    const idx = store.meetings.findIndex((m) => m.meetingId === scopedMeeting.meetingId);
+    if (idx >= 0) store.meetings[idx] = scopedMeeting;
     else {
-      store.meetings.unshift(meeting);
+      store.meetings.unshift(scopedMeeting);
       if (store.meetings.length > 300) store.meetings.length = 300;
     }
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-meeting', sb.from('meetings').upsert(mapMeetingToDb(meeting)));
+    if (sb) await upsertRowCompat(sb, 'meetings', 'upsert-meeting', mapMeetingToDb(scopedMeeting));
   }
 
   public static async updateMeeting(meeting: MeetingRecord): Promise<void> {
@@ -622,26 +936,30 @@ export class DataService {
   }
 
   // ── Applicants ──
-  public static async getApplicants(): Promise<ApplicantRecord[]> {
+  public static async getApplicants(orgId?: string): Promise<ApplicantRecord[]> {
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('applicants').select('*').order('timestamp', { ascending: false }).limit(250);
-      if (!error && data) return data.map(mapApplicantFromDb);
+      const rows = await fetchTableScoped(sb, 'applicants', 'timestamp', 250, mapApplicantFromDb, orgId);
+      if (rows) return rows;
     }
-    return store.applicants;
+    return filterByOrg(store.applicants, orgId);
   }
 
   public static async createApplicant(appItem: ApplicantRecord): Promise<void> {
-    store.applicants.unshift(appItem);
+    const scopedApp: ApplicantRecord = { ...appItem, orgId: normalizeOrgId(appItem.orgId) || '' };
+    rememberRecordOrg('applicants', scopedApp.appId, scopedApp.orgId);
+
+    store.applicants.unshift(scopedApp);
     if (store.applicants.length > 300) store.applicants.length = 300;
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-applicant', sb.from('applicants').upsert(mapApplicantToDb(appItem)));
+    if (sb) await upsertRowCompat(sb, 'applicants', 'upsert-applicant', mapApplicantToDb(scopedApp));
   }
 
   public static async decideApplicant(
     appId: string,
     decision: ApplicantRecord['decision'],
-    feedback: string
+    feedback: string,
+    orgId?: string
   ): Promise<ApplicantRecord | null> {
     const sb = getSupabaseClient();
     let target: ApplicantRecord | undefined;
@@ -650,7 +968,7 @@ export class DataService {
       if (!error && data) target = mapApplicantFromDb(data);
     }
     if (!target) target = store.applicants.find((a) => a.appId === appId);
-    if (!target) return null;
+    if (!target || !matchesOrgScope(target.orgId, orgId)) return null;
 
     target.decision = decision;
     target.feedback = feedback || '';
@@ -658,7 +976,7 @@ export class DataService {
     const memIdx = store.applicants.findIndex((a) => a.appId === appId);
     if (memIdx >= 0) store.applicants[memIdx] = target;
 
-    if (sb) await execDbWrite('decide-applicant', sb.from('applicants').upsert(mapApplicantToDb(target)));
+    if (sb) await upsertRowCompat(sb, 'applicants', 'decide-applicant', mapApplicantToDb(target));
     return target;
   }
 
@@ -673,9 +991,14 @@ export class DataService {
   }
 
   public static async createOrg(org: OrganizationRecord): Promise<void> {
-    store.orgs.unshift(org);
+    const normalizedOrg: OrganizationRecord = {
+      ...org,
+      parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
+      rootAdminEmail: org.rootAdminEmail || '',
+    };
+    store.orgs.unshift(normalizedOrg);
     const sb = getSupabaseClient();
-    if (sb) await execDbWrite('upsert-org', sb.from('organizations').upsert(mapOrgToDb(org)));
+    if (sb) await upsertRowCompat(sb, 'organizations', 'upsert-org', mapOrgToDb(normalizedOrg));
   }
 
   public static async updateOrg(
@@ -700,7 +1023,7 @@ export class DataService {
     const memIdx = store.orgs.findIndex((o) => o.id === orgId);
     if (memIdx >= 0) store.orgs[memIdx] = target;
 
-    if (sb) await execDbWrite('update-org', sb.from('organizations').upsert(mapOrgToDb(target)));
+    if (sb) await upsertRowCompat(sb, 'organizations', 'update-org', mapOrgToDb(target));
     return target;
   }
 

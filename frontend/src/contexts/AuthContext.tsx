@@ -2,7 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { Session } from '@supabase/supabase-js';
 import type { FunctionalRole, User, UserRole, WorkspaceSummary } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { ApiService } from '../services/api';
+import { ApiService, TenantOrgItem } from '../services/api';
+
+export const GOVERNING_ORG_ID = 'questo-global-platform';
+const ACTIVE_TENANT_STORAGE_KEY = 'questo_active_tenant_org';
 
 export interface DevAccount {
   id: string;
@@ -18,12 +21,35 @@ export interface DevAccount {
   avatarColor: string;
 }
 
-// All pre-seeded demo CTO / member accounts removed so real users onboard via Workspaces & Invite Codes.
-export const DEV_ACCOUNTS: DevAccount[] = [];
+export const DEV_ACCOUNTS: DevAccount[] = [
+  {
+    id: 'dev-superadmin',
+    email: 'admin@questo.app',
+    password: 'demo',
+    name: 'Vikram Singhania',
+    role: 'SUPER_ADMIN',
+    roleTitle: 'Governing Organization Root Admin',
+    category: 'Platform Admin',
+    companyId: GOVERNING_ORG_ID,
+    companyName: 'Questo Global HQ',
+    description: 'Governing Organization control plane: provision tenant orgs, enforce plans/limits & assume tenant workspaces',
+    avatarColor: 'from-rose-500 to-amber-600',
+  },
+];
 
 interface AuthContextType {
   user: User | null;
-  workspace: WorkspaceSummary | null;
+  baseUser: User | null;
+  activeTenantOrg: TenantOrgItem | null;
+  isGoverningMode: boolean;
+  assumedRole: UserRole | null;
+  setAssumedRole: (role: UserRole | null) => void;
+  enterTenantOrg: (org: TenantOrgItem) => void;
+  exitToGoverningOrg: () => void;
+  completePasswordRotation: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; message?: string }>;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
@@ -111,39 +137,68 @@ async function loadCompanyUser(session: Session): Promise<User> {
   };
 }
 
-const SESSION_USER_KEY = 'questo_session_user';
-const SESSION_WORKSPACE_KEY = 'questo_workspace';
+const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
+const AUTH_TOKEN_STORAGE_KEY = 'questo_auth_token';
+const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
+
+function readValidStoredDemoUser(): User | null {
+  if (typeof window === 'undefined') return null;
+  const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
+  if (!saved) return null;
+  try {
+    const parsed = JSON.parse(saved) as User;
+    if (parsed?.id?.startsWith('dev-') && !DEV_ACCOUNTS.some((a) => a.id === parsed.id)) {
+      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+    return null;
+  }
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
+    const parsed = readValidStoredDemoUser();
+    const savedToken = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
+    if (savedToken) ApiService.setAuthContext({ token: savedToken });
+    if (parsed) {
+      ApiService.setAuthContext({ role: parsed.role, email: parsed.email });
+      if (parsed.role !== 'SUPER_ADMIN') {
+        ApiService.setActiveOrgId(parsed.companyId);
+      }
+    }
+    return parsed;
+  });
+  const [activeTenantOrg, setActiveTenantOrg] = useState<TenantOrgItem | null>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(SESSION_USER_KEY);
-      if (saved) {
+      const savedOrg = localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+      if (savedOrg) {
         try {
-          return JSON.parse(saved);
+          const parsedOrg = JSON.parse(savedOrg) as TenantOrgItem;
+          if (parsedOrg?.id && parsedOrg.id !== GOVERNING_ORG_ID) {
+            ApiService.setActiveOrgId(parsedOrg.id);
+            return parsedOrg;
+          }
         } catch {
-          localStorage.removeItem(SESSION_USER_KEY);
+          localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         }
       }
       localStorage.removeItem('questo_demo_user');
     }
     return null;
   });
-
-  const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(() => {
+  const [assumedRole, setAssumedRoleState] = useState<UserRole | null>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(SESSION_WORKSPACE_KEY);
-      if (saved) {
-        try {
-          return JSON.parse(saved);
-        } catch {
-          localStorage.removeItem(SESSION_WORKSPACE_KEY);
-        }
-      }
+      const savedRole = localStorage.getItem(ASSUMED_ROLE_STORAGE_KEY) as UserRole | null;
+      return savedRole || null;
     }
     return null;
   });
-
   const [isLoading, setIsLoading] = useState(true);
 
   const persistSession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null) => {
@@ -178,18 +233,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syncSession = async (session: Session | null) => {
       if (!active) return;
 
-      const savedUser = typeof window !== 'undefined' ? localStorage.getItem(SESSION_USER_KEY) : null;
-      if (savedUser) {
-        try {
-          const parsed = JSON.parse(savedUser) as User;
-          if (active) {
-            setUser(parsed);
-            setIsLoading(false);
-          }
-          return;
-        } catch {
-          localStorage.removeItem(SESSION_USER_KEY);
+      // First check if a valid dev session exists in localStorage
+      const parsed = readValidStoredDemoUser();
+      if (parsed) {
+        if (active) {
+          setUser(parsed);
+          setIsLoading(false);
         }
+        return;
       }
 
       if (!session) {
@@ -202,7 +253,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const companyUser = await loadCompanyUser(session);
-        if (active) setUser(companyUser);
+        if (active) {
+          if (companyUser.role !== 'SUPER_ADMIN') {
+            ApiService.setActiveOrgId(companyUser.companyId);
+            setActiveTenantOrg(null);
+          }
+          setUser(companyUser);
+        }
       } catch {
         if (active) setUser(null);
       } finally {
@@ -211,6 +268,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (!isSupabaseConfigured) {
+      // Demo mode only
+      const parsed = readValidStoredDemoUser();
+      if (parsed) setUser(parsed);
       setIsLoading(false);
       return () => {
         active = false;
@@ -220,8 +280,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     supabase.auth.getSession().then(({ data }) => syncSession(data.session));
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      const savedUser = typeof window !== 'undefined' ? localStorage.getItem(SESSION_USER_KEY) : null;
-      if (savedUser) {
+      // If valid dev user is saved, keep dev user active unless explicit sign out
+      if (readValidStoredDemoUser()) {
         setIsLoading(false);
         return;
       }
@@ -260,24 +320,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginAsDevUser = useCallback(async (account: DevAccount) => {
     const devUser = makeUserFromDevAccount(account);
-    persistSession(devUser, null);
-    return { success: true, message: `Signed in as ${account.name}.` };
-  }, [persistSession]);
-
-  const createWorkspace = useCallback(async (params: {
-    name: string;
-    email: string;
-    password: string;
-    workspaceName: string;
-    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
-  }) => {
-    try {
-      const { user: nextUser, workspace: nextWs } = await ApiService.createWorkspace(params);
-      persistSession(nextUser, nextWs);
-      recordAuthAudit(nextUser, 'WORKSPACE_CREATED', 'workspace-signup');
-      return { success: true, message: `Created workspace "${nextWs.name}".` };
-    } catch (err) {
-      return { success: false, message: err instanceof Error ? err.message : 'Unable to create workspace.' };
+    if (devUser.role === 'SUPER_ADMIN') {
+      setActiveTenantOrg(null);
+      ApiService.setActiveOrgId('');
+      if (typeof window !== 'undefined') {
+        try { localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY); } catch {}
+      }
+    } else {
+      ApiService.setActiveOrgId(devUser.companyId);
+    }
+    setUser(devUser);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
+        sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
+      } catch {}
     }
   }, [persistSession]);
 
@@ -316,24 +373,114 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, persistSession]);
 
+  const enterTenantOrg = useCallback((org: TenantOrgItem) => {
+    if (!user || user.role !== 'SUPER_ADMIN' || !org?.id) return;
+    ApiService.setActiveOrgId(org.id);
+    setActiveTenantOrg(org);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(org));
+      } catch {}
+    }
+    void ApiService.recordSecurityEvent({
+      category: 'AUTH',
+      action: 'TENANT_WORKSPACE_ENTERED',
+      severity: 'INFO',
+      actorEmail: user.email,
+      actorName: user.name,
+      actorRole: user.role,
+      companyId: org.id,
+      method: 'org-switch',
+      metadata: { orgName: org.name, orgSlug: org.slug, plan: org.plan },
+    });
+  }, [user]);
+
+  const setAssumedRole = useCallback((nextRole: UserRole | null) => {
+    if (!user || user.role !== 'SUPER_ADMIN') return;
+    const normalized = nextRole === 'SUPER_ADMIN' ? null : nextRole;
+    setAssumedRoleState(normalized);
+    if (typeof window !== 'undefined') {
+      try {
+        if (normalized) localStorage.setItem(ASSUMED_ROLE_STORAGE_KEY, normalized);
+        else localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      } catch {}
+    }
+  }, [user]);
+
+  const exitToGoverningOrg = useCallback(() => {
+    const prevOrg = activeTenantOrg;
+    ApiService.setActiveOrgId('');
+    setActiveTenantOrg(null);
+    setAssumedRoleState(null);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      } catch {}
+    }
+    if (user && prevOrg) {
+      void ApiService.recordSecurityEvent({
+        category: 'AUTH',
+        action: 'RETURNED_TO_GOVERNING_ORG',
+        severity: 'INFO',
+        actorEmail: user.email,
+        actorName: user.name,
+        actorRole: user.role,
+        companyId: GOVERNING_ORG_ID,
+        method: 'org-switch',
+        metadata: { exitedOrgId: prevOrg.id, exitedOrgName: prevOrg.name },
+      });
+    }
+  }, [user, activeTenantOrg]);
+
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
-    try {
-      const { user: loggedUser, workspace: ws } = await ApiService.loginWorkspaceAccount({
-        email: trimmedEmail,
-        password,
+    // ── DEV FAST-LOGIN CHECK (Governing Root Super Admin) ──────────────────
+    const match = DEV_ACCOUNTS.find(
+      (a) => a.email.toLowerCase() === trimmedEmail
+    );
+    if (match && (import.meta.env.DEV || !isSupabaseConfigured) && password === match.password) {
+      return loginAsDevUser(match);
+    }
+
+    // ── ENTERPRISE WORKSPACE CREDENTIAL LOGIN (/api/auth/login) ─────────────
+    const workspaceLogin = await ApiService.loginWithWorkspaceCredentials(trimmedEmail, password);
+    if (workspaceLogin.ok && workspaceLogin.user) {
+      const loggedUser = workspaceLogin.user;
+      setActiveTenantOrg(null);
+      setAssumedRoleState(null);
+      ApiService.setActiveOrgId(loggedUser.role === 'SUPER_ADMIN' ? '' : loggedUser.companyId);
+      ApiService.setAuthContext({
+        token: workspaceLogin.token || '',
+        role: loggedUser.role,
+        email: loggedUser.email,
       });
-      persistSession(loggedUser, ws);
-      recordAuthAudit(loggedUser, 'USER_LOGIN', 'workspace-password');
-      return { success: true, message: 'Signed in successfully.' };
-    } catch (workspaceErr) {
-      if (!isSupabaseConfigured) {
-        return {
-          success: false,
-          message: workspaceErr instanceof Error ? workspaceErr.message : 'Invalid email or password.',
-        };
+      setUser(loggedUser);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+          localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+          localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(loggedUser));
+          if (workspaceLogin.token) {
+            localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, workspaceLogin.token);
+          }
+          sessionStorage.setItem(`questo_session_logged_${loggedUser.email}_${loggedUser.role}`, '1');
+        } catch {}
       }
+      return { success: true, message: 'Signed in successfully.' };
+    }
+
+    // Explicitly surface account suspension or invalid password for provisioned IAM users
+    if (workspaceLogin.status === 403 || workspaceLogin.status === 401) {
+      if (!isSupabaseConfigured || workspaceLogin.status === 403) {
+        return { success: false, message: workspaceLogin.message || 'Invalid workspace credentials.' };
+      }
+    }
+
+    // ── DEMO MODE (Supabase not configured) ─────────────────────────────────
+    if (!isSupabaseConfigured) {
+      return { success: false, message: workspaceLogin.message || 'Invalid credentials.' };
     }
 
     try {
@@ -341,11 +488,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: trimmedEmail,
         password,
       });
-      if (error || !data.session) return { success: false, message: error?.message || 'Invalid email or password.' };
+      if (error || !data.session) {
+        return { success: false, message: workspaceLogin.message || error?.message || 'Invalid email or password.' };
+      }
 
       try {
         const loaded = await loadCompanyUser(data.session);
-        persistSession(loaded, null);
+        if (loaded.role === 'SUPER_ADMIN') {
+          setActiveTenantOrg(null);
+          ApiService.setActiveOrgId('');
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+          }
+        } else {
+          setActiveTenantOrg(null);
+          ApiService.setActiveOrgId(loaded.companyId);
+        }
+        ApiService.setAuthContext({ role: loaded.role, email: loaded.email, token: '' });
+        setUser(loaded);
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+          localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+          sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
+        }
         recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
         return { success: true, message: 'Signed in successfully.' };
       } catch (provisioningError) {
@@ -358,34 +523,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       return {
         success: false,
-        message: 'Could not reach the authentication service.',
+        message: 'Could not reach the authentication service. Check your connection or credentials.',
       };
     }
   }, [persistSession]);
+
+  const completePasswordRotation = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!user?.email) return { ok: false, message: 'No active user session.' };
+      const res = await ApiService.changeWorkspacePassword({
+        email: user.email,
+        currentPassword,
+        newPassword,
+      });
+      if (!res.ok) return { ok: false, message: res.message || 'Unable to update password.' };
+      const updatedUser: User = { ...user, mustChangePassword: false };
+      setUser(updatedUser);
+      if (typeof window !== 'undefined') {
+        try {
+          const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
+          if (saved) {
+            localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(updatedUser));
+          }
+        } catch {}
+      }
+      return { ok: true };
+    },
+    [user]
+  );
 
   const logout = useCallback(async () => {
     if (user) {
       recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
     }
+    ApiService.setActiveOrgId('');
+    ApiService.setAuthContext({ token: '', role: '', email: '' });
+    setActiveTenantOrg(null);
+    setAssumedRoleState(null);
     if (typeof window !== 'undefined') {
-      const keysToClear = [
-        SESSION_USER_KEY,
-        SESSION_WORKSPACE_KEY,
-        'questo_demo_user',
-        'questo_eods',
-        'questo_applicants',
-        'questo_tasks',
-        'questo_leaves',
-        'questo_meetings',
-        'questo_team',
-        'questo_orgs',
-        'questo_notifications_v3',
-      ];
-      keysToClear.forEach((k) => {
-        try {
-          localStorage.removeItem(k);
-        } catch {}
-      });
+      try {
+        const toRemove: string[] = [
+          ACTIVE_TENANT_STORAGE_KEY,
+          ASSUMED_ROLE_STORAGE_KEY,
+          AUTH_TOKEN_STORAGE_KEY,
+          DEMO_USER_STORAGE_KEY,
+          'questo_notifications_v3',
+        ];
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (
+            k &&
+            (k.startsWith('questo_eods') ||
+              k.startsWith('questo_applicants') ||
+              k.startsWith('questo_tasks') ||
+              k.startsWith('questo_leaves') ||
+              k.startsWith('questo_meetings') ||
+              k.startsWith('questo_team') ||
+              k.startsWith('questo_orgs'))
+          ) {
+            toRemove.push(k);
+          }
+        }
+        toRemove.forEach((k) => {
+          try { localStorage.removeItem(k); } catch {}
+        });
+      } catch {}
     }
     if (isSupabaseConfigured) {
       try {
@@ -396,10 +598,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setWorkspace(null);
   }, [user]);
 
+  const effectiveUser = useMemo<User | null>(() => {
+    if (!user) return null;
+    if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
+      return {
+        ...user,
+        role: assumedRole || 'SUPER_ADMIN',
+        companyId: activeTenantOrg.id,
+        companyName: activeTenantOrg.name,
+      };
+    }
+    return user;
+  }, [user, activeTenantOrg, assumedRole]);
+
+  useEffect(() => {
+    ApiService.setAuthContext({
+      role: effectiveUser?.role || '',
+      email: effectiveUser?.email || '',
+    });
+  }, [effectiveUser?.role, effectiveUser?.email]);
+
+  const isGoverningMode = Boolean(user?.role === 'SUPER_ADMIN' && !activeTenantOrg);
+
   const contextValue = useMemo(
     () => ({
-      user,
-      workspace,
+      user: effectiveUser,
+      baseUser: user,
+      activeTenantOrg: user?.role === 'SUPER_ADMIN' ? activeTenantOrg : null,
+      isGoverningMode,
+      assumedRole: user?.role === 'SUPER_ADMIN' ? assumedRole : null,
+      setAssumedRole,
+      enterTenantOrg,
+      exitToGoverningOrg,
+      completePasswordRotation,
       isAuthenticated: !!user,
       isLoading,
       login,
@@ -412,7 +643,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [user, workspace, isLoading, login, createWorkspace, joinWorkspace, switchFunctionalRole, refreshWorkspace, loginAsDevUser, logout]
+    [effectiveUser, user, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, isLoading, login, loginAsDevUser, logout]
   );
 
   return (
