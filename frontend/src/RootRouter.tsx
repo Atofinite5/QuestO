@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
-import { UserRole } from './types';
+import { PERMISSIONS } from './lib/permissions';
+import { User, UserRole } from './types';
 import { LoadingScreen } from './components/ui/Loading';
 import { SecurityWatcher } from './components/SecurityWatcher';
 
@@ -21,6 +22,7 @@ const LeavesPage = lazy(() => import('./pages/app/LeavesPage').then((m) => ({ de
 const MeetingsPage = lazy(() => import('./pages/app/MeetingsPage').then((m) => ({ default: m.MeetingsPage })));
 const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const AppSettingsPage = lazy(() => import('./pages/app/AppSettingsPage').then((m) => ({ default: m.AppSettingsPage })));
+const UserManagementPage = lazy(() => import('./pages/app/UserManagementPage').then((m) => ({ default: m.UserManagementPage })));
 const PlatformAdminPage = lazy(() => import('./pages/app/PlatformAdminPage').then((m) => ({ default: m.PlatformAdminPage })));
 const AccessDenied = lazy(() => import('./pages/app/AccessDenied').then((m) => ({ default: m.AccessDenied })));
 
@@ -48,16 +50,19 @@ function RequireTenantWorkspace({ children }: { children: React.ReactNode }) {
 
 function RequireRole({ 
   allowedRoles, 
+  permissionCheck,
   featureTitle, 
   children 
 }: { 
   allowedRoles: UserRole[]; 
+  permissionCheck?: (u: User | null) => boolean;
   featureTitle: string; 
   children: React.ReactNode; 
 }) {
   const { user } = useAuth();
+  const allowed = user && (permissionCheck ? permissionCheck(user) : allowedRoles.includes(user.role));
 
-  if (!user || !allowedRoles.includes(user.role)) {
+  if (!allowed) {
     return (
       <AccessDenied 
         featureTitle={featureTitle} 
@@ -94,13 +99,14 @@ export const RootRouter: React.FC = () => {
         <Route path="roadmaps" element={<RequireTenantWorkspace><RoadmapsPage /></RequireTenantWorkspace>} />
         <Route path="team" element={<RequireTenantWorkspace><TeamPage /></RequireTenantWorkspace>} />
         
-        {/* Talent Pipeline — restricted to Leadership & Team Leads within a Tenant Org */}
+        {/* Talent Pipeline — restricted to Leadership, Team Leads & custom access_talent grants */}
         <Route 
           path="talent" 
           element={
             <RequireTenantWorkspace>
               <RequireRole 
                 allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
+                permissionCheck={(u) => PERMISSIONS.canAccessTalent(u)}
                 featureTitle="Talent & Candidate Evaluation Pipeline"
               >
                 <TalentPage />
@@ -117,6 +123,7 @@ export const RootRouter: React.FC = () => {
             <RequireTenantWorkspace>
               <RequireRole
                 allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']}
+                permissionCheck={(u) => PERMISSIONS.canViewTeamAnalytics(u)}
                 featureTitle="Organization Velocity & Analytics"
               >
                 <AnalyticsPage />
@@ -124,14 +131,29 @@ export const RootRouter: React.FC = () => {
             </RequireTenantWorkspace>
           }
         />
+
+        {/* User Management & Fine-Grained RBAC — restricted to Organizational Heads */}
+        <Route
+          path="users"
+          element={
+            <RequireRole
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']}
+              permissionCheck={(u) => PERMISSIONS.canManageUsers(u)}
+              featureTitle="Enterprise User Management & RBAC Access Control"
+            >
+              <UserManagementPage />
+            </RequireRole>
+          }
+        />
         
-        {/* Settings — restricted to Tenant Leadership (and Super Admin inside a Tenant Org) */}
+        {/* Settings — restricted to Organizational Heads & custom manage_settings grants */}
         <Route 
           path="settings" 
           element={
             <RequireTenantWorkspace>
               <RequireRole 
                 allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
+                permissionCheck={(u) => PERMISSIONS.canAccessSettings(u)}
                 featureTitle="System Infrastructure & Integration Settings"
               >
                 <AppSettingsPage />

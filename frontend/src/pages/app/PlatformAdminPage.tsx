@@ -179,10 +179,10 @@ export const PlatformAdminPage: React.FC = () => {
     }
   };
 
-  const handleOpenTenantWorkspace = (org: TenantOrgItem) => {
+  const handleOpenTenantWorkspace = (org: TenantOrgItem, targetPath = '/app') => {
     if (org.status === 'SUSPENDED') return;
     enterTenantOrg(org);
-    navigate('/app');
+    navigate(targetPath);
   };
 
   const handleUpdateOrg = async (
@@ -502,7 +502,16 @@ export const PlatformAdminPage: React.FC = () => {
                             <button
                               type="button"
                               disabled={org.status === 'SUSPENDED'}
-                              onClick={() => handleOpenTenantWorkspace(org)}
+                              onClick={() => handleOpenTenantWorkspace(org, '/app/users')}
+                              title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Manage users & permissions for ${org.name}`}
+                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <span>Users</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={org.status === 'SUSPENDED'}
+                              onClick={() => handleOpenTenantWorkspace(org, '/app')}
                               title={org.status === 'SUSPENDED' ? 'Reactivate org before opening workspace' : `Enter ${org.name} QuestO workspace`}
                               className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >

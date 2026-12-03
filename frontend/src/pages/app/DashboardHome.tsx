@@ -174,7 +174,7 @@ export const DashboardHome: React.FC = () => {
         ApiService.getTeam(),
         ApiService.getLeaves(),
         ApiService.getMeetings(),
-        PERMISSIONS.canAccessTalent(user?.role) ? ApiService.getApplicants() : Promise.resolve([]),
+        PERMISSIONS.canAccessTalent(user) ? ApiService.getApplicants() : Promise.resolve([]),
       ]);
       setEods(e);
       setTasks(t);
@@ -194,8 +194,8 @@ export const DashboardHome: React.FC = () => {
 
   const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER' || user?.role === 'TRIAL_CANDIDATE';
   const isStrictIntern = user?.role === 'INTERN' || user?.role === 'TRIAL_CANDIDATE';
-  const canResolve = PERMISSIONS.canResolveBlockers(user?.role) || user?.role === 'CEO';
-  const canApproveLeaves = PERMISSIONS.canApproveLeaves(user?.role);
+  const canResolve = PERMISSIONS.canResolveBlockers(user) || user?.role === 'CEO';
+  const canApproveLeaves = PERMISSIONS.canApproveLeaves(user);
 
   const handleAcknowledge = async (eodId: string) => {
     setIsAcknowledging(true);
@@ -776,7 +776,7 @@ export const DashboardHome: React.FC = () => {
                 { label: 'Standups', icon: <FileText className="w-3.5 h-3.5" />, path: '/app/standups' },
                 { label: 'Roadmaps', icon: <Layers className="w-3.5 h-3.5" />, path: '/app/roadmaps' },
                 { label: 'Calendar', icon: <Calendar className="w-3.5 h-3.5" />, path: '/app/meetings' },
-                PERMISSIONS.canAccessTalent(user?.role)
+                PERMISSIONS.canAccessTalent(user)
                   ? { label: 'Talent', icon: <Users className="w-3.5 h-3.5" />, path: '/app/talent' }
                   : { label: 'Time Off', icon: <CalendarCheck className="w-3.5 h-3.5" />, path: '/app/leaves' },
               ].map((q) => (

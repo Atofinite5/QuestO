@@ -8,6 +8,7 @@ import { DataService, GOVERNING_ORG_ID, resolveRequestOrgId } from './services/d
 import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
+import { usersRouter } from './routes/users.js';
 import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -1462,6 +1463,9 @@ app.use('/api/github', githubApiRouter);
 
 /* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
 app.use('/api/integrations', integrationsRouter);
+
+/* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
+app.use('/api', usersRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {

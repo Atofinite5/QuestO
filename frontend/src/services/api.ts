@@ -6,7 +6,46 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
-import type { TaskItem } from '../types';
+import type { PermissionKey, TaskItem, User, UserRole } from '../types';
+
+export interface WorkspaceUserItem {
+  email: string;
+  orgId: string;
+  name: string;
+  position: string;
+  department: string;
+  role: UserRole;
+  permissionGrants: PermissionKey[];
+  permissionRevokes: PermissionKey[];
+  effectivePermissions: PermissionKey[];
+  mustChangePassword: boolean;
+  status: 'Invited' | 'Active' | 'Suspended';
+  invitedBy: string;
+  invitedAt: string;
+  lastLoginAt: string;
+}
+
+export interface WorkspaceInvitePayload {
+  name: string;
+  email: string;
+  role: UserRole;
+  position: string;
+  department: string;
+  permissionGrants?: PermissionKey[];
+  permissionRevokes?: PermissionKey[];
+  customNote?: string;
+}
+
+export interface WorkspaceInviteResult {
+  ok: boolean;
+  status: string;
+  message?: string;
+  user?: WorkspaceUserItem;
+  temporaryPassword?: string;
+  emailSent: boolean;
+  from?: string;
+  emailError?: string;
+}
 
 export interface InternEodPayload {
   internName: string;
@@ -418,6 +457,9 @@ export class ApiService {
   public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
   public static readonly DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzfKfERN-CkVpQkVjJ6lTi8tsZPFULo9MnCz4b2N4gebAgbxsoostzHZ1ahlpkzGcPaQg/exec';
   private static activeOrgId = '';
+  private static authToken = '';
+  private static actorRole = '';
+  private static actorEmail = '';
 
   public static setActiveOrgId(orgId?: string | null): void {
     const clean = String(orgId || '').trim();
@@ -426,6 +468,12 @@ export class ApiService {
 
   public static getActiveOrgId(): string {
     return this.activeOrgId;
+  }
+
+  public static setAuthContext(ctx: { token?: string | null; role?: string | null; email?: string | null }): void {
+    if (ctx.token !== undefined) this.authToken = String(ctx.token || '').trim();
+    if (ctx.role !== undefined) this.actorRole = String(ctx.role || '').trim().toUpperCase();
+    if (ctx.email !== undefined) this.actorEmail = String(ctx.email || '').trim().toLowerCase();
   }
 
   private static scopedKey(key: string): string {
@@ -440,10 +488,46 @@ export class ApiService {
     if (this.activeOrgId) {
       base['X-Questo-Org-Id'] = this.activeOrgId;
     }
+    if (this.authToken) {
+      base.Authorization = `Bearer ${this.authToken}`;
+    }
+    if (this.actorRole) {
+      base['X-Questo-Role'] = this.actorRole;
+    }
+    if (this.actorEmail) {
+      base['X-Questo-Actor'] = this.actorEmail;
+    }
     if (extra && !Array.isArray(extra) && !(extra instanceof Headers)) {
       Object.assign(base, extra);
     }
     return base;
+  }
+
+  private static async requestJsonStrict<T = any>(
+    path: string,
+    init?: RequestInit
+  ): Promise<{ ok: boolean; status: number; data: T | null; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}${path}`, {
+        ...init,
+        headers: this.buildHeaders(init?.headers),
+        signal: init?.signal || AbortSignal.timeout(12000),
+      });
+      const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+      return {
+        ok: res.ok,
+        status: res.status,
+        data,
+        message: data?.message || (!res.ok ? `HTTP ${res.status}` : undefined),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        message: err instanceof Error ? err.message : 'Backend service unreachable',
+      };
+    }
   }
 
   private static async requestBackend<T = any>(path: string, init?: RequestInit): Promise<T | null> {
@@ -1112,6 +1196,155 @@ export class ApiService {
       return remote.team;
     }
     return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+  }
+
+  // ── Enterprise User Management & Auth (IAM / RBAC) ────────────────────────
+
+  public static async loginWithWorkspaceCredentials(
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; message?: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }
+    );
+    return {
+      ok: res.ok && Boolean(res.data?.user),
+      status: res.status,
+      token: res.data?.token,
+      user: res.data?.user,
+      message: res.message,
+    };
+  }
+
+  public static async changeWorkspacePassword(payload: {
+    email: string;
+    currentPassword?: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; message?: string; user?: WorkspaceUserItem }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      '/api/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return { ok: res.ok, message: res.message, user: res.data?.user };
+  }
+
+  public static async getWorkspaceUsers(): Promise<{
+    ok: boolean;
+    users: WorkspaceUserItem[];
+    auditEvents: PlatformAuditEvent[];
+    message?: string;
+  }> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      users?: WorkspaceUserItem[];
+      auditEvents?: PlatformAuditEvent[];
+      message?: string;
+    }>('/api/users');
+    return {
+      ok: res.ok,
+      users: Array.isArray(res.data?.users) ? res.data.users : [],
+      auditEvents: Array.isArray(res.data?.auditEvents) ? res.data.auditEvents : [],
+      message: res.message,
+    };
+  }
+
+  public static async inviteWorkspaceUser(payload: WorkspaceInvitePayload): Promise<WorkspaceInviteResult> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      user?: WorkspaceUserItem;
+      temporaryPassword?: string;
+      emailSent?: boolean;
+      from?: string;
+      emailError?: string;
+      message?: string;
+    }>('/api/users/invite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      ok: res.ok,
+      status: res.data?.status || (res.ok ? 'success' : 'error'),
+      message: res.message,
+      user: res.data?.user,
+      temporaryPassword: res.data?.temporaryPassword,
+      emailSent: Boolean(res.data?.emailSent),
+      from: res.data?.from,
+      emailError: res.data?.emailError,
+    };
+  }
+
+  public static async updateWorkspaceUserPermissions(
+    email: string,
+    payload: {
+      role?: UserRole;
+      position?: string;
+      department?: string;
+      permissionGrants?: PermissionKey[];
+      permissionRevokes?: PermissionKey[];
+    }
+  ): Promise<{ ok: boolean; user?: WorkspaceUserItem; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}/permissions`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    return { ok: res.ok, user: res.data?.user, message: res.message };
+  }
+
+  public static async updateWorkspaceUserStatus(
+    email: string,
+    status: 'Active' | 'Suspended'
+  ): Promise<{ ok: boolean; user?: WorkspaceUserItem; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; user?: WorkspaceUserItem; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    );
+    return { ok: res.ok, user: res.data?.user, message: res.message };
+  }
+
+  public static async resetWorkspaceUserCredentials(email: string): Promise<WorkspaceInviteResult> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      user?: WorkspaceUserItem;
+      temporaryPassword?: string;
+      emailSent?: boolean;
+      from?: string;
+      emailError?: string;
+      message?: string;
+    }>(`/api/users/${encodeURIComponent(email)}/reset-credentials`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return {
+      ok: res.ok,
+      status: res.data?.status || (res.ok ? 'success' : 'error'),
+      message: res.message,
+      user: res.data?.user,
+      temporaryPassword: res.data?.temporaryPassword,
+      emailSent: Boolean(res.data?.emailSent),
+      from: res.data?.from,
+      emailError: res.data?.emailError,
+    };
+  }
+
+  public static async removeWorkspaceUser(email: string): Promise<{ ok: boolean; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; message?: string }>(
+      `/api/users/${encodeURIComponent(email)}`,
+      { method: 'DELETE' }
+    );
+    return { ok: res.ok, message: res.message };
   }
 
   // ── Platform Organizations ────────────────────────────────────────────────

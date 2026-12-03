@@ -287,7 +287,7 @@ export const LoginPage: React.FC = () => {
                       <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
                         Password
                       </label>
-                      <span className="text-[10px] text-zinc-400">Use any password or 'demo'</span>
+                      <span className="text-[10px] text-zinc-400">Use emailed temporary or personal password</span>
                     </div>
                     <input
                       type="password"

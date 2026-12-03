@@ -13,7 +13,7 @@ import {
   LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
   PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
   Server, CheckCircle2, BellRing, ChevronsUpDown,
-  Loader2, Copy, RotateCcw, Play, ArrowRight
+  Loader2, Copy, RotateCcw, Play, ArrowRight, ShieldCheck, Lock, KeyRound
 } from 'lucide-react';
 import { useAuth, DevAccount } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -37,7 +37,7 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, baseUser, logout, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg } = useAuth();
+  const { user, baseUser, logout, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
@@ -48,6 +48,11 @@ export const DashboardLayout: React.FC = () => {
   const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
   const [tenantOrgs, setTenantOrgs] = useState<TenantOrgItem[]>([]);
   const [tenantOrgsLoading, setTenantOrgsLoading] = useState(false);
+  const [rotationCurrentPw, setRotationCurrentPw] = useState('');
+  const [rotationNewPw, setRotationNewPw] = useState('');
+  const [rotationConfirmPw, setRotationConfirmPw] = useState('');
+  const [rotationError, setRotationError] = useState('');
+  const [rotatingPw, setRotatingPw] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -198,27 +203,51 @@ export const DashboardLayout: React.FC = () => {
     navigate('/app/platform', { replace: true });
   };
 
-  const role = user?.role;
+  const handleRotatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRotationError('');
+    if (rotationNewPw !== rotationConfirmPw) {
+      setRotationError('New password and confirmation do not match.');
+      return;
+    }
+    setRotatingPw(true);
+    try {
+      const res = await completePasswordRotation(rotationCurrentPw, rotationNewPw);
+      if (!res.ok) {
+        setRotationError(res.message || 'Unable to rotate password.');
+        return;
+      }
+      setRotationCurrentPw('');
+      setRotationNewPw('');
+      setRotationConfirmPw('');
+    } finally {
+      setRotatingPw(false);
+    }
+  };
 
   // Build AWS-style Governing Org vs Tenant Organization sidebar navigation
   const sections: SidebarSection[] = [];
 
-  if (isGoverningMode && PERMISSIONS.canAccessPlatformControlPlane(role)) {
-    // Governing Organization Control Plane (Root Org) — strictly governance, no tenant operational clutter
+  if (isGoverningMode && PERMISSIONS.canAccessPlatformControlPlane(user)) {
+    // Governing Organization Control Plane (Root Org)
     sections.push({
       title: 'GOVERNING ORGANIZATION',
       links: [
         { label: 'Organizations & Limits', path: '/app/platform', icon: <Server className="w-4 h-4 text-rose-500" /> },
+        { label: 'User Management', path: '/app/users', icon: <ShieldCheck className="w-4 h-4 text-indigo-500" /> },
       ],
     });
   } else {
     // Tenant Organization Workspace (standard QuestO interface)
+    const commandLinks: SidebarLink[] = [
+      { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
+    ];
+    if (PERMISSIONS.canViewTeamAnalytics(user)) {
+      commandLinks.push({ label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> });
+    }
     sections.push({
       title: 'COMMAND',
-      links: [
-        { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> },
-      ],
+      links: commandLinks,
     });
 
     sections.push({
@@ -236,7 +265,7 @@ export const DashboardLayout: React.FC = () => {
       { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
     ];
 
-    if (PERMISSIONS.canAccessTalent(role)) {
+    if (PERMISSIONS.canAccessTalent(user)) {
       peopleLinks.push({
         label: 'Talent Pipeline',
         path: '/app/talent',
@@ -248,6 +277,15 @@ export const DashboardLayout: React.FC = () => {
       title: 'PEOPLE',
       links: peopleLinks,
     });
+
+    if (PERMISSIONS.canManageUsers(user)) {
+      sections.push({
+        title: 'ADMINISTRATION',
+        links: [
+          { label: 'User Management', path: '/app/users', icon: <ShieldCheck className="w-4 h-4 text-indigo-500" /> },
+        ],
+      });
+    }
   }
 
   const isActivePath = (path: string) => {
@@ -335,7 +373,7 @@ export const DashboardLayout: React.FC = () => {
       {/* Bottom Dock: Settings, Org Switcher & Profile Card */}
       <div className="px-3 pb-3 pt-2 space-y-2 shrink-0">
         {/* Settings link — only shown inside Tenant Organization when user has settings clearance */}
-        {!isGoverningMode && PERMISSIONS.canAccessSettings(role) && (
+        {!isGoverningMode && PERMISSIONS.canAccessSettings(user) && (
           <NavLink
             to="/app/settings"
             onClick={() => setMobileMenuOpen(false)}
@@ -1316,10 +1354,11 @@ export const DashboardLayout: React.FC = () => {
                         onClick={() => {
                           const targetRoute = agentResult.recommendedRoute || '/app';
                           const allowed =
-                            (!targetRoute.startsWith('/app/platform') || PERMISSIONS.canAccessPlatformControlPlane(user?.role)) &&
-                            (!targetRoute.startsWith('/app/settings') || PERMISSIONS.canManageSettings(user?.role)) &&
-                            (!targetRoute.startsWith('/app/talent') || PERMISSIONS.canAccessTalent(user?.role)) &&
-                            (!targetRoute.startsWith('/app/analytics') || PERMISSIONS.canViewTeamAnalytics(user?.role));
+                            (!targetRoute.startsWith('/app/platform') || PERMISSIONS.canAccessPlatformControlPlane(user)) &&
+                            (!targetRoute.startsWith('/app/users') || PERMISSIONS.canManageUsers(user)) &&
+                            (!targetRoute.startsWith('/app/settings') || PERMISSIONS.canManageSettings(user)) &&
+                            (!targetRoute.startsWith('/app/talent') || PERMISSIONS.canAccessTalent(user)) &&
+                            (!targetRoute.startsWith('/app/analytics') || PERMISSIONS.canViewTeamAnalytics(user));
                           navigate(allowed && targetRoute.startsWith('/app') ? targetRoute : '/app');
                           setAgentOpen(false);
                         }}
@@ -1336,6 +1375,95 @@ export const DashboardLayout: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Mandatory First-Login Password Rotation Modal */}
+      {user?.mustChangePassword && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 shadow-2xl space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                  Activate Your Account
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                  For security, rotate your emailed temporary password before entering <strong className="text-zinc-800 dark:text-zinc-200">{user.companyName}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleRotatePassword} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                  Temporary Password (From Email)
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={rotationCurrentPw}
+                  onChange={(e) => setRotationCurrentPw(e.target.value)}
+                  placeholder="Enter emailed temporary password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                  New Personal Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={rotationNewPw}
+                  onChange={(e) => setRotationNewPw(e.target.value)}
+                  placeholder="10+ chars, upper, lower, number & symbol"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={rotationConfirmPw}
+                  onChange={(e) => setRotationConfirmPw(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              {rotationError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-700 dark:text-rose-400">
+                  {rotationError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  Sign Out
+                </button>
+                <button
+                  type="submit"
+                  disabled={rotatingPw}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{rotatingPw ? 'Securing Account...' : 'Set Password & Enter'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

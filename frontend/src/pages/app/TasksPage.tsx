@@ -75,8 +75,8 @@ const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - M
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
-  const canAssignTasks = PERMISSIONS.canAssignTasks(user?.role);
-  const canApproveDone = PERMISSIONS.canAwardBonusXP(user?.role);
+  const canAssignTasks = PERMISSIONS.canAssignTasks(user);
+  const canApproveDone = PERMISSIONS.canAwardBonusXP(user);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);

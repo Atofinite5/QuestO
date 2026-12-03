@@ -46,6 +46,10 @@ interface AuthContextType {
   setAssumedRole: (role: UserRole | null) => void;
   enterTenantOrg: (org: TenantOrgItem) => void;
   exitToGoverningOrg: () => void;
+  completePasswordRotation: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; message?: string }>;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
@@ -115,6 +119,7 @@ async function loadCompanyUser(session: Session): Promise<User> {
 }
 
 const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
+const AUTH_TOKEN_STORAGE_KEY = 'questo_auth_token';
 const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
 
 function readValidStoredDemoUser(): User | null {
@@ -127,6 +132,7 @@ function readValidStoredDemoUser(): User | null {
       localStorage.removeItem(DEMO_USER_STORAGE_KEY);
       localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
       localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
       return null;
     }
     return parsed;
@@ -139,8 +145,13 @@ function readValidStoredDemoUser(): User | null {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     const parsed = readValidStoredDemoUser();
-    if (parsed?.role && parsed.role !== 'SUPER_ADMIN') {
-      ApiService.setActiveOrgId(parsed.companyId);
+    const savedToken = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
+    if (savedToken) ApiService.setAuthContext({ token: savedToken });
+    if (parsed) {
+      ApiService.setAuthContext({ role: parsed.role, email: parsed.email });
+      if (parsed.role !== 'SUPER_ADMIN') {
+        ApiService.setActiveOrgId(parsed.companyId);
+      }
     }
     return parsed;
   });
@@ -350,8 +361,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
-    // ── DEV FAST-LOGIN CHECK ────────────────────────────────────────────────
-    // Only allow dev account password login when Supabase isn't configured or in DEV with matching dev password.
+    // ── DEV FAST-LOGIN CHECK (Governing Root Super Admin) ──────────────────
     const match = DEV_ACCOUNTS.find(
       (a) => a.email.toLowerCase() === trimmedEmail
     );
@@ -359,9 +369,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return loginAsDevUser(match);
     }
 
+    // ── ENTERPRISE WORKSPACE CREDENTIAL LOGIN (/api/auth/login) ─────────────
+    const workspaceLogin = await ApiService.loginWithWorkspaceCredentials(trimmedEmail, password);
+    if (workspaceLogin.ok && workspaceLogin.user) {
+      const loggedUser = workspaceLogin.user;
+      setActiveTenantOrg(null);
+      setAssumedRoleState(null);
+      ApiService.setActiveOrgId(loggedUser.role === 'SUPER_ADMIN' ? '' : loggedUser.companyId);
+      ApiService.setAuthContext({
+        token: workspaceLogin.token || '',
+        role: loggedUser.role,
+        email: loggedUser.email,
+      });
+      setUser(loggedUser);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+          localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+          localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(loggedUser));
+          if (workspaceLogin.token) {
+            localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, workspaceLogin.token);
+          }
+          sessionStorage.setItem(`questo_session_logged_${loggedUser.email}_${loggedUser.role}`, '1');
+        } catch {}
+      }
+      return { success: true, message: 'Signed in successfully.' };
+    }
+
+    // Explicitly surface account suspension or invalid password for provisioned IAM users
+    if (workspaceLogin.status === 403 || workspaceLogin.status === 401) {
+      if (!isSupabaseConfigured || workspaceLogin.status === 403) {
+        return { success: false, message: workspaceLogin.message || 'Invalid workspace credentials.' };
+      }
+    }
+
     // ── DEMO MODE (Supabase not configured) ─────────────────────────────────
     if (!isSupabaseConfigured) {
-      return { success: false, message: 'Invalid credentials. Use password "demo" or select a dev profile.' };
+      return { success: false, message: workspaceLogin.message || 'Invalid credentials.' };
     }
 
     // ── SUPABASE AUTH MODE ──────────────────────────────────────────────────
@@ -370,7 +414,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: trimmedEmail,
         password,
       });
-      if (error || !data.session) return { success: false, message: error?.message || 'Invalid email or password.' };
+      if (error || !data.session) {
+        return { success: false, message: workspaceLogin.message || error?.message || 'Invalid email or password.' };
+      }
 
       try {
         const loaded = await loadCompanyUser(data.session);
@@ -384,9 +430,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setActiveTenantOrg(null);
           ApiService.setActiveOrgId(loaded.companyId);
         }
+        ApiService.setAuthContext({ role: loaded.role, email: loaded.email, token: '' });
         setUser(loaded);
         if (typeof window !== 'undefined') {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+          localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
           sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
         }
         recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
@@ -401,21 +449,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       return {
         success: false,
-        message: 'Could not reach the authentication service. Check your connection or use a dev account.',
+        message: 'Could not reach the authentication service. Check your connection or credentials.',
       };
     }
   }, [loginAsDevUser]);
+
+  const completePasswordRotation = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!user?.email) return { ok: false, message: 'No active user session.' };
+      const res = await ApiService.changeWorkspacePassword({
+        email: user.email,
+        currentPassword,
+        newPassword,
+      });
+      if (!res.ok) return { ok: false, message: res.message || 'Unable to update password.' };
+      const updatedUser: User = { ...user, mustChangePassword: false };
+      setUser(updatedUser);
+      if (typeof window !== 'undefined') {
+        try {
+          const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
+          if (saved) {
+            localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(updatedUser));
+          }
+        } catch {}
+      }
+      return { ok: true };
+    },
+    [user]
+  );
 
   const logout = useCallback(async () => {
     if (user) {
       recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
     }
     ApiService.setActiveOrgId('');
+    ApiService.setAuthContext({ token: '', role: '', email: '' });
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
     if (typeof window !== 'undefined') {
       try {
-        const toRemove: string[] = [ACTIVE_TENANT_STORAGE_KEY, ASSUMED_ROLE_STORAGE_KEY, DEMO_USER_STORAGE_KEY, 'questo_notifications_v3'];
+        const toRemove: string[] = [
+          ACTIVE_TENANT_STORAGE_KEY,
+          ASSUMED_ROLE_STORAGE_KEY,
+          AUTH_TOKEN_STORAGE_KEY,
+          DEMO_USER_STORAGE_KEY,
+          'questo_notifications_v3',
+        ];
         for (let i = 0; i < localStorage.length; i += 1) {
           const k = localStorage.key(i);
           if (
@@ -457,6 +536,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return user;
   }, [user, activeTenantOrg, assumedRole]);
 
+  useEffect(() => {
+    ApiService.setAuthContext({
+      role: effectiveUser?.role || '',
+      email: effectiveUser?.email || '',
+    });
+  }, [effectiveUser?.role, effectiveUser?.email]);
+
   const isGoverningMode = Boolean(user?.role === 'SUPER_ADMIN' && !activeTenantOrg);
 
   const contextValue = useMemo(
@@ -469,6 +555,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAssumedRole,
       enterTenantOrg,
       exitToGoverningOrg,
+      completePasswordRotation,
       isAuthenticated: !!user,
       isLoading,
       login,
@@ -477,7 +564,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

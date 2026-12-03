@@ -104,6 +104,35 @@ export interface OrganizationRecord {
   region: string;
 }
 
+export type PermissionKey =
+  | 'manage_users'
+  | 'manage_settings'
+  | 'view_analytics'
+  | 'access_talent'
+  | 'make_hiring_decisions'
+  | 'create_roadmaps'
+  | 'assign_tasks'
+  | 'resolve_blockers'
+  | 'approve_leaves'
+  | 'manage_meeting_policy';
+
+export interface WorkspaceUserRecord {
+  email: string;
+  orgId: string;
+  name: string;
+  position: string;
+  department: string;
+  role: string;
+  permissionGrants: PermissionKey[];
+  permissionRevokes: PermissionKey[];
+  passwordHash: string;
+  mustChangePassword: boolean;
+  status: 'Invited' | 'Active' | 'Suspended';
+  invitedBy: string;
+  invitedAt: string;
+  lastLoginAt: string;
+}
+
 export interface TeamMemberRecord {
   email: string;
   orgId?: string;
@@ -236,6 +265,7 @@ export const store = {
   eods: [] as StandupRecord[],
   tasks: [] as TaskRecord[],
   team: [] as TeamMemberRecord[],
+  workspaceUsers: [] as WorkspaceUserRecord[],
   leaves: [] as LeaveRecord[],
   meetings: [] as MeetingRecord[],
   applicants: [] as ApplicantRecord[],

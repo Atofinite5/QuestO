@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
   Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2
@@ -34,7 +35,7 @@ const getRoleGroup = (role: string): 'Leadership' | 'Engineering' | 'Interns' =>
 
 export const TeamPage: React.FC = () => {
   const { user } = useAuth();
-  const canManageTeam = PERMISSIONS.canManageTeamMembers(user?.role);
+  const canManageTeam = PERMISSIONS.canManageTeamMembers(user);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -204,14 +205,23 @@ export const TeamPage: React.FC = () => {
                 <span className="text-zinc-400">active members</span>
               </div>
               {canManageTeam && (
-                <button
-                  type="button"
-                  onClick={() => setShowInviteModal(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Add Member</span>
-                </button>
+                <>
+                  <Link
+                    to="/app/users"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Manage Users &amp; Permissions</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setShowInviteModal(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Add Member</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

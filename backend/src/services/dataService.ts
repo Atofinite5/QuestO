@@ -2,15 +2,18 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env.js';
 import {
   store,
+  PermissionKey,
   StandupRecord,
   TaskRecord,
   TeamMemberRecord,
+  WorkspaceUserRecord,
   LeaveRecord,
   MeetingRecord,
   ApplicantRecord,
   OrganizationRecord,
   SecurityAuditRecord,
 } from '../store/memoryStore.js';
+import { sanitizePermissionsList } from './userAuthService.js';
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -332,6 +335,40 @@ const mapOrgToDb = (o: OrganizationRecord) => ({
   ai_tokens_used: o.aiTokensUsed,
   created_at: o.createdAt,
   region: o.region,
+});
+
+const mapWorkspaceUserFromDb = (r: any): WorkspaceUserRecord => ({
+  email: String(r.email || '').toLowerCase(),
+  orgId: resolveRecordOrg('workspace_users', r.email, r.org_id),
+  name: String(r.name || ''),
+  position: String(r.position || ''),
+  department: String(r.department || 'Engineering'),
+  role: String(r.role || 'ENGINEER').toUpperCase(),
+  permissionGrants: sanitizePermissionsList(r.permission_grants) as PermissionKey[],
+  permissionRevokes: sanitizePermissionsList(r.permission_revokes) as PermissionKey[],
+  passwordHash: String(r.password_hash || ''),
+  mustChangePassword: Boolean(r.must_change_password),
+  status: r.status === 'Suspended' ? 'Suspended' : r.status === 'Active' ? 'Active' : 'Invited',
+  invitedBy: String(r.invited_by || ''),
+  invitedAt: String(r.invited_at || ''),
+  lastLoginAt: String(r.last_login_at || ''),
+});
+
+const mapWorkspaceUserToDb = (u: WorkspaceUserRecord) => ({
+  email: u.email.toLowerCase(),
+  org_id: normalizeOrgId(u.orgId) || '',
+  name: u.name,
+  position: u.position || '',
+  department: u.department || 'Engineering',
+  role: u.role.toUpperCase(),
+  permission_grants: u.permissionGrants || [],
+  permission_revokes: u.permissionRevokes || [],
+  password_hash: u.passwordHash || '',
+  must_change_password: Boolean(u.mustChangePassword),
+  status: u.status,
+  invited_by: u.invitedBy || '',
+  invited_at: u.invitedAt || '',
+  last_login_at: u.lastLoginAt || '',
 });
 
 const mapSecurityFromDb = (r: any): SecurityAuditRecord => ({
@@ -757,6 +794,64 @@ export class DataService {
       if (!ok && cleanOrg) {
         await execDbWrite('delete-team-member-compat', sb.from('team_members').delete().ilike('email', cleanEmail));
       }
+    }
+    return true;
+  }
+
+  // ── Workspace Users (IAM / Enterprise RBAC) ──
+  public static async getWorkspaceUsers(orgId?: string): Promise<WorkspaceUserRecord[]> {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const rows = await fetchTableScoped(sb, 'workspace_users', 'invited_at', 300, mapWorkspaceUserFromDb, orgId);
+      if (rows) return rows;
+    }
+    return filterByOrg(store.workspaceUsers, orgId);
+  }
+
+  public static async getWorkspaceUserByEmail(email: string): Promise<WorkspaceUserRecord | null> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).maybeSingle();
+      if (!error && data) return mapWorkspaceUserFromDb(data);
+    }
+    return store.workspaceUsers.find((u) => u.email.toLowerCase() === cleanEmail) || null;
+  }
+
+  public static async upsertWorkspaceUser(user: WorkspaceUserRecord): Promise<void> {
+    const cleanOrg = normalizeOrgId(user.orgId) || '';
+    const cleanEmail = user.email.trim().toLowerCase();
+    const scopedUser: WorkspaceUserRecord = { ...user, email: cleanEmail, orgId: cleanOrg };
+    rememberRecordOrg('workspace_users', cleanEmail, cleanOrg);
+
+    const idx = store.workspaceUsers.findIndex((u) => u.email.toLowerCase() === cleanEmail);
+    if (idx >= 0) store.workspaceUsers[idx] = scopedUser;
+    else store.workspaceUsers.unshift(scopedUser);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      await execDbWrite('upsert-workspace-user', sb.from('workspace_users').upsert(mapWorkspaceUserToDb(scopedUser)));
+    }
+  }
+
+  public static async removeWorkspaceUser(email: string, orgId?: string): Promise<boolean> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    if (!cleanEmail) return false;
+
+    const existing = await this.getWorkspaceUserByEmail(cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return false;
+
+    store.workspaceUsers = store.workspaceUsers.filter((u) => u.email.toLowerCase() !== cleanEmail);
+    recordOrgCache.delete(`workspace_users:${cleanEmail}`);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      const q = cleanOrg
+        ? sb.from('workspace_users').delete().ilike('email', cleanEmail).eq('org_id', cleanOrg)
+        : sb.from('workspace_users').delete().ilike('email', cleanEmail);
+      await execDbWrite('delete-workspace-user', q);
     }
     return true;
   }

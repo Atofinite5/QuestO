@@ -423,7 +423,7 @@ const PRESET_ROLES = [
 export const TalentPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
-  const canDecide = PERMISSIONS.canMakeHiringDecisions(user?.role);
+  const canDecide = PERMISSIONS.canMakeHiringDecisions(user);
 
   const [applicants, setApplicants] = useState<ApplicantItem[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('pipeline');
