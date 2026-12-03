@@ -357,13 +357,22 @@ export async function sendHostingerEmail(params: {
       signal: AbortSignal.timeout(10000),
     });
 
-    const data = (await res.json().catch(() => ({}))) as { data?: { messageId?: string; id?: string }; message?: string };
+    const rawBody = await res.text().catch(() => '');
+    let data: { data?: { messageId?: string; id?: string }; message?: string } = {};
+    if (rawBody.trim()) {
+      try {
+        const parsed = JSON.parse(rawBody);
+        if (parsed && typeof parsed === 'object') data = parsed;
+      } catch {
+        data = {};
+      }
+    }
     if (!res.ok) {
       return {
         sent: false,
         from: mailbox.address,
         to: recipients,
-        error: data.message || `Hostinger send failed (HTTP ${res.status})`,
+        error: data?.message || `Hostinger send failed (HTTP ${res.status})`,
       };
     }
 
@@ -372,7 +381,7 @@ export async function sendHostingerEmail(params: {
       provider: 'hostinger',
       from: mailbox.address,
       to: recipients,
-      messageId: data.data?.messageId || data.data?.id || `hostinger-${Date.now()}`,
+      messageId: data?.data?.messageId || data?.data?.id || res.headers.get('x-correlation-id') || `hostinger-${Date.now()}`,
     };
   } catch (err) {
     return {

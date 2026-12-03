@@ -15,9 +15,11 @@ import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingPro
 import {
   getMailProviderName,
   getMailSenderAddress,
+  isHostingerMailConfigured,
   isMailConfigured,
   isSmtpConfigured,
   renderQuestOEmailTemplate,
+  resolveHostingerMailbox,
   sendEmail,
   verifySmtpConnection,
 } from './services/mailService.js';
@@ -1517,6 +1519,20 @@ app.post('/api/mail/test', async (req, res) => {
         to: result.to,
         messageId: result.messageId,
         reason: result.error,
+      },
+    });
+  }
+
+  if (!isSmtpConfigured() && isHostingerMailConfigured()) {
+    const mb = await resolveHostingerMailbox();
+    return res.status(mb ? 200 : 503).json({
+      status: mb ? 'success' : 'unconfigured',
+      mail: {
+        verified: Boolean(mb),
+        provider: 'hostinger',
+        host: 'api.mail.hostinger.com',
+        from: mb?.address || getMailSenderAddress(),
+        reason: mb ? undefined : 'Could not verify Hostinger Mail mailbox.',
       },
     });
   }
