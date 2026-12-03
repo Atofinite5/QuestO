@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import type { User, UserRole } from '../types';
+import type { FunctionalRole, User, UserRole, WorkspaceSummary } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApiService, TenantOrgItem } from '../services/api';
 
@@ -53,6 +53,22 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
+  createWorkspace: (params: {
+    name: string;
+    email: string;
+    password: string;
+    workspaceName: string;
+    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+  }) => Promise<{ success: boolean; message: string }>;
+  joinWorkspace: (params: {
+    inviteCode: string;
+    name: string;
+    email: string;
+    password: string;
+    role: FunctionalRole;
+  }) => Promise<{ success: boolean; message: string }>;
+  switchFunctionalRole: (role: FunctionalRole) => Promise<{ success: boolean; message: string }>;
+  refreshWorkspace: () => Promise<void>;
   loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
   demoAccounts: DevAccount[];
@@ -65,6 +81,12 @@ const ROLE_STYLE: Record<UserRole, string> = {
   SUPER_ADMIN: 'from-rose-500 to-amber-600',
   CEO: 'from-amber-500 to-orange-600',
   CTO: 'from-indigo-500 to-violet-600',
+  CMO: 'from-fuchsia-500 to-pink-600',
+  CBO: 'from-emerald-500 to-teal-600',
+  HR: 'from-sky-500 to-blue-600',
+  DEVELOPER: 'from-indigo-500 to-cyan-600',
+  MARKETER: 'from-pink-500 to-rose-600',
+  OTHER: 'from-zinc-500 to-slate-600',
   TEAM_LEAD: 'from-cyan-500 to-blue-600',
   ENGINEER: 'from-purple-500 to-pink-600',
   INTERN: 'from-blue-500 to-indigo-600',
@@ -84,16 +106,13 @@ function makeUserFromDevAccount(account: DevAccount): User {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Supabase user loader (only called when Supabase IS configured)
-// ---------------------------------------------------------------------------
 async function loadCompanyUser(session: Session): Promise<User> {
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select('id, email, display_name, avatar_url')
     .eq('id', session.user.id)
     .single();
-  if (profileError || !profile) throw new Error('Your profile is not provisioned. Ask your company administrator for access.');
+  if (profileError || !profile) throw new Error('Your profile is not provisioned. Ask your workspace administrator for an invite.');
 
   const { data: memberships, error: membershipError } = await supabase
     .from('company_memberships')
@@ -102,7 +121,7 @@ async function loadCompanyUser(session: Session): Promise<User> {
     .order('created_at', { ascending: true })
     .limit(1);
   const membership = memberships?.[0];
-  if (membershipError || !membership) throw new Error('Your account is not assigned to a company yet. Ask your company administrator for access.');
+  if (membershipError || !membership) throw new Error('Your account is not assigned to a workspace yet.');
 
   const role = membership.role as UserRole;
   const name = profile.display_name || profile.email;
@@ -113,7 +132,7 @@ async function loadCompanyUser(session: Session): Promise<User> {
     role,
     companyId: membership.company_id,
     companyName: (membership.companies as unknown as { name: string }).name,
-    avatarColor: ROLE_STYLE[role] || ROLE_STYLE.ENGINEER,
+    avatarColor: ROLE_STYLE[role] || ROLE_STYLE.DEVELOPER,
     initials: name.split(/\s+/).map((part: string) => part[0]).join('').slice(0, 2).toUpperCase(),
   };
 }
@@ -169,6 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         }
       }
+      localStorage.removeItem('questo_demo_user');
     }
     return null;
   });
@@ -180,6 +200,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return null;
   });
   const [isLoading, setIsLoading] = useState(true);
+
+  const persistSession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null) => {
+    setUser(nextUser);
+    setWorkspace(nextWs);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
+        if (nextWs) localStorage.setItem(SESSION_WORKSPACE_KEY, JSON.stringify(nextWs));
+        else localStorage.removeItem(SESSION_WORKSPACE_KEY);
+        sessionStorage.setItem(`questo_session_logged_${nextUser.email}_${nextUser.role}`, '1');
+      } catch {}
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    if (!user?.companyId || !user?.email) return;
+    const latest = await ApiService.getCurrentWorkspace(user.companyId, user.email);
+    if (latest) {
+      setWorkspace(latest);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(SESSION_WORKSPACE_KEY, JSON.stringify(latest));
+        } catch {}
+      }
+    }
+  }, [user?.companyId, user?.email]);
 
   useEffect(() => {
     let active = true;
@@ -226,7 +272,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const parsed = readValidStoredDemoUser();
       if (parsed) setUser(parsed);
       setIsLoading(false);
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
 
     supabase.auth.getSession().then(({ data }) => syncSession(data.session));
@@ -271,7 +319,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user?.email, user?.role]);
 
   const loginAsDevUser = useCallback(async (account: DevAccount) => {
-    const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
     if (devUser.role === 'SUPER_ADMIN') {
       setActiveTenantOrg(null);
@@ -289,14 +336,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
       } catch {}
     }
-    recordAuthAudit(
-      devUser,
-      prevUser ? 'ROLE_SWITCH' : 'USER_LOGIN',
-      prevUser ? 'role-switcher' : 'dev-persona',
-      prevUser?.email
-    );
-    return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
-  }, [user]);
+  }, [persistSession]);
+
+  const joinWorkspace = useCallback(async (params: {
+    inviteCode: string;
+    name: string;
+    email: string;
+    password: string;
+    role: FunctionalRole;
+  }) => {
+    try {
+      const { user: nextUser, workspace: nextWs } = await ApiService.joinWorkspace(params);
+      persistSession(nextUser, nextWs);
+      recordAuthAudit(nextUser, 'WORKSPACE_JOINED', 'invite-code');
+      return { success: true, message: `Joined workspace "${nextWs.name}".` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to join workspace.' };
+    }
+  }, [persistSession]);
+
+  const switchFunctionalRole = useCallback(async (role: FunctionalRole) => {
+    if (!user?.companyId || !user?.email) {
+      return { success: false, message: 'No active workspace session found.' };
+    }
+    try {
+      const { user: nextUser, workspace: nextWs } = await ApiService.switchFunctionalRole(
+        user.companyId,
+        user.email,
+        role
+      );
+      persistSession(nextUser, nextWs);
+      recordAuthAudit(nextUser, 'FUNCTIONAL_ROLE_SWITCHED', 'member-track-switch');
+      return { success: true, message: `Switched workspace specialization to ${role}.` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to switch role.' };
+    }
+  }, [user, persistSession]);
 
   const enterTenantOrg = useCallback((org: TenantOrgItem) => {
     if (!user || user.role !== 'SUPER_ADMIN' || !org?.id) return;
@@ -408,7 +483,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, message: workspaceLogin.message || 'Invalid credentials.' };
     }
 
-    // ── SUPABASE AUTH MODE ──────────────────────────────────────────────────
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
@@ -443,7 +517,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await supabase.auth.signOut();
         return {
           success: false,
-          message: provisioningError instanceof Error ? provisioningError.message : 'Your account is not provisioned for a company.',
+          message: provisioningError instanceof Error ? provisioningError.message : 'Your account is not assigned to a workspace.',
         };
       }
     } catch {
@@ -452,7 +526,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: 'Could not reach the authentication service. Check your connection or credentials.',
       };
     }
-  }, [loginAsDevUser]);
+  }, [persistSession]);
 
   const completePasswordRotation = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -521,6 +595,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {}
     }
     setUser(null);
+    setWorkspace(null);
   }, [user]);
 
   const effectiveUser = useMemo<User | null>(() => {
@@ -559,6 +634,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAuthenticated: !!user,
       isLoading,
       login,
+      createWorkspace,
+      joinWorkspace,
+      switchFunctionalRole,
+      refreshWorkspace,
       loginAsDevUser,
       logout,
       demoAccounts: DEV_ACCOUNTS,

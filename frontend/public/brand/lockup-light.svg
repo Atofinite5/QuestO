@@ -1,0 +1,27 @@
+<svg width="470" height="144" viewBox="0 0 470 144" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g transform="translate(18 18)">
+    <g fill="#18181B">
+      <path d="M19 6 H26 Q30 6 30 10 V26 Q30 30 26 30 H10 Q6 30 6 26 V19 Q6 6 19 6 Z"/>
+      <path d="M40 6 H56 Q60 6 60 10 V26 Q60 30 56 30 H40 Q36 30 36 26 V10 Q36 6 40 6 Z"/>
+      <path d="M70 6 H77 Q90 6 90 19 V26 Q90 30 86 30 H70 Q66 30 66 26 V10 Q66 6 70 6 Z"/>
+      <path d="M10 36 H26 Q30 36 30 40 V56 Q30 60 26 60 H10 Q6 60 6 56 V40 Q6 36 10 36 Z"/>
+      <path d="M70 36 H86 Q90 36 90 40 V56 Q90 60 86 60 H70 Q66 60 66 56 V40 Q66 36 70 36 Z"/>
+      <path d="M10 66 H26 Q30 66 30 70 V86 Q30 90 26 90 H19 Q6 90 6 77 V70 Q6 66 10 66 Z"/>
+      <path d="M40 66 H56 Q60 66 60 70 V86 Q60 90 56 90 H40 Q36 90 36 86 V70 Q36 66 40 66 Z"/>
+    </g>
+    <g fill="#4F46E5">
+      <path d="M4 0 H20 Q24 0 24 4 V11 Q24 24 11 24 H4 Q0 24 0 20 V4 Q0 0 4 0 Z" transform="translate(66 66)" fill-opacity="0.18"/>
+      <path d="M4 0 H20 Q24 0 24 4 V11 Q24 24 11 24 H4 Q0 24 0 20 V4 Q0 0 4 0 Z" transform="translate(71 71) rotate(5 12 12)" fill-opacity="0.4"/>
+      <path d="M4 0 H20 Q24 0 24 4 V11 Q24 24 11 24 H4 Q0 24 0 20 V4 Q0 0 4 0 Z" transform="translate(77 77) rotate(10 12 12)"/>
+    </g>
+  </g>
+  <text
+    x="144"
+    y="100"
+    fill="#18181B"
+    font-family="'Satoshi', 'Manrope', 'Inter', -apple-system, sans-serif"
+    font-weight="900"
+    font-size="88"
+    letter-spacing="-2.64"
+  >questo</text>
+</svg>

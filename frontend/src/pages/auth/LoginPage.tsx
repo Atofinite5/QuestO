@@ -1,98 +1,96 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, Sparkles, ShieldCheck, Zap, Lock,
-  ArrowRight, Sun, Moon, AlertCircle, CheckCircle2,
-  Building2, Users, Cpu, ShieldAlert, KeyRound, Check
+  ArrowLeft, ShieldCheck, ArrowRight, Sun, Moon, AlertCircle,
+  Building2, Users, Cpu, KeyRound, UserPlus, Sparkles, Briefcase
 } from 'lucide-react';
-import { useAuth, DevAccount, DEV_ACCOUNTS } from '../../contexts/AuthContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { QuestoLogo } from '../../components/ui/Logo';
+import type { FunctionalRole } from '../../types';
+
+type AuthTab = 'create' | 'join' | 'signin';
+
+const HIERARCHY_OPTIONS: Array<{ value: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR'; label: string; desc: string }> = [
+  { value: 'CTO', label: 'CTO (Chief Technology Officer)', desc: 'Full workspace ownership, invite codes, dev & Ops control' },
+  { value: 'CEO', label: 'CEO / Founder', desc: 'Company-wide workspace oversight, invites & strategy' },
+  { value: 'CMO', label: 'CMO (Chief Marketing Officer)', desc: 'Marketing leadership, workspace invites & campaign ops' },
+  { value: 'CBO', label: 'CBO (Chief Business Officer)', desc: 'Business & revenue workspace leadership' },
+  { value: 'HR', label: 'HR / People Operations', desc: 'Team onboarding, talent pipeline, leaves & invites' },
+];
+
+const FUNCTIONAL_OPTIONS: Array<{ value: FunctionalRole; label: string; desc: string }> = [
+  { value: 'DEVELOPER', label: 'Developer (Engineering)', desc: 'Unified engineering track: code quests, standups & PR flow' },
+  { value: 'MARKETER', label: 'Marketer (Marketing)', desc: 'Marketing campaigns, content quests & growth execution' },
+  { value: 'OTHER', label: 'Other (Sales / Ops / General)', desc: 'Sales, seller ops, support, or cross-functional contributor' },
+];
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { login, loginAsDevUser, devAccounts } = useAuth();
+  const [searchParams] = useSearchParams();
+  const inviteParam = (searchParams.get('invite') || '').trim();
+
+  const { login, createWorkspace, joinWorkspace } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
 
+  const [tab, setTab] = useState<AuthTab>(inviteParam ? 'join' : 'create');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [leaderRole, setLeaderRole] = useState<'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR'>('CTO');
+  const [inviteCode, setInviteCode] = useState(inviteParam);
+  const [functionalRole, setFunctionalRole] = useState<FunctionalRole>('DEVELOPER');
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<'All' | 'Platform Admin' | 'Tenant Leadership' | 'Engineering' | 'External Tenant'>('All');
-  const [loggingInEmail, setLoggingInEmail] = useState<string | null>(null);
 
-  const categories = [
-    { id: 'All', label: 'All Accounts', count: devAccounts.length },
-    { id: 'Platform Admin', label: 'Platform Admin', count: devAccounts.filter(a => a.category === 'Platform Admin').length },
-    { id: 'Tenant Leadership', label: 'Tenant Leadership', count: devAccounts.filter(a => a.category === 'Tenant Leadership').length },
-    { id: 'Engineering', label: 'Engineering Team', count: devAccounts.filter(a => a.category === 'Engineering').length },
-    { id: 'External Tenant', label: 'External Tenant B', count: devAccounts.filter(a => a.category === 'External Tenant').length },
-  ].filter(c => c.id === 'All' || c.count > 0);
+  useEffect(() => {
+    if (inviteParam) {
+      setTab('join');
+      setInviteCode(inviteParam);
+    }
+  }, [inviteParam]);
 
-  const filteredAccounts = activeCategory === 'All'
-    ? devAccounts
-    : devAccounts.filter(a => a.category === activeCategory);
-
-  const handleDevClick = async (account: DevAccount) => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage('');
-    setLoggingInEmail(account.email);
     setIsLoading(true);
 
     try {
-      const res = await loginAsDevUser(account);
+      let res: { success: boolean; message: string };
+      if (tab === 'create') {
+        res = await createWorkspace({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          workspaceName: workspaceName.trim(),
+          role: leaderRole,
+        });
+      } else if (tab === 'join') {
+        res = await joinWorkspace({
+          inviteCode: inviteCode.trim(),
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          role: functionalRole,
+        });
+      } else {
+        res = await login(email.trim(), password);
+      }
+
       if (res.success) {
         navigate('/app');
       } else {
         setErrorMessage(res.message);
       }
-    } catch {
-      setErrorMessage('Could not log in as test account.');
     } finally {
       setIsLoading(false);
-      setLoggingInEmail(null);
-    }
-  };
-
-  const handleManualLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage('');
-    setIsLoading(true);
-
-    const res = await login(email, password);
-    setIsLoading(false);
-
-    if (res.success) {
-      navigate('/app');
-    } else {
-      setErrorMessage(res.message);
-    }
-  };
-
-  const getRoleBadgeStyle = (role: string) => {
-    switch (role) {
-      case 'SUPER_ADMIN':
-        return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20';
-      case 'CEO':
-        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20';
-      case 'CTO':
-        return 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20';
-      case 'TEAM_LEAD':
-        return 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20';
-      case 'ENGINEER':
-        return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20';
-      case 'INTERN':
-        return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20';
-      case 'TRIAL_CANDIDATE':
-        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20';
-      default:
-        return 'bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border-zinc-500/20';
     }
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col justify-between">
-      
-      {/* Top Bar with Back Link, Environment Pill & Theme Toggle */}
-      <header className="h-16 px-6 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950/70 backdrop-blur-md sticky top-0 z-30">
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#09090B] text-[#18181B] dark:text-[#FAFAFA] flex flex-col justify-between">
+      <header className="h-14 px-6 flex items-center justify-between border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] sticky top-0 z-30">
         <Link
           to="/"
           className="flex items-center gap-2 text-xs font-medium text-zinc-500 hover:text-zinc-950 dark:hover:text-white transition-colors"
@@ -102,256 +100,290 @@ export const LoginPage: React.FC = () => {
         </Link>
 
         <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-[11px] font-mono font-medium">
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-            <span>Dev Testing Mode Active</span>
+          <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span>Multi-Tenant Workspaces Active</span>
           </div>
 
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="Toggle theme"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto py-8 px-4 sm:px-6 lg:px-8">
-        
-        {/* Banner */}
-        <div className="mb-8 p-4 rounded-2xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-amber-500/10 border border-indigo-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
-              <Zap className="w-4 h-4" />
+      <main className="flex-1 max-w-6xl w-full mx-auto py-10 px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left: Product Onboarding Explanation */}
+        <section className="lg:col-span-5 space-y-5 pt-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-xs font-semibold">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Real Workspace Onboarding</span>
+          </div>
+
+          <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white leading-tight">
+            Launch or join your company workspace cleanly.
+          </h1>
+
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            Every organization gets an isolated QuestO workspace with hierarchy governance, generated invite codes, direct join links, and track-tailored execution panels.
+          </p>
+
+          <div className="space-y-3 pt-2">
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-zinc-900 dark:text-white">
+                <Building2 className="w-4 h-4 text-indigo-500" />
+                <span>1. Executive Leadership (CEO, CTO, CMO, CBO, HR)</span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Create your workspace, unlock the full leadership control panel, and generate unique Invite Codes &amp; Invite Links for your team.
+              </p>
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
-                Development & Testing Authentication Portal
-              </h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Every administrator and tenant account is pre-provisioned below. Click any card to instantly log into their dashboard interface.
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-zinc-900 dark:text-white">
+                <KeyRound className="w-4 h-4 text-emerald-500" />
+                <span>2. Invited Members (Developer, Marketer, Other)</span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Enter your leadership invite code (or open an invite link), choose your track—Developer, Marketer, or Other—and switch your functional track anytime.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-zinc-900 dark:text-white">
+                <ShieldCheck className="w-4 h-4 text-amber-500" />
+                <span>3. Strict Hierarchy Isolation</span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Only hierarchy leadership can create invite codes or send invitations. Functional members work inside their track without upward escalation.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 font-mono font-semibold shrink-0">
-            <span>{devAccounts.length} {devAccounts.length === 1 ? 'Profile' : 'Profiles'} Ready</span>
-          </div>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* Left Column: Pre-Provisioned Accounts (8 cols) */}
-          <section className="lg:col-span-7 xl:col-span-8 space-y-4">
-            
-            {/* Category Filter Tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setActiveCategory(cat.id as any)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all flex items-center gap-1.5 ${
-                    activeCategory === cat.id
-                      ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
-                      : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
-                  }`}
-                >
-                  <span>{cat.label}</span>
-                  <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                    activeCategory === cat.id
-                      ? 'bg-zinc-800 text-zinc-300 dark:bg-zinc-200 dark:text-zinc-800'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
-                  }`}>
-                    {cat.count}
-                  </span>
-                </button>
-              ))}
-            </div>
+        {/* Right: Create Workspace | Join via Invite Code | Sign In */}
+        <section className="lg:col-span-7">
+          <div className="p-6 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
+              <QuestoLogo size="md" />
 
-            {/* Accounts List / Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {filteredAccounts.map((account) => {
-                const isLoggingIn = loggingInEmail === account.email;
-
-                return (
-                  <div
-                    key={account.id}
-                    onClick={() => !isLoading && handleDevClick(account)}
-                    className="group relative p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/50 dark:hover:border-indigo-500/50 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-3 text-left overflow-hidden"
+              <div className="inline-flex p-1 rounded-lg bg-[#F4F4F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A]">
+                {[
+                  { id: 'create' as AuthTab, label: 'Create Workspace', icon: <Building2 className="w-3.5 h-3.5" /> },
+                  { id: 'join' as AuthTab, label: 'Join with Code', icon: <UserPlus className="w-3.5 h-3.5" /> },
+                  { id: 'signin' as AuthTab, label: 'Sign In', icon: <KeyRound className="w-3.5 h-3.5" /> },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      setErrorMessage('');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      tab === item.id
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
                   >
-                    {/* Top Accent line */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${account.avatarColor} flex items-center justify-center text-white text-xs font-bold shadow-xs shrink-0`}>
-                          {account.name.split(' ').map(p => p[0]).join('').slice(0, 2)}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-semibold text-zinc-950 dark:text-white truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                            {account.name}
-                          </h3>
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono truncate">
-                            {account.email}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase tracking-wider border shrink-0 ${getRoleBadgeStyle(account.role)}`}>
-                        {account.role.replace('_', ' ')}
-                      </span>
-                    </div>
-
-                    {/* Description */}
-                    <div>
-                      <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 mb-1">
-                        {account.roleTitle}
-                      </p>
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed line-clamp-2">
-                        {account.description}
-                      </p>
-                    </div>
-
-                    {/* Bottom Metadata & Action */}
-                    <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
-                        <Building2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{account.companyName}</span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={isLoading}
-                        className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white text-zinc-700 dark:text-zinc-300 text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 group-hover:bg-indigo-600 group-hover:text-white"
-                      >
-                        {isLoggingIn ? (
-                          <>
-                            <div className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                            <span>Entering...</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>Login</span>
-                            <ArrowRight className="w-3 h-3" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-          </section>
-
-          {/* Right Column: Standard Auth / Custom Credentials (4 cols) */}
-          <aside className="lg:col-span-5 xl:col-span-4 space-y-6">
-            
-            {/* Branding Card */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-5">
-              
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <span className="inline-block font-sans font-black text-xl leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white">
-                    Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
-                  </span>
-                  <span className="block mt-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                    Workspace Authorization
-                  </span>
-                </div>
-              </div>
-
-              <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">
-                  Manual Sign In
-                </h3>
-
-                <form onSubmit={handleManualLogin} className="space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
-                      Email Address
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. cto@questo.app"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-shadow"
-                    />
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {tab === 'create' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Company / Workspace Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder="e.g. Acme Labs"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Your Full Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Your Name"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                        Password
+                    <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Executive Hierarchy Role
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {HIERARCHY_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setLeaderRole(opt.value)}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            leaderRole === opt.value
+                              ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/10'
+                              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 hover:border-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-zinc-900 dark:text-white">{opt.value}</span>
+                            <Briefcase className="w-3.5 h-3.5 text-indigo-500" />
+                          </div>
+                          <p className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 mt-0.5">{opt.label}</p>
+                          <p className="text-[10px] text-zinc-400 mt-0.5">{opt.desc}</p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {tab === 'join' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Workspace Invite Code
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={inviteCode}
+                        onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                        placeholder="QST-XXXX-XXXX"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Your Full Name
                       </label>
                       <span className="text-[10px] text-zinc-400">Use emailed temporary or personal password</span>
                     </div>
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-shadow"
-                    />
                   </div>
 
-                  {errorMessage && (
-                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 flex items-start gap-2 text-rose-700 dark:text-rose-400 text-xs">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{errorMessage}</span>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Select Your Functional Role Track
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {FUNCTIONAL_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setFunctionalRole(opt.value)}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            functionalRole === opt.value
+                              ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10'
+                              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 hover:border-zinc-300'
+                          }`}
+                        >
+                          <span className="text-xs font-bold text-zinc-900 dark:text-white block">{opt.value}</span>
+                          <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 block mt-0.5">{opt.label}</span>
+                          <span className="text-[10px] text-zinc-400 block mt-0.5 leading-snug">{opt.desc}</span>
+                        </button>
+                      ))}
                     </div>
-                  )}
+                  </div>
+                </>
+              )}
 
-                  <button
-                    type="submit"
-                    disabled={isLoading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-medium text-xs hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-xs disabled:opacity-50"
-                  >
-                    {isLoading && !loggingInEmail ? (
-                      <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <span>Enter Workspace</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-                </form>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    Work Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 4 characters"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
               </div>
 
-              {/* Security Details */}
-              <div className="space-y-2.5 pt-3 border-t border-zinc-100 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>Company-scoped RLS policies</span>
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 flex items-start gap-2 text-rose-700 dark:text-rose-400 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Cpu className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                  <span>Questo Sentinel Agent connected</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span>Multi-tenant isolation active</span>
-                </div>
-              </div>
+              )}
 
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] font-semibold text-xs transition-ui flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isLoading ? (
+                  <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <>
+                    <span>
+                      {tab === 'create'
+                        ? `Create ${workspaceName.trim() || 'Workspace'} as ${leaderRole}`
+                        : tab === 'join'
+                        ? `Join Workspace as ${functionalRole}`
+                        : 'Sign In to Workspace'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Real user isolation enabled</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Zero dummy CTO or member accounts</span>
+              </div>
             </div>
-
-          </aside>
-
-        </div>
-
+          </div>
+        </section>
       </main>
 
-      {/* Footer */}
       <footer className="py-4 text-center text-xs text-zinc-400 border-t border-zinc-200 dark:border-zinc-800">
-        Questo Enterprise 2.0 • Development Workspace • Authorized Personnel Only
+        QuestO Enterprise 2.0 • Real Multi-Tenant Workspace Access
       </footer>
-
     </div>
   );
 };

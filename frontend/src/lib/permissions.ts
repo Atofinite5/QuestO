@@ -165,6 +165,24 @@ export const ROLE_CATALOG: RoleDefinition[] = [
 
 export const TENANT_ROLE_OPTIONS = ROLE_CATALOG.filter((r) => r.scope !== 'GOVERNING');
 
+export const EXECUTIVE_HIERARCHY_ROLES = new Set<UserRole>([
+  'SUPER_ADMIN',
+  'CEO',
+  'CTO',
+  'CMO',
+  'CBO',
+  'HR',
+]);
+
+export const FUNCTIONAL_MEMBER_ROLES = new Set<UserRole>([
+  'DEVELOPER',
+  'MARKETER',
+  'OTHER',
+  'ENGINEER',
+  'INTERN',
+  'TRIAL_CANDIDATE',
+]);
+
 export const PERMISSIONS = {
   // Navigation & Page Clearances
   canAccessPlatformControlPlane: (target?: RoleOrUser): boolean =>

@@ -270,10 +270,10 @@ export const LeavesPage: React.FC = () => {
   const handleApprove = async (leaveId: string) => {
     const targetLeave = leaves.find(l => l.leaveId === leaveId);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || 'cto@questo.app');
+    await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || '');
     if (targetLeave) {
       addNotification({
-        title: `🌴 Leave Approved (${targetLeave.leaveId})`,
+        title: `Leave Approved (${targetLeave.leaveId})`,
         message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was approved with streak protection.`,
         type: 'leave',
         actionUrl: '/app/leaves',
@@ -286,10 +286,10 @@ export const LeavesPage: React.FC = () => {
 
   const handleReject = async (leaveId: string) => {
     const targetLeave = leaves.find(l => l.leaveId === leaveId);
-    await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || 'cto@questo.app');
+    await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || '');
     if (targetLeave) {
       addNotification({
-        title: `📋 Leave Update (${targetLeave.leaveId})`,
+        title: `Leave Update (${targetLeave.leaveId})`,
         message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was declined.`,
         type: 'leave',
         actionUrl: '/app/leaves',
@@ -332,7 +332,7 @@ export const LeavesPage: React.FC = () => {
 
       await ApiService.submitLeave(newLeave);
       addNotification({
-        title: `🌴 Leave Request Submitted by ${newLeave.employeeName}`,
+        title: `Leave Request Submitted by ${newLeave.employeeName}`,
         message: `${newLeave.leaveType} leave (${newLeave.startDate} to ${newLeave.endDate}) awaiting leadership approval.`,
         type: 'leave',
         actionUrl: '/app/leaves',
@@ -798,7 +798,7 @@ export const LeavesPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleApprove(item.leaveId)}
-                                  className="px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                                  className="px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer "
                                 >
                                   <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
                                   <span>Approve</span>
@@ -988,7 +988,7 @@ export const LeavesPage: React.FC = () => {
             </div>
 
             {/* Streak Protection Card */}
-            <div className="rounded-2xl bg-zinc-950 dark:bg-zinc-900 border border-zinc-800 p-5 text-white space-y-2.5 shadow-sm">
+            <div className="rounded-2xl bg-zinc-950 dark:bg-zinc-900 border border-zinc-800 p-5 text-white space-y-2.5 ">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <span className="text-xs font-semibold tracking-tight">Streak Freeze Policy</span>
@@ -1011,11 +1011,11 @@ export const LeavesPage: React.FC = () => {
         const totalDays = computeInclusiveDays(startDate, endDate);
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
             onClick={() => { setShowRequestModal(false); resetLeaveForm(); }}
           >
             <div
-              className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl"
+              className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.08)]"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-6 py-4 flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 shrink-0">

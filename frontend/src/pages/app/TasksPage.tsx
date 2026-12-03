@@ -437,7 +437,7 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-400 hover:text-zinc-700'
                   }`}
                 title="Table List View"
               >
@@ -446,7 +446,7 @@ export const TasksPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs' : 'text-zinc-400 hover:text-zinc-700'
+                className={`p-1.5 rounded-md text-xs font-medium transition-colors ${viewMode === 'board' ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white ' : 'text-zinc-400 hover:text-zinc-700'
                   }`}
                 title="Kanban Board View"
               >
@@ -459,7 +459,7 @@ export const TasksPage: React.FC = () => {
                 setNewTaskStatus('Backlog');
                 setShowCreateModal(true);
               }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors "
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Create Quest</span>
@@ -470,36 +470,36 @@ export const TasksPage: React.FC = () => {
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-5">
 
-        {/* Gamified Sprint Quest Strip */}
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-amber-500/10 border border-indigo-500/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        {/* Sprint Quest Strip (calm engineering surface, XP amber badge only) */}
+        <div className="p-5 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="p-1 rounded-lg bg-indigo-600 text-white">
-                <Zap className="w-3.5 h-3.5" />
+              <span className="p-1.5 rounded-md bg-[#EEF2FF] dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8]">
+                <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
               </span>
-              <h2 className="text-sm font-bold text-zinc-950 dark:text-white">
-                Sprint 4 Quest Delivery Tracker
+              <h2 className="text-sm font-bold text-[#18181B] dark:text-[#FAFAFA]">
+                Sprint Quest Delivery Tracker
               </h2>
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                +{totalBountyPool} XP Bounty Pool
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-[#B45309] dark:bg-[#F59E0B]/15 dark:text-[#FBBF24] border border-amber-200/80 dark:border-[#F59E0B]/30">
+                +{totalBountyPool} XP Pool
               </span>
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Complete assigned quests to level up engineering craft and unlock sprint bounties.
+            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+              Complete assigned quests to ship sprint deliverables and earn engineering XP.
             </p>
           </div>
 
           <div className="flex items-center gap-6">
             <div className="text-right">
-              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+              <div className="text-xs font-bold text-[#18181B] dark:text-[#FAFAFA]">
                 {user?.name || 'Workspace Queue'} ({user?.role?.replace('_', ' ') || 'Member'})
               </div>
-              <div className="text-[11px] text-zinc-400 font-mono">
+              <div className="text-[11px] text-[#71717A] font-mono tabular-nums">
                 {counts.done} / {counts.total} Quests Completed ({completionRate}%)
               </div>
             </div>
-            <div className="w-28 h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all" style={{ width: `${completionRate}%` }} />
+            <div className="w-28 h-2 bg-[#F4F4F5] dark:bg-[#27272A] rounded-full overflow-hidden">
+              <div className="h-full bg-[#4F46E5] dark:bg-[#818CF8] rounded-full transition-ui" style={{ width: `${completionRate}%` }} />
             </div>
           </div>
         </div>
@@ -590,7 +590,7 @@ export const TasksPage: React.FC = () => {
                 key={s}
                 onClick={() => setStatusFilter(s)}
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap ${statusFilter === s
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-white '
                   : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
                   }`}
               >
@@ -710,7 +710,7 @@ export const TasksPage: React.FC = () => {
                               setDragOverColumn(null);
                             }}
                             onClick={() => setSelectedTask(task)}
-                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 hover:shadow-sm cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${
+                            className={`p-3.5 rounded-xl bg-white dark:bg-zinc-900 border  hover:border-indigo-400 dark:hover:border-indigo-500 hover: cursor-grab active:cursor-grabbing transition-all space-y-2.5 group select-none ${
                               isBlocked
                                 ? 'border-rose-300/90 dark:border-rose-500/40 ring-1 ring-rose-200/60 dark:ring-rose-500/20'
                                 : 'border-zinc-200/80 dark:border-zinc-800'
@@ -863,7 +863,7 @@ export const TasksPage: React.FC = () => {
 
         {/* ── View 2: TABLE LIST VIEW ── */}
         {viewMode === 'table' && (
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden shadow-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden ">
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
@@ -898,7 +898,7 @@ export const TasksPage: React.FC = () => {
                       <tr
                         key={task.taskId}
                         onClick={() => setSelectedTask(task)}
-                        className={`hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer group ${isBlocked ? 'border-l-4 border-l-rose-500' : ''
+                        className={`h-11 hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] transition-ui cursor-pointer group ${isBlocked ? 'border-l-2 border-l-[#DC2626]' : ''
                           }`}
                       >
                         {/* Task ID */}
@@ -921,7 +921,7 @@ export const TasksPage: React.FC = () => {
                         {/* Assignee */}
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-[9px] shrink-0">
+                            <div className="w-6 h-6 rounded-full bg-[#4F46E5] dark:bg-[#818CF8] flex items-center justify-center text-white dark:text-[#09090B] font-bold text-[9px] shrink-0">
                               {(task.assignee || 'Unassigned').split(' ').map(n => n[0]).join('').slice(0, 2)}
                             </div>
                             <span className="text-zinc-700 dark:text-zinc-300 truncate">{(task.assignee || 'Unassigned').split(' ')[0]}</span>
@@ -948,7 +948,7 @@ export const TasksPage: React.FC = () => {
                             <ChevronDown className="w-2.5 h-2.5 ml-0.5" />
                           </button>
                           {openStatusDropdown === task.taskId && (
-                            <div className="absolute z-30 top-full left-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl overflow-hidden min-w-36">
+                            <div className="absolute z-30 top-full left-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.08)] overflow-hidden min-w-36">
                               {STATUSES.map(s => {
                                 const sm = STATUS_META[s];
                                 return (
@@ -1018,14 +1018,14 @@ export const TasksPage: React.FC = () => {
         return (
           <div className="fixed inset-0 z-50 overflow-hidden">
             <div
-              className="absolute inset-0 bg-black/45 backdrop-blur-xs transition-opacity"
+              className="absolute inset-0 bg-black/40 transition-ui"
               onClick={() => {
                 setSelectedTask(null);
                 setShowBlockerEditor(false);
               }}
             />
             <div className="fixed inset-y-0 right-0 max-w-full flex pl-6 sm:pl-10">
-              <div className="w-screen max-w-xl bg-white dark:bg-zinc-900 border-l border-zinc-200/80 dark:border-zinc-800 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] flex flex-col justify-between">
+              <div className="w-screen max-w-xl bg-[#FFFFFF] dark:bg-[#18181B] border-l border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex flex-col justify-between">
                 {/* Drawer Header + Interactive 5-Stage Pipeline Bar */}
                 <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-3.5 shrink-0">
                   <div className="flex items-start justify-between gap-3">
@@ -1613,7 +1613,7 @@ export const TasksPage: React.FC = () => {
                       setSelectedTask(null);
                       setShowBlockerEditor(false);
                     }}
-                    className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold shadow-xs cursor-pointer"
+                    className="px-5 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-semibold  cursor-pointer"
                   >
                     Done
                   </button>
@@ -1626,8 +1626,8 @@ export const TasksPage: React.FC = () => {
 
       {/* ── CREATE QUEST MODAL ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-md w-full p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">
@@ -1775,7 +1775,7 @@ export const TasksPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors shadow-xs"
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors "
                 >
                   Create Quest
                 </button>
@@ -1787,7 +1787,7 @@ export const TasksPage: React.FC = () => {
 
       {/* Award notification toast */}
       {awardNotification && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-zinc-950 text-white border border-amber-500/30 shadow-2xl flex items-center gap-3 animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-zinc-950 text-white border border-amber-500/30 shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex items-center gap-3 animate-bounce">
           <Award className="w-5 h-5 text-amber-400 shrink-0" />
           <span className="text-xs font-bold font-mono text-amber-300">
             {awardNotification.message}

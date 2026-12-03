@@ -13,6 +13,7 @@ import {
   IntegrationConnectorItem,
   IntegrationSignalItem,
   IntegrationProviderId,
+  SlackWorkspaceStatus,
 } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
@@ -55,6 +56,18 @@ const PROVIDER_META: Record<
     oauthLabel: 'Add to Slack Workspace',
     oauthEnvHint: 'SLACK_CLIENT_ID & SLACK_CLIENT_SECRET',
     tokenHelp: 'Use a Slack Bot Token (xoxb-...) with channels:read & channels:history from api.slack.com/apps.',
+  },
+  teams: {
+    icon: <MessageSquare className="w-5 h-5 text-[#4F46E5] dark:text-[#818CF8]" strokeWidth={1.5} />,
+    subtitle: 'Creates live Microsoft Teams meetings & manages workspace team channels from Questo.',
+    cta: 'Connect Teams',
+    tokenLabel: 'Microsoft Teams Webhook URL or Graph Token',
+    tokenPlaceholder: 'https://...webhook.office.com/webhookb2/...',
+    targetLabel: 'Team / Channel Link',
+    targetPlaceholder: 'https://teams.microsoft.com/l/meetup-join/...',
+    oauthLabel: 'Sign in with Microsoft Teams',
+    oauthEnvHint: 'MS_TEAMS_CLIENT_ID & MS_TEAMS_CLIENT_SECRET',
+    tokenHelp: 'Sign in with Microsoft Teams (OAuth) or paste a Microsoft Teams meeting/webhook URL.',
   },
   mail: {
     icon: <Mail className="w-5 h-5 text-rose-600 dark:text-rose-400" />,
@@ -142,17 +155,22 @@ export const AppSettingsPage: React.FC = () => {
   const [smtpUser, setSmtpUser] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
   const [smtpFrom, setSmtpFrom] = useState('');
+  const [slackStatus, setSlackStatus] = useState<SlackWorkspaceStatus | null>(null);
+  const [showSlackHostSetup, setShowSlackHostSetup] = useState(false);
+  const [slackChannelBusy, setSlackChannelBusy] = useState(false);
 
   const loadAll = async () => {
-    const [h, ai, intg] = await Promise.all([
+    const [h, ai, intg, slk] = await Promise.all([
       ApiService.getBackendHealth(),
       ApiService.getAiStatus(),
       ApiService.getIntegrations(),
+      ApiService.getSlackStatus(user?.companyId),
     ]);
     setHealth(h);
     setAiStatus(ai);
     setConnectors(intg.connectors);
     setSignals(intg.signals);
+    setSlackStatus(slk);
   };
 
   useEffect(() => {
@@ -160,12 +178,33 @@ export const AppSettingsPage: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const connected = params.get('connected');
     const oauthError = params.get('oauth_error');
-    if (connected) {
+    const oauthSetup = params.get('oauth_setup');
+    const teamParam = params.get('team');
+    const chParam = params.get('channels');
+    const memParam = params.get('members');
+
+    if (connected === 'slack') {
+      const details = [
+        teamParam ? `workspace ${teamParam}` : 'Slack workspace',
+        chParam ? `${chParam} channels` : null,
+        memParam ? `${memParam} members` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      setStatusBanner({ ok: true, text: `Slack logged in & synced automatically (${details}).` });
+      void loadAll();
+    } else if (connected) {
       const id = connected as IntegrationProviderId;
       setStatusBanner({ ok: true, text: `${connected.toUpperCase()} connected directly! Syncing live data...` });
       ApiService.pullIntegrationTool(id).then(() => loadAll());
     } else if (oauthError) {
       setStatusBanner({ ok: false, text: `OAuth error: ${oauthError}` });
+    } else if (oauthSetup === 'slack') {
+      setStatusBanner({
+        ok: false,
+        text: 'One-time QuestO Slack App setup required before entities can sign in with Slack.',
+      });
+      setShowSlackHostSetup(true);
     }
     void loadAll();
   }, []);
@@ -176,6 +215,7 @@ export const AppSettingsPage: React.FC = () => {
     setTargetInput(c.target || PROVIDER_META[c.id].targetPlaceholder);
     setConnectError(null);
     setShowManualToken(c.id === 'sheets' || c.id === 'n8n');
+    setShowSlackHostSetup(false);
     setOauthClientId('');
     setOauthClientSecret('');
     const [existingHost, existingPort] = (c.id === 'mail' && c.target ? c.target : '').split(':');
@@ -287,15 +327,45 @@ export const AppSettingsPage: React.FC = () => {
   const buildSlackManifestUrl = (c: IntegrationConnectorItem) => {
     const basePublic = (c.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
     const manifest = {
-      display_information: { name: 'QuestO', description: 'Sync engineering standups and blockers' },
-      features: { bot_user: { display_name: 'QuestO', always_online: true } },
+      display_information: { name: 'Questo', description: 'Sync engineering standups, blockers and alerts' },
+      features: { bot_user: { display_name: 'Questo', always_online: true } },
       oauth_config: {
         redirect_urls: [`${basePublic}/api/integrations/slack/oauth/callback`],
-        scopes: { bot: ['channels:read', 'channels:history', 'users:read', 'chat:write'] },
+        scopes: {
+          bot: [
+            'channels:read',
+            'channels:history',
+            'channels:join',
+            'groups:read',
+            'users:read',
+            'users:read.email',
+            'chat:write',
+            'team:read',
+          ],
+        },
       },
       settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
     };
     return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
+  };
+
+  const handleSlackDirectLogin = (c: IntegrationConnectorItem) => {
+    if (c.oauthReady) {
+      window.location.href = ApiService.getSlackOAuthUrl(user?.companyId, user?.email, '/app/settings');
+      return;
+    }
+    setShowSlackHostSetup(true);
+    setConnectError(null);
+  };
+
+  const handleSelectSlackChannel = async (channelName: string) => {
+    setSlackChannelBusy(true);
+    const res = await ApiService.selectSlackChannel(channelName, user?.companyId);
+    await loadAll();
+    setSlackChannelBusy(false);
+    if (res.success && res.channel) {
+      setStatusBanner({ ok: true, text: `Slack alert channel updated to ${res.channel}.` });
+    }
   };
 
   const handleVerifyAndConnect = async (e: React.FormEvent) => {
@@ -427,7 +497,7 @@ export const AppSettingsPage: React.FC = () => {
               onClick={() => setActiveTab(tab.id)}
               className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 activeTab === tab.id
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white '
                   : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
@@ -486,7 +556,7 @@ export const AppSettingsPage: React.FC = () => {
             return (
               <div
                 key={c.id}
-                className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 p-5 space-y-3.5 shadow-xs transition-all hover:border-zinc-300 dark:hover:border-zinc-700"
+                className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 p-5 space-y-3.5  transition-all hover:border-zinc-300 dark:hover:border-zinc-700"
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
@@ -557,7 +627,7 @@ export const AppSettingsPage: React.FC = () => {
       </div>
 
       {/* Live Synced Activity */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
@@ -609,7 +679,7 @@ export const AppSettingsPage: React.FC = () => {
       {activeTab === 'account' && (
         <div className="space-y-6">
           {/* Account Profile Card */}
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
               <Shield className="w-4 h-4 text-indigo-500" />
               <span>Account Profile & Role</span>
@@ -629,7 +699,7 @@ export const AppSettingsPage: React.FC = () => {
           </div>
 
       {/* Collapsible Advanced Settings */}
-      <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
@@ -773,7 +843,7 @@ export const AppSettingsPage: React.FC = () => {
       </div>
 
       {/* Sign Out Card */}
-      <div className="p-6 rounded-3xl bg-rose-50/30 dark:bg-rose-950/10 border border-rose-200/50 dark:border-rose-500/10 flex items-center justify-between">
+      <div className="p-6 rounded-xl bg-rose-50/30 dark:bg-rose-950/10 border border-rose-200/50 dark:border-rose-500/10 flex items-center justify-between">
         <div>
           <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200 flex items-center gap-2">
             <Shield className="w-4 h-4 text-rose-500" />
@@ -803,8 +873,8 @@ export const AppSettingsPage: React.FC = () => {
           ? `${basePublic}/api/integrations/google/oauth/callback`
           : `${basePublic}/api/integrations/${modalConnector.id}/oauth/callback`;
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-            <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-md bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] p-6 space-y-5 max-h-[90vh] overflow-y-auto">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center">
@@ -908,60 +978,96 @@ export const AppSettingsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleDirectGitHubFlow(modalConnector)}
-                    className="w-full py-3 px-4 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
+                    className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
                   >
-                    <GitPullRequest className="w-4 h-4" />
+                    <GitPullRequest className="w-4 h-4" strokeWidth={1.5} />
                     <span>{modalConnector.oauthReady ? 'Continue with GitHub' : 'Connect GitHub Directly'}</span>
                   </button>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center leading-relaxed">
+                  <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
                     {modalConnector.oauthReady
                       ? 'Redirects to GitHub to authorize your repositories.'
-                      : 'Opens GitHub to create & authorize your QuestO sync app in 2 clicks — no tokens required.'}
+                      : 'Opens GitHub to create & authorize your Questo sync app in 2 clicks — no tokens required.'}
                   </p>
                 </div>
-              ) : meta.oauthLabel ? (
+              ) : modalConnector.id === 'slack' ? (
                 <div className="space-y-3">
-                  {modalConnector.oauthReady ? (
-                    <a
-                      href={`${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`}
-                      className="w-full py-3 px-4 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>{meta.oauthLabel}</span>
-                    </a>
-                  ) : (
-                    <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                  {slackStatus?.connected && (
+                    <div className="p-3.5 rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-[#18181B] dark:text-[#FAFAFA]">
+                            {slackStatus.teamName || modalConnector.connectedAccount || 'Connected Slack Workspace'}
+                          </p>
+                          <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] font-mono">
+                            {slackStatus.channels.length} channels · {slackStatus.memberCount} members synced
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#16A34A]/10 text-[#16A34A] text-[11px] font-medium">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
+                          Connected
+                        </span>
+                      </div>
+
+                      {slackStatus.channels.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                            Active Alert & Standup Channel
+                          </label>
+                          <select
+                            disabled={slackChannelBusy}
+                            value={(slackStatus.defaultChannelName || modalConnector.target || '').replace(/^#/, '')}
+                            onChange={(e) => void handleSelectSlackChannel(e.target.value)}
+                            className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                          >
+                            {slackStatus.channels.map((ch) => (
+                              <option key={ch.id} value={ch.name}>
+                                #{ch.name} {ch.isPrivate ? '(private)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleSlackDirectLogin(modalConnector)}
+                    className="w-full h-10 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
+                  >
+                    <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                    <span>
+                      {slackStatus?.connected ? 'Switch / Sign in with another Slack Workspace' : 'Sign in with Slack'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
+                    Opens Slack login to authorize your workspace and automatically pull OAuth credentials, channels, and members.
+                  </p>
+
+                  {!modalConnector.oauthReady && showSlackHostSetup && (
+                    <div className="p-4 rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] space-y-3">
                       <div className="text-xs space-y-1.5">
-                        <p className="font-bold text-zinc-900 dark:text-white">
-                          {isGoogle ? 'Connect Google Workspace (Gmail, Calendar & Sheets)' : `1-Click ${modalConnector.name} OAuth Setup`}
+                        <p className="font-bold text-[#18181B] dark:text-[#FAFAFA]">
+                          One-Time Platform Slack App Setup
                         </p>
-                        {modalConnector.id === 'slack' ? (
-                          <a
-                            href={buildSlackManifestUrl(modalConnector)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold transition-colors"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Step 1: Create Pre-Configured Slack App</span>
-                          </a>
-                        ) : (
-                          <a
-                            href="https://console.cloud.google.com/apis/credentials"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Step 1: Open Google OAuth Credentials</span>
-                          </a>
-                        )}
-                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-zinc-500">
-                          <span className="truncate">Redirect URI: <code className="text-indigo-600 dark:text-indigo-400">{callbackUrl}</code></span>
+                        <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                          Register Questo once on Slack (or set <code className="font-mono">SLACK_CLIENT_ID</code> &amp; <code className="font-mono">SLACK_CLIENT_SECRET</code> in <code className="font-mono">backend/.env</code>) so every workspace entity can sign in with 1 click.
+                        </p>
+                        <a
+                          href={buildSlackManifestUrl(modalConnector)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-[#18181B] dark:text-[#FAFAFA] hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] text-[11px] font-semibold transition-ui"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[#4F46E5] dark:text-[#818CF8]" strokeWidth={1.5} />
+                          <span>Create Questo Slack App</span>
+                        </a>
+                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                          <span className="truncate font-mono">Redirect URI: {callbackUrl}</span>
                           <button
                             type="button"
                             onClick={() => handleCopyWebhook(`cb-${modalConnector.id}`, callbackUrl)}
-                            className="text-indigo-600 dark:text-indigo-400 font-semibold shrink-0 cursor-pointer"
+                            className="text-[#4F46E5] dark:text-[#818CF8] font-semibold shrink-0 cursor-pointer"
                           >
                             {copiedKey === `cb-${modalConnector.id}` ? 'Copied' : 'Copy URI'}
                           </button>
@@ -971,21 +1077,94 @@ export const AppSettingsPage: React.FC = () => {
                         type="text"
                         value={oauthClientId}
                         onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder={isGoogle ? 'Google OAuth Client ID' : 'Slack App Client ID'}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        placeholder="Slack App Client ID"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
                       />
                       <input
                         type="password"
                         value={oauthClientSecret}
                         onChange={(e) => setOauthClientSecret(e.target.value)}
-                        placeholder={isGoogle ? 'Google OAuth Client Secret' : 'Slack App Client Secret'}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        placeholder="Slack App Client Secret"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
                       />
                       <button
                         type="button"
                         disabled={connectBusy}
                         onClick={handleSaveOAuthAppAndLaunch}
-                        className="w-full py-2.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                        className="w-full h-9 rounded-lg bg-[#18181B] dark:bg-[#FAFAFA] text-[#FAFAFA] dark:text-[#18181B] text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {connectBusy ? 'Saving & Launching...' : 'Save App Keys & Sign in with Slack'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : meta.oauthLabel ? (
+                <div className="space-y-3">
+                  {modalConnector.oauthReady ? (
+                    <a
+                      href={`${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`}
+                      className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui"
+                    >
+                      <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                      <span>{meta.oauthLabel}</span>
+                    </a>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] space-y-3">
+                      <div className="text-xs space-y-1.5">
+                        <p className="font-bold text-[#18181B] dark:text-[#FAFAFA]">
+                          {isGoogle
+                            ? 'Connect Google Workspace (Gmail, Calendar & Sheets)'
+                            : modalConnector.id === 'teams'
+                            ? 'Microsoft Teams OAuth Setup (Azure AD App)'
+                            : `1-Click ${modalConnector.name} OAuth Setup`}
+                        </p>
+                        <a
+                          href={
+                            modalConnector.id === 'teams'
+                              ? 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'
+                              : 'https://console.cloud.google.com/apis/credentials'
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11px] font-semibold transition-ui"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>
+                            {modalConnector.id === 'teams'
+                              ? 'Step 1: Register Azure App for Teams'
+                              : 'Step 1: Open Google OAuth Credentials'}
+                          </span>
+                        </a>
+                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                          <span className="truncate font-mono">Redirect URI: {callbackUrl}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyWebhook(`cb-${modalConnector.id}`, callbackUrl)}
+                            className="text-[#4F46E5] dark:text-[#818CF8] font-semibold shrink-0 cursor-pointer"
+                          >
+                            {copiedKey === `cb-${modalConnector.id}` ? 'Copied' : 'Copy URI'}
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={oauthClientId}
+                        onChange={(e) => setOauthClientId(e.target.value)}
+                        placeholder={modalConnector.id === 'teams' ? 'Azure App Client ID' : 'Google OAuth Client ID'}
+                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      />
+                      <input
+                        type="password"
+                        value={oauthClientSecret}
+                        onChange={(e) => setOauthClientSecret(e.target.value)}
+                        placeholder={modalConnector.id === 'teams' ? 'Azure App Client Secret' : 'Google OAuth Client Secret'}
+                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      />
+                      <button
+                        type="button"
+                        disabled={connectBusy}
+                        onClick={handleSaveOAuthAppAndLaunch}
+                        className="w-full h-9 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition-ui disabled:opacity-50 cursor-pointer"
                       >
                         {connectBusy ? 'Saving...' : `Authorize & ${meta.oauthLabel}`}
                       </button>

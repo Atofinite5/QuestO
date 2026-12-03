@@ -1,284 +1,444 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  Sparkles, Settings, Sun, Moon, 
-  ArrowUpRight, Search, Menu, X, LogIn 
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowRight,
+  BookOpen,
+  ChevronDown,
+  Cpu,
+  HelpCircle,
+  Layers,
+  Menu,
+  Sparkles,
+  Workflow,
+  X,
 } from 'lucide-react';
-import { GithubIcon } from './GithubIcon';
-import { useAuth } from '../contexts/AuthContext';
+import { QuestoLogo } from './ui/Logo';
 
-interface NavbarProps {
-  blockerCount: number;
-  onOpenSettings: () => void;
+export interface NavbarProps {
+  onScrollToSection?: (id: string) => void;
   onOpenCommandPalette?: () => void;
-  onScrollToSection: (id: string) => void;
-  activeTab: string;
-  setActiveTab: (tab: string) => void;
-  darkMode: boolean;
-  onToggleTheme: () => void;
+  onOpenSettings?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
-  blockerCount,
-  onOpenSettings,
-  onOpenCommandPalette,
-  onScrollToSection,
-  activeTab,
-  setActiveTab,
-  darkMode,
-  onToggleTheme
-}) => {
-  const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+interface DropdownItem {
+  label: string;
+  description: string;
+  target: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
 
-  const handleNavClick = (action: () => void) => {
-    action();
-    setMobileMenuOpen(false);
+const PRODUCT_ITEMS: DropdownItem[] = [
+  {
+    label: 'questo agent',
+    description: 'Autonomous planning and blocker resolution in one command.',
+    target: 'features',
+    icon: Sparkles,
+  },
+  {
+    label: 'Team memory',
+    description: 'Persistent context across engineering docs, PRs, and threads.',
+    target: 'features',
+    icon: Cpu,
+  },
+  {
+    label: 'Connected workflows',
+    description: 'Sync Slack, GitHub, Jira, and calendar without manual handoffs.',
+    target: 'how-it-works',
+    icon: Workflow,
+  },
+];
+
+const RESOURCE_ITEMS: DropdownItem[] = [
+  {
+    label: 'Brand & design system',
+    description: 'Explore the Unblocked Grid mark and kinetic system showcase.',
+    target: 'logo-showcase',
+    icon: Layers,
+  },
+  {
+    label: 'Customer stories',
+    description: 'See how modern product and eng teams unblock delivery.',
+    target: 'testimonials',
+    icon: BookOpen,
+  },
+  {
+    label: 'FAQ & support',
+    description: 'Answers on security, rollout, pricing, and workspace invites.',
+    target: 'faq',
+    icon: HelpCircle,
+  },
+];
+
+export const Navbar: React.FC<NavbarProps> = ({ onScrollToSection }) => {
+  const [scrolled, setScrolled] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<'product' | 'resources' | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenDropdown(null);
+        setMobileOpen(false);
+      }
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenDropdown(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onClickOutside);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.body.style.overflow = mobileOpen ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [mobileOpen]);
+
+  const navigateTo = (id: string) => {
+    setOpenDropdown(null);
+    setMobileOpen(false);
+    if (onScrollToSection) {
+      onScrollToSection(id);
+      return;
+    }
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[68px] flex items-center justify-between gap-2 sm:gap-4">
-        
-        {/* Left: Brand Identity */}
-        <button
-          type="button"
-          onClick={() => onScrollToSection('hero')}
-          className="flex items-center gap-2 p-1 -ml-1 rounded-2xl group text-left shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          aria-label="QuestO Home"
+    <>
+      <header
+        ref={navRef}
+        className={`fixed inset-x-0 z-50 transition-all duration-300 ${
+          scrolled ? 'top-3 px-4 sm:px-6' : 'top-0 px-4 sm:px-8'
+        }`}
+      >
+        <nav
+          aria-label="Primary"
+          className={`mx-auto flex items-center justify-between transition-all duration-300 ${
+            scrolled
+              ? 'max-w-[1180px] h-16 px-5 sm:px-6 rounded-full bg-white/90 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_14px_40px_rgba(15,23,42,0.08)]'
+              : 'max-w-[1240px] h-[84px] px-1 rounded-none bg-transparent border border-transparent'
+          }`}
         >
-          <span className="font-sans font-black text-base sm:text-lg leading-none tracking-[-0.03em] px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 dark:from-indigo-500/15 dark:via-violet-500/15 dark:to-cyan-500/15 ring-1 ring-indigo-200/70 dark:ring-indigo-500/30 text-zinc-950 dark:text-white shrink-0">
-            Quest<span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 bg-clip-text text-transparent">O</span>
-          </span>
-        </button>
-
-        {/* Center: Desktop Navigation Floating Pill (Shown on lg+ screens to prevent squishing) */}
-        <nav className="hidden lg:flex items-center p-1 rounded-full bg-zinc-100/80 dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800/80 text-xs font-medium text-zinc-600 dark:text-zinc-300 shrink-0">
-          <button
-            type="button"
-            onClick={() => onScrollToSection('hero')}
-            className="px-3.5 py-1.5 rounded-full hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap"
-          >
-            Overview
-          </button>
-          
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('eod');
-              onScrollToSection('command-center');
-            }}
-            className={`px-3.5 py-1.5 rounded-full transition-colors flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap ${
-              activeTab === 'eod' 
-                ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white font-semibold shadow-xs' 
-                : 'hover:text-zinc-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/60'
-            }`}
-          >
-            <span>Blocker Desk</span>
-            {blockerCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-                {blockerCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('roadmap');
-              onScrollToSection('command-center');
-            }}
-            className={`px-3.5 py-1.5 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap ${
-              activeTab === 'roadmap' 
-                ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white font-semibold shadow-xs' 
-                : 'hover:text-zinc-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/60'
-            }`}
-          >
-            Roadmaps
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('applicants');
-              onScrollToSection('command-center');
-            }}
-            className={`px-3.5 py-1.5 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap ${
-              activeTab === 'applicants' 
-                ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white font-semibold shadow-xs' 
-                : 'hover:text-zinc-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/60'
-            }`}
-          >
-            Talent
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onScrollToSection('features')}
-            className="px-3.5 py-1.5 rounded-full hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap"
-          >
-            Features
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onScrollToSection('architecture')}
-            className="px-3.5 py-1.5 rounded-full hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 whitespace-nowrap"
-          >
-            Architecture
-          </button>
-        </nav>
-
-        {/* Right: Actions & ADPList-Style Pill CTA */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          
-          {/* Quick Command Launcher Button */}
-          {onOpenCommandPalette && (
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              aria-label="Open Command Palette"
-              className="flex items-center gap-2 px-2.5 sm:px-3 h-9 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-xs font-medium transition-colors border border-zinc-200/80 dark:border-zinc-800 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-            >
-              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="hidden xl:inline whitespace-nowrap">Search actions</span>
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500">
-                ⌘K
-              </kbd>
-            </button>
-          )}
-
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Toggle Theme"
-            className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-          </button>
-
-          {/* Settings Modal */}
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Open Settings"
-            className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          {/* GitHub Icon */}
+          {/* Left: medium logo */}
           <a
-            href="https://github.com/Atofinite5/QuestO"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="View Source on GitHub"
-            className="hidden md:flex w-9 h-9 items-center justify-center rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            aria-label="questo home"
+            className="flex items-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5]"
           >
-            <GithubIcon className="w-4 h-4" />
+            <QuestoLogo size="md" variant={scrolled ? 'light' : 'dark'} />
           </a>
 
-          {/* ADPList Style Primary Pill CTA (Guaranteed Single-Line No-Wrap) */}
-          <button
-            type="button"
-            onClick={() => navigate(isAuthenticated ? '/app' : '/login')}
-            className="h-9 sm:h-10 px-3.5 sm:px-5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs sm:text-sm font-semibold hover:opacity-90 transition-opacity shadow-sm flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
-          >
-            <span className="whitespace-nowrap select-none">
-              <span className="inline sm:hidden">{isAuthenticated ? 'App' : 'Sign In'}</span>
-              <span className="hidden sm:inline">{isAuthenticated ? 'Open Workspace' : 'Sign In to Workspace'}</span>
-            </span>
-            <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-          </button>
+          {/* Center links (medium sizing) */}
+          <div className="hidden lg:flex items-center gap-1.5 relative">
+            {/* Product dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'product'}
+                aria-haspopup="menu"
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'product' ? null : 'product'))
+                }
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                  scrolled
+                    ? 'text-[#5B5B6B] hover:text-[#141414] hover:bg-[#141414]/[0.04]'
+                    : 'text-white/85 hover:text-white hover:bg-white/[0.08]'
+                }`}
+              >
+                <span>Product</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform duration-200 ${
+                    openDropdown === 'product' ? 'rotate-180' : 'opacity-65'
+                  }`}
+                />
+              </button>
 
-          {/* Mobile Menu Hamburger Toggle (Shown on < lg screens) */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label={mobileMenuOpen ? 'Close Menu' : 'Open Menu'}
-            className="lg:hidden w-9 h-9 flex items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+              <AnimatePresence>
+                {openDropdown === 'product' && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                    role="menu"
+                    className="absolute left-0 top-full mt-3 w-[330px] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
+                  >
+                    {PRODUCT_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => navigateTo(item.target)}
+                          className="w-full flex items-start gap-3 p-3 rounded-xl text-left hover:bg-[#F7F7FB] transition-colors group"
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-[#EEF0FF] border border-[#5046E5]/15 flex items-center justify-center shrink-0 text-[#5046E5] group-hover:bg-[#5046E5] group-hover:text-white transition-colors">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold text-[#141414] font-manrope">
+                              {item.label}
+                            </div>
+                            <p className="text-xs text-[#5B5B6B] leading-relaxed mt-0.5">
+                              {item.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
-        </div>
-
-      </div>
-
-      {/* Mobile Drawer Dropdown */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xl px-4 py-4 space-y-2 animate-fade-in shadow-xl">
-          <button
-            type="button"
-            onClick={() => handleNavClick(() => onScrollToSection('hero'))}
-            className="w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            Overview
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavClick(() => {
-              setActiveTab('eod');
-              onScrollToSection('command-center');
-            })}
-            className="w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors flex items-center justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <span>Blocker Desk</span>
-            {blockerCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-                {blockerCount} Alerts
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavClick(() => {
-              setActiveTab('roadmap');
-              onScrollToSection('command-center');
-            })}
-            className="w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            Founder ➔ CTO Roadmaps
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavClick(() => {
-              setActiveTab('applicants');
-              onScrollToSection('command-center');
-            })}
-            className="w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            Talent & Candidate Pipeline
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavClick(() => onScrollToSection('features'))}
-            className="w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            Architecture Features
-          </button>
-
-          <div className="pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between px-2">
-            <a
-              href="https://github.com/Atofinite5/QuestO"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
+            <button
+              type="button"
+              onClick={() => navigateTo('features')}
+              className={`px-4 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'text-[#5B5B6B] hover:text-[#141414] hover:bg-[#141414]/[0.04]'
+                  : 'text-white/85 hover:text-white hover:bg-white/[0.08]'
+              }`}
             >
-              <GithubIcon className="w-3.5 h-3.5" />
-              <span>GitHub Repository</span>
-            </a>
-            <span className="text-[11px] font-mono text-zinc-400">Questo v2.0</span>
-          </div>
-        </div>
-      )}
+              Features
+            </button>
 
-    </header>
+            <button
+              type="button"
+              onClick={() => navigateTo('how-it-works')}
+              className={`px-4 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'text-[#5B5B6B] hover:text-[#141414] hover:bg-[#141414]/[0.04]'
+                  : 'text-white/85 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              Solutions
+            </button>
+
+            {/* Resources dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'resources'}
+                aria-haspopup="menu"
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'resources' ? null : 'resources'))
+                }
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                  scrolled
+                    ? 'text-[#5B5B6B] hover:text-[#141414] hover:bg-[#141414]/[0.04]'
+                    : 'text-white/85 hover:text-white hover:bg-white/[0.08]'
+                }`}
+              >
+                <span>Resources</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform duration-200 ${
+                    openDropdown === 'resources' ? 'rotate-180' : 'opacity-65'
+                  }`}
+                />
+              </button>
+
+              <AnimatePresence>
+                {openDropdown === 'resources' && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                    role="menu"
+                    className="absolute left-0 top-full mt-3 w-[330px] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
+                  >
+                    {RESOURCE_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => navigateTo(item.target)}
+                          className="w-full flex items-start gap-3 p-3 rounded-xl text-left hover:bg-[#F7F7FB] transition-colors group"
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-[#EEF0FF] border border-[#5046E5]/15 flex items-center justify-center shrink-0 text-[#5046E5] group-hover:bg-[#5046E5] group-hover:text-white transition-colors">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold text-[#141414] font-manrope">
+                              {item.label}
+                            </div>
+                            <p className="text-xs text-[#5B5B6B] leading-relaxed mt-0.5">
+                              {item.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('pricing')}
+              className={`px-4 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'text-[#5B5B6B] hover:text-[#141414] hover:bg-[#141414]/[0.04]'
+                  : 'text-white/85 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              Pricing
+            </button>
+          </div>
+
+          {/* Right CTAs matching reference pill hierarchy */}
+          <div className="hidden lg:flex items-center gap-3">
+            <Link
+              to="/login"
+              className={`px-3.5 py-2 rounded-full text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'text-[#5B5B6B] hover:text-[#141414]'
+                  : 'text-white/90 hover:text-white'
+              }`}
+            >
+              Log in
+            </Link>
+            <button
+              type="button"
+              onClick={() => navigateTo('cta')}
+              className={`px-5 py-2.5 rounded-full text-[14px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'bg-[#F7F7FB] hover:bg-[#EEF0FF] text-[#141414] border border-[#E7E7EF]'
+                  : 'bg-[#07112B]/65 hover:bg-[#07112B]/85 text-white border border-white/15 backdrop-blur-md'
+              }`}
+            >
+              Get in touch
+            </button>
+            <Link
+              to="/login?mode=signup"
+              className={`px-5 py-2.5 rounded-full text-[14px] font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+                scrolled
+                  ? 'bg-[#5046E5] hover:bg-[#4338CA] text-white shadow-[0_6px_20px_rgba(80,70,229,0.3)]'
+                  : 'bg-white hover:bg-white/90 text-[#07112B] shadow-[0_8px_24px_rgba(0,0,0,0.18)]'
+              }`}
+            >
+              Book a demo
+            </Link>
+          </div>
+
+          {/* Mobile hamburger */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileOpen}
+            className={`lg:hidden w-11 h-11 rounded-full flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5046E5] ${
+              scrolled
+                ? 'bg-white border border-[#E7E7EF] text-[#141414] hover:bg-[#F7F7FB]'
+                : 'bg-white/15 border border-white/25 text-white backdrop-blur-md hover:bg-white/25'
+            }`}
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        </nav>
+      </header>
+
+      {/* Fullscreen light mobile menu */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile navigation"
+            className="fixed inset-0 z-[60] bg-[#FFFFFF] text-[#141414] flex flex-col justify-between p-6 overflow-y-auto lg:hidden"
+          >
+            <div>
+              <div className="flex items-center justify-between h-12">
+                <QuestoLogo size="md" variant="light" />
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="w-10 h-10 rounded-full flex items-center justify-center bg-[#F7F7FB] border border-[#E7E7EF] text-[#141414]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="mt-10 flex flex-col gap-2">
+                {[
+                  { label: 'Product', id: 'features' },
+                  { label: 'Features', id: 'features' },
+                  { label: 'Solutions', id: 'how-it-works' },
+                  { label: 'Resources', id: 'logo-showcase' },
+                  { label: 'Pricing', id: 'pricing' },
+                  { label: 'FAQ', id: 'faq' },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className="flex items-center justify-between py-3.5 border-b border-[#E7E7EF] text-left text-2xl font-manrope font-bold tracking-[-0.02em] text-[#141414] hover:text-[#5046E5] transition-colors"
+                  >
+                    <span>{item.label}</span>
+                    <ArrowRight className="w-5 h-5 text-[#8A8A99]" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-8 flex flex-col gap-3">
+              <Link
+                to="/login"
+                onClick={() => setMobileOpen(false)}
+                className="w-full py-3.5 text-center rounded-full text-sm font-medium text-[#5B5B6B] hover:text-[#141414] border border-[#E7E7EF] bg-[#F7F7FB]"
+              >
+                Log in
+              </Link>
+              <button
+                type="button"
+                onClick={() => navigateTo('cta')}
+                className="w-full py-3.5 rounded-full text-sm font-semibold bg-white text-[#141414] border border-[#E7E7EF]"
+              >
+                Get in touch
+              </button>
+              <Link
+                to="/login?mode=signup"
+                onClick={() => setMobileOpen(false)}
+                className="w-full py-3.5 text-center rounded-full text-sm font-semibold bg-[#5046E5] hover:bg-[#4338CA] text-white shadow-[0_8px_24px_rgba(80,70,229,0.32)]"
+              >
+                Book a demo
+              </Link>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 };

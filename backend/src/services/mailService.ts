@@ -106,7 +106,8 @@ export function isMailConfigured(): boolean {
 
 export function getMailSenderAddress(): string {
   if (isSmtpConfigured()) return getSmtpConfig().from;
-  return env.hostingerMailFrom || env.smtpFrom || 'bhargav@questo.sbs';
+  if (cachedMailbox?.address) return cachedMailbox.address;
+  return env.hostingerMailFrom || env.smtpFrom || 'team@questo.sbs';
 }
 
 function getSmtpTransporter(cfg: SmtpConfig): Transporter {
@@ -264,7 +265,10 @@ export async function resolveHostingerMailbox(overrideToken?: string): Promise<H
   const json = (await res.json()) as { data?: { mailboxes?: HostingerMailboxInfo[] } };
   const list = json.data?.mailboxes || [];
   const preferred =
-    list.find((m) => m.address.toLowerCase() === (env.hostingerMailFrom || '').toLowerCase()) || list[0];
+    list.find((m) => m.address.toLowerCase() === (env.hostingerMailFrom || '').toLowerCase()) ||
+    list.find((m) => m.address.toLowerCase() === 'tech@questo.sbs') ||
+    list.find((m) => m.address.toLowerCase() === 'team@questo.sbs') ||
+    list[0];
 
   if (preferred && !overrideToken) cachedMailbox = preferred;
   return preferred || null;
@@ -487,6 +491,8 @@ export function renderQuestOEmailTemplate(
     organizerName?: string;
     organizerEmail?: string;
     isExecutiveOrganizer?: boolean;
+    teamLabel?: string;
+    providerLabel?: string;
   }
 ): { subject: string; text: string; html: string } {
   const loginUrl = `${env.frontendUrl}/login`;
@@ -518,7 +524,8 @@ export function renderQuestOEmailTemplate(
   }
 
   if (kind === 'meeting_invite') {
-    const subject = `Meeting Invite: ${data.meetingTitle || 'QuestO Sync'} (${data.scheduledAt || ''})`;
+    const teamTag = data.teamLabel ? ` [${data.teamLabel}]` : '';
+    const subject = `Meeting Invite${teamTag}: ${data.meetingTitle || 'Questo Sync'} (${data.scheduledAt || ''})`;
     const agendaHtml = (data.agenda || []).length
       ? `<div style="margin:14px 0;padding:12px 14px;border-radius:12px;background:#f4f4f5;"><strong>Agenda:</strong><ul style="margin:8px 0 0;padding-left:18px;">${(data.agenda || [])
           .map((a) => `<li>${escapeHtml(a)}</li>`)
@@ -528,18 +535,20 @@ export function renderQuestOEmailTemplate(
     const organizerLine = data.isExecutiveOrganizer
       ? `Leadership Invite (${escapeHtml(getMailSenderAddress())})`
       : `${escapeHtml(data.organizerName || 'Team Member')} (${escapeHtml(data.organizerEmail || '')})`;
+    const teamRow = data.teamLabel ? `<br/><strong>Team:</strong> ${escapeHtml(data.teamLabel)}` : '';
+    const providerRow = data.providerLabel ? `<br/><strong>Room Provider:</strong> ${escapeHtml(data.providerLabel)}` : '';
     const html = wrapEmailLayout(
-      data.isExecutiveOrganizer ? 'CTO / Leadership Meeting' : 'Team Meeting Invite',
-      data.meetingTitle || 'QuestO Engineering Sync',
-      `<p>You are invited to a live QuestO session.</p>
-       <p><strong>Organizer:</strong> ${organizerLine}<br/>
+      data.teamLabel ? `${data.teamLabel} Meeting` : data.isExecutiveOrganizer ? 'CTO / Leadership Meeting' : 'Team Meeting Invite',
+      data.meetingTitle || 'Questo Engineering Sync',
+      `<p>You are invited to a live Questo session.</p>
+       <p><strong>Organizer:</strong> ${organizerLine}${teamRow}${providerRow}<br/>
        <strong>When:</strong> ${escapeHtml(data.scheduledAt || 'Scheduled')}<br/>
        <strong>Duration:</strong> ${data.duration || 30} minutes</p>
        ${agendaHtml}`,
       'Join Video Call',
       joinUrl
     );
-    const text = `Meeting Invite: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
+    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
     return { subject, text, html };
   }
 
