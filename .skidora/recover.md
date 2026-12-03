@@ -23,3 +23,4 @@
 - [2026-12-03] Cleared non-SUPER_ADMIN personas from `DEV_ACCOUNTS` (`AuthContext.tsx`) and `DEV_WORKSPACE_DIRECTORY` (`backend/src/index.ts`), leaving only `admin@questo.app` (`SUPER_ADMIN`).
 - [2026-12-02] Deployed & activated 7 production workflows on quest01.app.n8n.cloud (incl. WtdCAE1S4Uj6rw2j Master Orchestrator), synced questo/n8n/*.json, wired resolveN8nWebhookUrl() in backend, verified HTTP 200 + live EOD-to-nn executions (1..10 success).
 - [2026-12-03] Implemented AWS-style Governing Org (`Questo Global HQ` -> Organizations & Limits) vs isolated Tenant Org workspaces (`org_id` migration, backend `X-Questo-Org-Id` scoping, `AuthContext` switch/exit, `PlatformAdminPage` workspace launch).
+- [2026-12-03] Added Parent Org all-roles RBAC clearance switcher (`AuthContext`/`DashboardLayout`), auto-purge of stale removed `dev-*` sessions, and Tenant Admin manual member add/role-change/remove CRUD (`/api/team`, `TeamPage.tsx`).

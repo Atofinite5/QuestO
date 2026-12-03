@@ -42,6 +42,8 @@ interface AuthContextType {
   baseUser: User | null;
   activeTenantOrg: TenantOrgItem | null;
   isGoverningMode: boolean;
+  assumedRole: UserRole | null;
+  setAssumedRole: (role: UserRole | null) => void;
   enterTenantOrg: (org: TenantOrgItem) => void;
   exitToGoverningOrg: () => void;
   isAuthenticated: boolean;
@@ -113,24 +115,34 @@ async function loadCompanyUser(session: Session): Promise<User> {
 }
 
 const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
+const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
+
+function readValidStoredDemoUser(): User | null {
+  if (typeof window === 'undefined') return null;
+  const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
+  if (!saved) return null;
+  try {
+    const parsed = JSON.parse(saved) as User;
+    if (parsed?.id?.startsWith('dev-') && !DEV_ACCOUNTS.some((a) => a.id === parsed.id)) {
+      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+    return null;
+  }
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved) as User;
-          if (parsed?.role && parsed.role !== 'SUPER_ADMIN') {
-            ApiService.setActiveOrgId(parsed.companyId);
-          }
-          return parsed;
-        } catch {
-          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-        }
-      }
+    const parsed = readValidStoredDemoUser();
+    if (parsed?.role && parsed.role !== 'SUPER_ADMIN') {
+      ApiService.setActiveOrgId(parsed.companyId);
     }
-    return null;
+    return parsed;
   });
   const [activeTenantOrg, setActiveTenantOrg] = useState<TenantOrgItem | null>(() => {
     if (typeof window !== 'undefined') {
@@ -149,6 +161,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return null;
   });
+  const [assumedRole, setAssumedRoleState] = useState<UserRole | null>(() => {
+    if (typeof window !== 'undefined') {
+      const savedRole = localStorage.getItem(ASSUMED_ROLE_STORAGE_KEY) as UserRole | null;
+      return savedRole || null;
+    }
+    return null;
+  });
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -157,19 +176,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syncSession = async (session: Session | null) => {
       if (!active) return;
 
-      // First check if a dev session exists in localStorage
-      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
-      if (savedDevUser) {
-        try {
-          const parsed = JSON.parse(savedDevUser);
-          if (active) {
-            setUser(parsed);
-            setIsLoading(false);
-          }
-          return;
-        } catch {
-          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      // First check if a valid dev session exists in localStorage
+      const parsed = readValidStoredDemoUser();
+      if (parsed) {
+        if (active) {
+          setUser(parsed);
+          setIsLoading(false);
         }
+        return;
       }
 
       if (!session) {
@@ -198,12 +212,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (!isSupabaseConfigured) {
       // Demo mode only
-      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
-      if (savedDevUser) {
-        try {
-          setUser(JSON.parse(savedDevUser));
-        } catch {}
-      }
+      const parsed = readValidStoredDemoUser();
+      if (parsed) setUser(parsed);
       setIsLoading(false);
       return () => { active = false; };
     }
@@ -211,9 +221,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     supabase.auth.getSession().then(({ data }) => syncSession(data.session));
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      // If dev user is saved, keep dev user active unless explicit sign out
-      const savedDevUser = typeof window !== 'undefined' ? localStorage.getItem(DEMO_USER_STORAGE_KEY) : null;
-      if (savedDevUser) {
+      // If valid dev user is saved, keep dev user active unless explicit sign out
+      if (readValidStoredDemoUser()) {
         setIsLoading(false);
         return;
       }
@@ -300,13 +309,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [user]);
 
+  const setAssumedRole = useCallback((nextRole: UserRole | null) => {
+    if (!user || user.role !== 'SUPER_ADMIN') return;
+    const normalized = nextRole === 'SUPER_ADMIN' ? null : nextRole;
+    setAssumedRoleState(normalized);
+    if (typeof window !== 'undefined') {
+      try {
+        if (normalized) localStorage.setItem(ASSUMED_ROLE_STORAGE_KEY, normalized);
+        else localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      } catch {}
+    }
+  }, [user]);
+
   const exitToGoverningOrg = useCallback(() => {
     const prevOrg = activeTenantOrg;
     ApiService.setActiveOrgId('');
     setActiveTenantOrg(null);
+    setAssumedRoleState(null);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
       } catch {}
     }
     if (user && prevOrg) {
@@ -389,9 +412,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     ApiService.setActiveOrgId('');
     setActiveTenantOrg(null);
+    setAssumedRoleState(null);
     if (typeof window !== 'undefined') {
       try {
-        const toRemove: string[] = [ACTIVE_TENANT_STORAGE_KEY, DEMO_USER_STORAGE_KEY, 'questo_notifications_v3'];
+        const toRemove: string[] = [ACTIVE_TENANT_STORAGE_KEY, ASSUMED_ROLE_STORAGE_KEY, DEMO_USER_STORAGE_KEY, 'questo_notifications_v3'];
         for (let i = 0; i < localStorage.length; i += 1) {
           const k = localStorage.key(i);
           if (
@@ -425,12 +449,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
       return {
         ...user,
+        role: assumedRole || 'SUPER_ADMIN',
         companyId: activeTenantOrg.id,
         companyName: activeTenantOrg.name,
       };
     }
     return user;
-  }, [user, activeTenantOrg]);
+  }, [user, activeTenantOrg, assumedRole]);
 
   const isGoverningMode = Boolean(user?.role === 'SUPER_ADMIN' && !activeTenantOrg);
 
@@ -440,6 +465,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       baseUser: user,
       activeTenantOrg: user?.role === 'SUPER_ADMIN' ? activeTenantOrg : null,
       isGoverningMode,
+      assumedRole: user?.role === 'SUPER_ADMIN' ? assumedRole : null,
+      setAssumedRole,
       enterTenantOrg,
       exitToGoverningOrg,
       isAuthenticated: !!user,
@@ -450,7 +477,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, activeTenantOrg, isGoverningMode, enterTenantOrg, exitToGoverningOrg, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

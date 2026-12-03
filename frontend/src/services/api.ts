@@ -1007,6 +1007,9 @@ export class ApiService {
     role: string;
     department?: string;
     customNote?: string;
+    sendEmail?: boolean;
+    actorRole?: string;
+    actorEmail?: string;
   }): Promise<{
     status: string;
     emailSent: boolean;
@@ -1015,7 +1018,8 @@ export class ApiService {
     member?: import('../types').TeamMember;
   }> {
     try {
-      const res = await fetch(`${this.API_BASE_URL}/api/mail/invite`, {
+      const endpoint = payload.sendEmail === false ? '/api/team' : '/api/mail/invite';
+      const res = await fetch(`${this.API_BASE_URL}${endpoint}`, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify(payload),
@@ -1039,6 +1043,61 @@ export class ApiService {
         emailSent: false,
         emailError: err instanceof Error ? err.message : 'Backend unreachable',
       };
+    }
+  }
+
+  public static async updateTeamMemberRole(
+    email: string,
+    role: string,
+    actor?: { actorRole?: string; actorEmail?: string }
+  ): Promise<{ success: boolean; member?: import('../types').TeamMember; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/team/${encodeURIComponent(email)}/role`, {
+        method: 'PATCH',
+        headers: this.buildHeaders(),
+        body: JSON.stringify({ role, ...(actor || {}) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { success: false, message: data?.message || `HTTP ${res.status}` };
+      }
+      if (data?.member) {
+        const list = this.readLocal<import('../types').TeamMember>(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+        this.writeLocal(
+          STORAGE_TEAM_KEY,
+          list.map((m) => (m.email.toLowerCase() === email.toLowerCase() ? data.member : m))
+        );
+      }
+      return { success: true, member: data?.member };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Backend unreachable' };
+    }
+  }
+
+  public static async removeTeamMember(
+    email: string,
+    actor?: { actorRole?: string; actorEmail?: string }
+  ): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/team/${encodeURIComponent(email)}`, {
+        method: 'DELETE',
+        headers: this.buildHeaders(),
+        body: JSON.stringify(actor || {}),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { success: false, message: data?.message || `HTTP ${res.status}` };
+      }
+      const list = this.readLocal<import('../types').TeamMember>(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+      this.writeLocal(
+        STORAGE_TEAM_KEY,
+        list.filter((m) => m.email.toLowerCase() !== email.toLowerCase())
+      );
+      return { success: true };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Backend unreachable' };
     }
   }
 

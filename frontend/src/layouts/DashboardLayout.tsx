@@ -19,7 +19,8 @@ import { useAuth, DevAccount } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction, TenantOrgItem } from '../services/api';
-import { PERMISSIONS } from '../lib/permissions';
+import { PERMISSIONS, ROLE_CATALOG } from '../lib/permissions';
+import { UserRole } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 interface SidebarLink {
@@ -36,7 +37,7 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, logout, activeTenantOrg, isGoverningMode, enterTenantOrg, exitToGoverningOrg } = useAuth();
+  const { user, baseUser, logout, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
@@ -129,7 +130,7 @@ export const DashboardLayout: React.FC = () => {
 
   const handleRunAgentRef = useRef(handleRunAgent);
   handleRunAgentRef.current = handleRunAgent;
-  const canShowOrgSwitcher = user?.role === 'SUPER_ADMIN';
+  const canShowOrgSwitcher = baseUser?.role === 'SUPER_ADMIN';
 
   useEffect(() => {
     if (!devSwitcherOpen || !canShowOrgSwitcher) return;
@@ -873,6 +874,54 @@ export const DashboardLayout: React.FC = () => {
                       );
                     })}
                   </div>
+                )}
+              </div>
+
+              {/* Parent Org All-Roles RBAC Selector */}
+              <div className="space-y-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Parent Org RBAC Clearance (All Roles Available)
+                  </span>
+                  <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
+                    Current: {(assumedRole || 'SUPER_ADMIN').replace('_', ' ')}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ROLE_CATALOG.map((spec) => {
+                    const selected = (assumedRole || 'SUPER_ADMIN') === spec.role;
+                    const disabledInGov = isGoverningMode && spec.role !== 'SUPER_ADMIN';
+                    return (
+                      <button
+                        key={spec.role}
+                        type="button"
+                        disabled={disabledInGov}
+                        onClick={() => {
+                          setAssumedRole(spec.role === 'SUPER_ADMIN' ? null : (spec.role as UserRole));
+                          setDevSwitcherOpen(false);
+                        }}
+                        title={
+                          disabledInGov
+                            ? 'Open a Tenant Organization above to preview tenant-scoped roles'
+                            : spec.summary
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                          disabledInGov
+                            ? 'opacity-40 cursor-not-allowed bg-zinc-100 dark:bg-zinc-800 text-zinc-400'
+                            : selected
+                            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 cursor-pointer'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer'
+                        }`}
+                      >
+                        {spec.role.replace('_', ' ')}
+                      </button>
+                    );
+                  })}
+                </div>
+                {isGoverningMode && (
+                  <p className="text-[10px] text-zinc-400">
+                    Governing Org holds all privileges (`SUPER ADMIN`). Enter any Tenant Organization above to test individual tenant roles.
+                  </p>
                 )}
               </div>
             </div>

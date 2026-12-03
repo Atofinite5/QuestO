@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
-  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle
+  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2
 } from 'lucide-react';
-import { TeamMember } from '../../types';
+import { TeamMember, UserRole } from '../../types';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
-import { PERMISSIONS } from '../../lib/permissions';
+import { PERMISSIONS, TENANT_ROLE_OPTIONS } from '../../lib/permissions';
 
 const AVATAR_TONES = [
   'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
@@ -34,7 +34,7 @@ const getRoleGroup = (role: string): 'Leadership' | 'Engineering' | 'Interns' =>
 
 export const TeamPage: React.FC = () => {
   const { user } = useAuth();
-  const canInvite = PERMISSIONS.canAssignTasks(user?.role);
+  const canManageTeam = PERMISSIONS.canManageTeamMembers(user?.role);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,10 +43,12 @@ export const TeamPage: React.FC = () => {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<'INTERN' | 'ENGINEER' | 'TRIAL_CANDIDATE' | 'TEAM_LEAD'>('INTERN');
+  const [inviteRole, setInviteRole] = useState<UserRole>('ENGINEER');
   const [inviteDept, setInviteDept] = useState('Engineering');
   const [inviteNote, setInviteNote] = useState('');
+  const [sendEmailInvite, setSendEmailInvite] = useState(true);
   const [inviting, setInviting] = useState(false);
+  const [updatingEmail, setUpdatingEmail] = useState<string | null>(null);
   const [inviteBanner, setInviteBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadTeam = () => ApiService.getTeam().then(setTeam);
@@ -57,16 +59,20 @@ export const TeamPage: React.FC = () => {
 
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail.trim() || !inviteName.trim()) return;
+    if (!canManageTeam || !inviteEmail.trim() || !inviteName.trim()) return;
     setInviting(true);
     setInviteBanner(null);
 
+    const addedName = inviteName.trim();
     const res = await ApiService.sendInvite({
-      name: inviteName.trim(),
+      name: addedName,
       email: inviteEmail.trim(),
       role: inviteRole,
       department: inviteDept.trim() || 'Engineering',
       customNote: inviteNote.trim(),
+      sendEmail: sendEmailInvite,
+      actorRole: user?.role,
+      actorEmail: user?.email,
     });
 
     await loadTeam();
@@ -77,11 +83,49 @@ export const TeamPage: React.FC = () => {
     setInviteNote('');
     setInviteBanner(
       res.status === 'error'
-        ? { ok: false, text: `Failed to invite ${inviteName.trim()}: ${res.emailError || 'Backend error'}` }
+        ? { ok: false, text: `Failed to add ${addedName}: ${res.emailError || 'Backend error'}` }
+        : !sendEmailInvite
+        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) to this organization.` }
         : res.emailSent
-        ? { ok: true, text: `Invited ${inviteName.trim()} (${inviteRole}) and sent welcome email from ${res.from || 'team@questo.sbs'}.` }
-        : { ok: false, text: `Added ${inviteName.trim()} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
+        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and sent welcome email from ${res.from || 'QuestO Mail'}.` }
+        : { ok: false, text: `Added ${addedName} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
     );
+  };
+
+  const handleRoleChange = async (member: TeamMember, nextRole: UserRole) => {
+    if (!canManageTeam || member.role === nextRole) return;
+    setUpdatingEmail(member.email);
+    const res = await ApiService.updateTeamMemberRole(member.email, nextRole, {
+      actorRole: user?.role,
+      actorEmail: user?.email,
+    });
+    if (res.success) {
+      await loadTeam();
+      setInviteBanner({ ok: true, text: `Updated ${member.name}'s role to ${nextRole.replace('_', ' ')}.` });
+    } else {
+      setInviteBanner({ ok: false, text: res.message || `Could not update role for ${member.name}.` });
+    }
+    setUpdatingEmail(null);
+  };
+
+  const handleRemoveMember = async (member: TeamMember) => {
+    if (!canManageTeam) return;
+    if (user?.email && member.email.toLowerCase() === user.email.toLowerCase()) {
+      setInviteBanner({ ok: false, text: 'You cannot remove your own currently signed-in account.' });
+      return;
+    }
+    setUpdatingEmail(member.email);
+    const res = await ApiService.removeTeamMember(member.email, {
+      actorRole: user?.role,
+      actorEmail: user?.email,
+    });
+    if (res.success) {
+      await loadTeam();
+      setInviteBanner({ ok: true, text: `Removed ${member.name} (${member.email}) from this organization.` });
+    } else {
+      setInviteBanner({ ok: false, text: res.message || `Could not remove ${member.name}.` });
+    }
+    setUpdatingEmail(null);
   };
 
   const rankedByXp = useMemo(
@@ -159,14 +203,14 @@ export const TeamPage: React.FC = () => {
                 <span className="tabular-nums font-semibold">{team.length}</span>
                 <span className="text-zinc-400">active members</span>
               </div>
-              {canInvite && (
+              {canManageTeam && (
                 <button
                   type="button"
                   onClick={() => setShowInviteModal(true)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>Invite Member</span>
+                  <span>Add Member</span>
                 </button>
               )}
             </div>
@@ -261,14 +305,26 @@ export const TeamPage: React.FC = () => {
       <div className="flex-1 px-6 sm:px-8 py-7">
         <div className="max-w-7xl mx-auto space-y-6">
           {team.length === 0 ? (
-            <div className="p-12 rounded-2xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-200 dark:border-zinc-800 text-center space-y-2">
+            <div className="p-12 rounded-2xl bg-white dark:bg-zinc-900 border border-dashed border-zinc-200 dark:border-zinc-800 text-center space-y-3">
               <Users className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
               <p className="text-sm font-semibold text-zinc-900 dark:text-white">
-                No team members found
+                No team members in {user?.companyName || 'this organization'} yet
               </p>
-              <p className="text-xs text-zinc-400">
-                Connect the backend microservice / Supabase database to load your organization roster.
+              <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                {canManageTeam
+                  ? 'Add tenant members across CEO, CTO, Team Lead, Engineer, Intern, or Trial Candidate roles.'
+                  : 'Ask your Tenant Organization Admin (CEO / CTO) to add members to this workspace.'}
               </p>
+              {canManageTeam && (
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add First Member</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -477,6 +533,7 @@ export const TeamPage: React.FC = () => {
                             <th className="px-6 py-3">Quests</th>
                             <th className="px-6 py-3">Reliability</th>
                             <th className="px-6 py-3">Status</th>
+                            {canManageTeam && <th className="px-6 py-3 text-right">Access Control</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 text-zinc-700 dark:text-zinc-300">
@@ -484,6 +541,8 @@ export const TeamPage: React.FC = () => {
                             const rank = rankLookup.get(member.email) || 1;
                             const tone = getAvatarTone(member.email || member.name);
                             const isActive = member.status === 'Active';
+                            const isSelf = Boolean(user?.email && member.email.toLowerCase() === user.email.toLowerCase());
+                            const isBusy = updatingEmail === member.email;
 
                             return (
                               <tr
@@ -511,13 +570,29 @@ export const TeamPage: React.FC = () => {
                                   </div>
                                 </td>
                                 <td className="px-6 py-3.5">
-                                  <div className="flex flex-col">
+                                  <div className="flex flex-col gap-1">
                                     <span className="font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
                                       {member.title}
                                     </span>
-                                    <span className="text-[10px] font-mono uppercase text-zinc-400">
-                                      {member.role.replace('_', ' ')}
-                                    </span>
+                                    {canManageTeam ? (
+                                      <select
+                                        disabled={isBusy}
+                                        value={member.role}
+                                        onChange={(e) => void handleRoleChange(member, e.target.value as UserRole)}
+                                        aria-label={`Role for ${member.name}`}
+                                        className="w-fit px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[10px] font-mono uppercase text-zinc-700 dark:text-zinc-200 outline-none cursor-pointer disabled:opacity-50"
+                                      >
+                                        {TENANT_ROLE_OPTIONS.map((opt) => (
+                                          <option key={opt.role} value={opt.role}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <span className="text-[10px] font-mono uppercase text-zinc-400">
+                                        {member.role.replace('_', ' ')}
+                                      </span>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="px-6 py-3.5">
@@ -572,6 +647,20 @@ export const TeamPage: React.FC = () => {
                                     {member.status}
                                   </span>
                                 </td>
+                                {canManageTeam && (
+                                  <td className="px-6 py-3.5 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || isSelf}
+                                      onClick={() => void handleRemoveMember(member)}
+                                      title={isSelf ? 'Cannot remove currently active account' : `Remove ${member.name}`}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-rose-50 text-zinc-600 hover:text-rose-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-rose-500/15 dark:hover:text-rose-300 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Remove</span>
+                                    </button>
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
@@ -586,7 +675,48 @@ export const TeamPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Invite Member / Intern Modal */}
+      {/* Tenant RBAC Role Policy Overview */}
+      {canManageTeam && (
+        <div className="px-6 sm:px-8 pb-7">
+          <div className="max-w-7xl mx-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-indigo-500" />
+                <h3 className="text-xs font-semibold text-zinc-950 dark:text-white">
+                  Tenant Role-Based Access Control (RBAC)
+                </h3>
+              </div>
+              <span className="text-[11px] text-zinc-400">
+                Tenant Admins (CEO / CTO) can assign roles or remove members manually
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {TENANT_ROLE_OPTIONS.map((spec) => (
+                <div
+                  key={spec.role}
+                  className="p-3 rounded-xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-900 dark:text-white">{spec.label}</span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded-full ${
+                        spec.scope === 'TENANT_ADMIN'
+                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {spec.scope === 'TENANT_ADMIN' ? 'ADMIN' : 'MEMBER'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">{spec.summary}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Invite Member Modal */}
       {showInviteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
           <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5">
@@ -596,9 +726,9 @@ export const TeamPage: React.FC = () => {
                   <Mail className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">Invite Member / Intern</h3>
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">Add Member to Organization</h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Sends workspace invite email via <strong className="text-zinc-800 dark:text-zinc-200">bhargav@questo.sbs</strong>
+                    Enroll in <strong className="text-zinc-800 dark:text-zinc-200">{user?.companyName || 'this tenant'}</strong> and assign RBAC role
                   </p>
                 </div>
               </div>
@@ -641,13 +771,14 @@ export const TeamPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Role</label>
                   <select
                     value={inviteRole}
-                    onChange={(e) => setInviteRole(e.target.value as any)}
+                    onChange={(e) => setInviteRole(e.target.value as UserRole)}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    <option value="INTERN">Intern</option>
-                    <option value="ENGINEER">Engineer</option>
-                    <option value="TRIAL_CANDIDATE">3-Day Trial Candidate</option>
-                    <option value="TEAM_LEAD">Team Lead</option>
+                    {TENANT_ROLE_OPTIONS.map((opt) => (
+                      <option key={opt.role} value={opt.role}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -662,16 +793,28 @@ export const TeamPage: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Personal Note (Optional)</label>
-                <textarea
-                  rows={2}
-                  value={inviteNote}
-                  onChange={(e) => setInviteNote(e.target.value)}
-                  placeholder="Welcome to the team! Check your first sprint quests on login."
-                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={sendEmailInvite}
+                  onChange={(e) => setSendEmailInvite(e.target.checked)}
+                  className="rounded border-zinc-300 dark:border-zinc-700 text-indigo-600 focus:ring-indigo-500"
                 />
-              </div>
+                <span>Also dispatch welcome invite email via QuestO Mail</span>
+              </label>
+
+              {sendEmailInvite && (
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Personal Note (Optional)</label>
+                  <textarea
+                    rows={2}
+                    value={inviteNote}
+                    onChange={(e) => setInviteNote(e.target.value)}
+                    placeholder="Welcome to the team! Check your first sprint quests on login."
+                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -687,7 +830,7 @@ export const TeamPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   {inviting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{inviting ? 'Sending Invite...' : 'Add & Send Email Invite'}</span>
+                  <span>{inviting ? 'Adding...' : sendEmailInvite ? 'Add & Send Invite' : 'Add Member'}</span>
                 </button>
               </div>
             </form>

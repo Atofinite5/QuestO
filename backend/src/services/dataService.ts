@@ -4,6 +4,7 @@ import {
   store,
   StandupRecord,
   TaskRecord,
+  TeamMemberRecord,
   LeaveRecord,
   MeetingRecord,
   ApplicantRecord,
@@ -707,6 +708,57 @@ export class DataService {
 
     const sb = getSupabaseClient();
     if (sb) await upsertRowCompat(sb, 'team_members', 'upsert-team-member', mapTeamToDb(scopedMember));
+  }
+
+  public static async updateTeamMemberRole(
+    email: string,
+    role: string,
+    orgId?: string,
+    title?: string,
+    department?: string
+  ): Promise<TeamMemberRecord | null> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    const team = await this.getTeam(cleanOrg || undefined);
+    const existing = team.find((m) => m.email.toLowerCase() === cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return null;
+
+    const updated: TeamMemberRecord = {
+      ...existing,
+      orgId: existing.orgId || cleanOrg,
+      role: String(role).toUpperCase(),
+      title: typeof title === 'string' && title.trim() ? title.trim() : String(role).replace('_', ' '),
+      department: typeof department === 'string' && department.trim() ? department.trim() : existing.department,
+    };
+    await this.upsertTeamMember(updated);
+    return updated;
+  }
+
+  public static async removeTeamMember(email: string, orgId?: string): Promise<boolean> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    if (!cleanEmail) return false;
+
+    const team = await this.getTeam(cleanOrg || undefined);
+    const existing = team.find((m) => m.email.toLowerCase() === cleanEmail);
+    if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return false;
+
+    store.team = store.team.filter(
+      (m) => !(m.email.toLowerCase() === cleanEmail && (!cleanOrg || (m.orgId || '') === cleanOrg))
+    );
+    recordOrgCache.delete(`team_members:${cleanEmail}`);
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      const delQuery = cleanOrg
+        ? sb.from('team_members').delete().ilike('email', cleanEmail).eq('org_id', cleanOrg)
+        : sb.from('team_members').delete().ilike('email', cleanEmail);
+      const ok = await execDbWrite('delete-team-member', delQuery);
+      if (!ok && cleanOrg) {
+        await execDbWrite('delete-team-member-compat', sb.from('team_members').delete().ilike('email', cleanEmail));
+      }
+    }
+    return true;
   }
 
   // ── Leaves ──

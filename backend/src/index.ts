@@ -701,25 +701,38 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   });
 });
 
-/* ─── Direct Member / Intern Invite Pipeline (SMTP / Mail) ──── */
-app.post('/api/mail/invite', async (req, res) => {
+const TENANT_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+const TENANT_MEMBER_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+
+function checkTenantAdminHeaderOrBody(req: express.Request): { ok: true } | { ok: false; message: string } {
+  const rawRole = req.body?.actorRole || req.headers['x-questo-role'];
+  if (!rawRole) return { ok: true };
+  const role = String(rawRole).trim().toUpperCase();
+  if (!TENANT_ADMIN_ROLES.has(role)) {
+    return {
+      ok: false,
+      message: 'Only Tenant Organization Admins (CEO / CTO) or Parent Super Admin can manage members and roles.',
+    };
+  }
+  return { ok: true };
+}
+
+/* ─── Direct Member Add / Role Management / Invite Pipeline ── */
+async function enrollMemberHandler(req: express.Request, res: express.Response, defaultSendEmail: boolean) {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
   const orgId = resolveRequestOrgId(req);
-  const { name, email, role, department, title, customNote, enrollInTeam } = req.body || {};
+  const { name, email, role, department, title, customNote, enrollInTeam, sendEmail: sendEmailFlag } = req.body || {};
   const cleanEmail = String(email || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
   }
   const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
 
-  const requestedRole = (String(role || 'INTERN').toUpperCase() || 'INTERN') as
-    | 'CEO'
-    | 'CTO'
-    | 'TEAM_LEAD'
-    | 'ENGINEER'
-    | 'INTERN'
-    | 'TRIAL_CANDIDATE';
-  const ALLOWED_INVITE_ROLES = new Set(['TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
-  const normalizedRole = ALLOWED_INVITE_ROLES.has(requestedRole) ? requestedRole : 'INTERN';
+  const requestedRole = String(role || 'ENGINEER').trim().toUpperCase();
+  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'ENGINEER';
 
   const initials =
     cleanName
@@ -736,15 +749,28 @@ app.post('/api/mail/invite', async (req, res) => {
       orgId: orgId || '',
       name: cleanName,
       role: normalizedRole,
-      title: String(title || '').trim() || (normalizedRole === 'INTERN' ? 'Engineering Intern' : normalizedRole.replace('_', ' ')),
+      title:
+        String(title || '').trim() ||
+        (normalizedRole === 'CEO'
+          ? 'Tenant Organization Admin'
+          : normalizedRole === 'CTO'
+          ? 'Chief Technology Officer'
+          : normalizedRole === 'INTERN'
+          ? 'Engineering Intern'
+          : normalizedRole.replace('_', ' ')),
       department: String(department || 'Engineering').trim(),
-      reportsTo: 'lead@questo.app',
+      reportsTo: '',
       totalXp: 0,
       level: 1,
       streakDays: 0,
       tasksCompleted: 0,
       deliveryReliability: 100,
-      avatarColor: normalizedRole === 'TRIAL_CANDIDATE' ? 'from-amber-500 to-orange-600' : 'from-indigo-500 to-violet-600',
+      avatarColor:
+        normalizedRole === 'CEO'
+          ? 'from-amber-500 to-orange-600'
+          : normalizedRole === 'TRIAL_CANDIDATE'
+          ? 'from-amber-500 to-orange-600'
+          : 'from-indigo-500 to-violet-600',
       initials,
       joinedAt: new Date().toISOString().split('T')[0],
       status: 'Active' as const,
@@ -752,44 +778,123 @@ app.post('/api/mail/invite', async (req, res) => {
     await DataService.upsertTeamMember(enrolledMember);
   }
 
-  const templateKind = normalizedRole === 'TRIAL_CANDIDATE' ? 'trial_invite' : 'member_invite';
-  const rendered = renderQuestOEmailTemplate(templateKind, {
-    name: cleanName,
-    email: cleanEmail,
-    role: normalizedRole,
-    department: String(department || 'Engineering'),
-    customNote: String(customNote || '').trim(),
-  });
-
-  const mailResult = await sendEmail({
-    to: [cleanEmail],
-    subject: rendered.subject,
-    text: rendered.text,
-    html: rendered.html,
-  });
-
-  if (mailResult.sent) {
-    store.integrationSignals.unshift({
-      id: `sig-mail-${Date.now()}`,
-      provider: 'mail',
-      kind: 'webhook',
-      title: `Invite Sent to ${cleanName}`,
-      summary: `Dispatched ${normalizedRole} workspace invite from ${mailResult.from} to ${cleanEmail}.`,
-      author: mailResult.from,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      severity: 'info',
+  const shouldSendEmail = typeof sendEmailFlag === 'boolean' ? sendEmailFlag : defaultSendEmail;
+  let mailResult: { sent: boolean; from?: string; messageId?: string; error?: string } = { sent: false };
+  if (shouldSendEmail) {
+    const templateKind = normalizedRole === 'TRIAL_CANDIDATE' ? 'trial_invite' : 'member_invite';
+    const rendered = renderQuestOEmailTemplate(templateKind, {
+      name: cleanName,
+      email: cleanEmail,
+      role: normalizedRole,
+      department: String(department || 'Engineering'),
+      customNote: String(customNote || '').trim(),
     });
-    if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
+
+    mailResult = await sendEmail({
+      to: [cleanEmail],
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+    });
+
+    if (mailResult.sent) {
+      store.integrationSignals.unshift({
+        id: `sig-mail-${Date.now()}`,
+        provider: 'mail',
+        kind: 'webhook',
+        title: `Invite Sent to ${cleanName}`,
+        summary: `Dispatched ${normalizedRole} workspace invite from ${mailResult.from} to ${cleanEmail}.`,
+        author: mailResult.from || 'QuestO',
+        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        severity: 'info',
+      });
+      if (store.integrationSignals.length > 50) store.integrationSignals.length = 50;
+    }
   }
 
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TEAM_MEMBER_ADDED',
+    target: `${cleanName} <${cleanEmail}> · ${normalizedRole}`,
+    region: orgId || 'global',
+    outcome: '201 CREATED',
+    metadata: { orgId: orgId || undefined, role: normalizedRole, emailSent: mailResult.sent },
+  });
+
   return res.status(201).json({
-    status: mailResult.sent ? 'success' : 'partial',
+    status: !shouldSendEmail || mailResult.sent ? 'success' : 'partial',
     member: enrolledMember,
     emailSent: mailResult.sent,
     from: mailResult.from,
     messageId: mailResult.messageId,
     emailError: mailResult.error,
   });
+}
+
+app.post('/api/team', async (req, res) => enrollMemberHandler(req, res, false));
+app.post('/api/mail/invite', async (req, res) => enrollMemberHandler(req, res, true));
+
+app.patch('/api/team/:email/role', async (req, res) => {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
+  const orgId = resolveRequestOrgId(req);
+  const email = decodeURIComponent(req.params.email || '').trim();
+  const requestedRole = String(req.body?.role || '').trim().toUpperCase();
+  if (!TENANT_MEMBER_ROLES.has(requestedRole)) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Invalid role. Must be one of: ${Array.from(TENANT_MEMBER_ROLES).join(', ')}`,
+    });
+  }
+  const updated = await DataService.updateTeamMemberRole(
+    email,
+    requestedRole,
+    orgId,
+    req.body?.title,
+    req.body?.department
+  );
+  if (!updated) {
+    return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
+  }
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'TENANT',
+    severity: 'INFO',
+    action: 'TEAM_MEMBER_ROLE_UPDATED',
+    target: `${updated.name} <${updated.email}> -> ${updated.role}`,
+    region: orgId || 'global',
+    outcome: '200 OK',
+    metadata: { orgId: orgId || undefined, role: updated.role },
+  });
+  return res.json({ status: 'success', member: updated });
+});
+
+app.delete('/api/team/:email', async (req, res) => {
+  const auth = checkTenantAdminHeaderOrBody(req);
+  if (!auth.ok) {
+    return res.status(403).json({ status: 'error', message: auth.message });
+  }
+  const orgId = resolveRequestOrgId(req);
+  const email = decodeURIComponent(req.params.email || '').trim();
+  const removed = await DataService.removeTeamMember(email, orgId);
+  if (!removed) {
+    return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
+  }
+  pushRuntimeAudit({
+    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    category: 'SECURITY',
+    severity: 'WARN',
+    action: 'TEAM_MEMBER_REMOVED',
+    target: email,
+    region: orgId || 'global',
+    outcome: '200 OK',
+    metadata: { orgId: orgId || undefined },
+  });
+  return res.json({ status: 'success', email });
 });
 
 app.get('/api/meetings/:id/ics', async (req, res) => {
