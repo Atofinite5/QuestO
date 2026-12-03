@@ -305,25 +305,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user?.email, user?.role]);
 
+  /**
+   * Single place that establishes an authenticated session for credential, workspace
+   * (create / join / role-switch) and IAM logins so storage and API context never diverge.
+   * `token === undefined` keeps the stored bearer token (used for role switches).
+   */
+  const applySession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null, token?: string) => {
+    setActiveTenantOrg(null);
+    setAssumedRoleState(null);
+    ApiService.setActiveOrgId(nextUser.role === 'SUPER_ADMIN' ? '' : nextUser.companyId);
+    const nextToken =
+      token === undefined
+        ? (typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '' : '')
+        : token;
+    ApiService.setAuthContext({ token: nextToken, role: nextUser.role, email: nextUser.email });
+    setUser(nextUser);
+    setWorkspace(nextWs);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(nextUser));
+        if (nextToken) localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
+        else localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        if (nextWs) localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(nextWs));
+        else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+        sessionStorage.setItem(`questo_session_logged_${nextUser.email}_${nextUser.role}`, '1');
+      } catch {}
+    }
+  }, []);
+
   const loginAsDevUser = useCallback(async (account: DevAccount) => {
     const prevUser = user;
     const devUser = makeUserFromDevAccount(account);
-    if (devUser.role === 'SUPER_ADMIN') {
-      setActiveTenantOrg(null);
-      ApiService.setActiveOrgId('');
-      if (typeof window !== 'undefined') {
-        try { localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY); } catch {}
-      }
-    } else {
-      ApiService.setActiveOrgId(devUser.companyId);
-    }
-    setUser(devUser);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(devUser));
-        sessionStorage.setItem(`questo_session_logged_${devUser.email}_${devUser.role}`, '1');
-      } catch {}
-    }
+    applySession(devUser, null, '');
     recordAuthAudit(
       devUser,
       prevUser ? 'ROLE_SWITCH' : 'USER_LOGIN',
@@ -331,7 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prevUser?.email
     );
     return { success: true, message: `Signed in as ${account.name} (${account.roleTitle}).` };
-  }, [user]);
+  }, [user, applySession]);
 
   const enterTenantOrg = useCallback((org: TenantOrgItem) => {
     if (!user || user.role !== 'SUPER_ADMIN' || !org?.id) return;
@@ -392,36 +407,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
   }, [user, activeTenantOrg]);
-
-  /**
-   * Single place that establishes an authenticated session for credential, workspace
-   * (create / join / role-switch) and IAM logins so storage and API context never diverge.
-   * `token === undefined` keeps the stored bearer token (used for role switches).
-   */
-  const applySession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null, token?: string) => {
-    setActiveTenantOrg(null);
-    setAssumedRoleState(null);
-    ApiService.setActiveOrgId(nextUser.role === 'SUPER_ADMIN' ? '' : nextUser.companyId);
-    const nextToken =
-      token === undefined
-        ? (typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '' : '')
-        : token;
-    ApiService.setAuthContext({ token: nextToken, role: nextUser.role, email: nextUser.email });
-    setUser(nextUser);
-    setWorkspace(nextWs);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
-        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(nextUser));
-        if (nextToken) localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
-        else localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-        if (nextWs) localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(nextWs));
-        else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
-        sessionStorage.setItem(`questo_session_logged_${nextUser.email}_${nextUser.role}`, '1');
-      } catch {}
-    }
-  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     if (!user?.companyId || !user?.email) return;
@@ -491,11 +476,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
-    // ── DEV FAST-LOGIN CHECK (Governing Root Super Admin) ──────────────────
+    // ── GOVERNING ROOT SUPER ADMIN LOGIN ────────────────────────────────────
     const match = DEV_ACCOUNTS.find(
       (a) => a.email.toLowerCase() === trimmedEmail
     );
-    if (match && (import.meta.env.DEV || !isSupabaseConfigured) && password === match.password) {
+    if (match && password === match.password) {
       return loginAsDevUser(match);
     }
 
