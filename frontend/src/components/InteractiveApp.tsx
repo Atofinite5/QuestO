@@ -293,34 +293,34 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
     <section id="command-center" className="py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
       
       {/* Section Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 pb-6 border-b border-zinc-200 dark:border-zinc-800 gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 pb-6 border-b border-white/10 gap-4">
         <div>
-          <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 text-xs font-mono font-semibold uppercase tracking-wider mb-2">
+          <div className="flex items-center gap-2 text-[#60A5FA] text-xs font-mono font-semibold uppercase tracking-wider mb-2">
             <Sparkles className="w-4 h-4" />
             <span>Interactive Operational Workspace</span>
           </div>
-          <h2 className="text-2xl sm:text-4xl font-semibold text-zinc-950 dark:text-white tracking-[-0.02em]">
+          <h2 className="text-2xl sm:text-4xl font-semibold text-white tracking-[-0.02em]">
             Questo Enterprise Control Center
           </h2>
-          <p className="text-zinc-500 dark:text-zinc-400 text-sm mt-1">
-            Real-time multi-agent workflows running on Google Sheets, our Autonomous Sentinel Agent, and n8n.
+          <p className="text-white/60 text-sm mt-1">
+            Test autonomous standup triage, milestone decomposition, candidate screening, and team meetings live.
           </p>
         </div>
 
         {/* Live Synchronized Badge */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-600 dark:text-zinc-300 self-start md:self-auto">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#0B1430]/90 border border-white/10 text-xs font-mono text-white/75 self-start md:self-auto">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Synchronized with 8 Google Sheets Tabs</span>
+          <span>Live Questo Operational Sandbox</span>
         </div>
       </div>
 
       {/* Nav Tab Controls */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 border-b border-zinc-200 dark:border-zinc-800/80">
+      <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 border-b border-white/10/80">
         <button
           type="button"
           onClick={() => setActiveTab('eod')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-xs sm:text-sm transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-            activeTab === 'eod' ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
+            activeTab === 'eod' ? 'bg-[#1F6BFF] text-white shadow-[0_4px_18px_rgba(31,107,255,0.4)] font-semibold shadow-sm' : 'bg-[#0B1430]/90 text-white/65 hover:bg-white/10 hover:text-white border border-white/10'
           }`}
         >
           <span>Intern Daily EOD & Blocker Desk</span>
@@ -335,7 +335,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           type="button"
           onClick={() => setActiveTab('roadmap')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-xs sm:text-sm transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-            activeTab === 'roadmap' ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
+            activeTab === 'roadmap' ? 'bg-[#1F6BFF] text-white shadow-[0_4px_18px_rgba(31,107,255,0.4)] font-semibold shadow-sm' : 'bg-[#0B1430]/90 text-white/65 hover:bg-white/10 hover:text-white border border-white/10'
           }`}
         >
           <span>Founder ➔ CTO AI Roadmap</span>
@@ -345,7 +345,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           type="button"
           onClick={() => setActiveTab('applicants')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-xs sm:text-sm transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-            activeTab === 'applicants' ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
+            activeTab === 'applicants' ? 'bg-[#1F6BFF] text-white shadow-[0_4px_18px_rgba(31,107,255,0.4)] font-semibold shadow-sm' : 'bg-[#0B1430]/90 text-white/65 hover:bg-white/10 hover:text-white border border-white/10'
           }`}
         >
           <span>Talent & Candidate Pipeline</span>
@@ -355,7 +355,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           type="button"
           onClick={() => setActiveTab('meetings')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-xs sm:text-sm transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-            activeTab === 'meetings' ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
+            activeTab === 'meetings' ? 'bg-[#1F6BFF] text-white shadow-[0_4px_18px_rgba(31,107,255,0.4)] font-semibold shadow-sm' : 'bg-[#0B1430]/90 text-white/65 hover:bg-white/10 hover:text-white border border-white/10'
           }`}
         >
           <span>Instant Meet Scheduler</span>
@@ -365,7 +365,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           type="button"
           onClick={() => setActiveTab('analytics')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full font-medium text-xs sm:text-sm transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-            activeTab === 'analytics' ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
+            activeTab === 'analytics' ? 'bg-[#1F6BFF] text-white shadow-[0_4px_18px_rgba(31,107,255,0.4)] font-semibold shadow-sm' : 'bg-[#0B1430]/90 text-white/65 hover:bg-white/10 hover:text-white border border-white/10'
           }`}
         >
           <span>Team Velocity & Coaching Radar</span>
@@ -382,7 +382,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               <div className="flex items-start gap-3">
                 <AlertOctagon className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-bold text-sm text-zinc-950 dark:text-white flex items-center gap-2">
+                  <div className="font-bold text-sm text-white flex items-center gap-2">
                     <span>CRITICAL BLOCKER: {activeCriticalBlocker.internName} is blocked!</span>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300">
                       {activeCriticalBlocker.updateId}
@@ -407,18 +407,18 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           <div className="flex flex-col lg:flex-row gap-6 items-start">
             
             {/* Left Column: Submission Form */}
-            <div className={`transition-[width] duration-300 ${selectedEod ? 'w-full lg:w-4/12' : 'w-full lg:w-5/12'} p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl`}>
+            <div className={`transition-[width] duration-300 ${selectedEod ? 'w-full lg:w-4/12' : 'w-full lg:w-5/12'} p-6 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]`}>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                  <div className="p-2 rounded-xl bg-[#1F6BFF]/15 text-[#60A5FA] border border-[#3B82F6]/30">
                     <Send className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-zinc-950 dark:text-white">Intern Daily EOD Portal</h3>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Accomplishments, challenges, and blockers</p>
+                    <h3 className="text-base font-bold text-white">Intern Daily EOD Portal</h3>
+                    <p className="text-xs text-white/60">Accomplishments, challenges, and blockers</p>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                <span className="px-2.5 py-1 rounded-full bg-[#1F6BFF]/15 border border-[#3B82F6]/30 text-[11px] font-mono font-bold text-[#60A5FA]">
                   +20 XP
                 </span>
               </div>
@@ -426,21 +426,21 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               <form onSubmit={handleSubmitEod} className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Intern Name</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Intern Name</label>
                     <input
                       type="text"
                       value={eodForm.name}
                       onChange={e => setEodForm({...eodForm, name: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Intern Email</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Intern Email</label>
                     <input
                       type="email"
                       value={eodForm.email}
                       onChange={e => setEodForm({...eodForm, email: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                 </div>
@@ -454,7 +454,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={eodForm.tasks}
                     onChange={e => setEodForm({...eodForm, tasks: e.target.value})}
                     placeholder="List key tasks completed..."
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                   />
                 </div>
 
@@ -467,7 +467,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={eodForm.challenges}
                     onChange={e => setEodForm({...eodForm, challenges: e.target.value})}
                     placeholder="Describe technical friction and resolution..."
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                   />
                 </div>
 
@@ -480,7 +480,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={eodForm.blockers}
                     onChange={e => setEodForm({...eodForm, blockers: e.target.value})}
                     placeholder="Specify blockers for CTO escalation, or 'None'..."
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-rose-300 dark:border-rose-500/30 text-xs text-rose-900 dark:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-rose-300 dark:border-rose-500/30 text-xs text-rose-900 dark:text-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:border-transparent"
                   />
                 </div>
 
@@ -493,14 +493,14 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={eodForm.tomorrow}
                     onChange={e => setEodForm({...eodForm, tomorrow: e.target.value})}
                     placeholder="Tomorrow's milestones..."
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={isSubmittingEod}
-                  className="w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-semibold text-xs shadow-md shadow-indigo-500/25 transition-colors flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="w-full py-3 rounded-2xl bg-[#1F6BFF] hover:bg-[#1557E5] text-white font-semibold text-xs shadow-md shadow-[#1F6BFF]/35 transition-colors flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   {isSubmittingEod ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
@@ -515,15 +515,15 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
               {/* Real-time AI Sentiment & Sentinel Result Card */}
               {lastSubmissionResult && (
-                <div className="mt-4 p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-1.5 font-mono">
-                  <div className="flex items-center justify-between text-indigo-600 dark:text-indigo-400 font-bold">
+                <div className="mt-4 p-3.5 rounded-2xl bg-[#070E26] border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-1.5 font-mono">
+                  <div className="flex items-center justify-between text-[#60A5FA] font-bold">
                     <span>Logged: {lastSubmissionResult.updateId}</span>
                     <span className="text-emerald-600 dark:text-emerald-400">+20 XP Awarded</span>
                   </div>
                   <div className="text-zinc-800 dark:text-zinc-300">
                     <strong>Sentiment:</strong> {lastSubmissionResult.sentimentHealth}
                   </div>
-                  <div className={lastSubmissionResult.hasBlocker ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-zinc-500 dark:text-zinc-400'}>
+                  <div className={lastSubmissionResult.hasBlocker ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-white/60'}>
                     <strong>Risks:</strong> {lastSubmissionResult.extractedRisks}
                   </div>
                   <div className="text-cyan-600 dark:text-cyan-300">
@@ -534,37 +534,37 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             </div>
 
             {/* Right Column: EOD Standup Feed Table (Dynamic flex width) */}
-            <div className={`transition-[width] duration-300 ${selectedEod ? 'w-full lg:w-4/12' : 'w-full lg:w-7/12'} p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl`}>
+            <div className={`transition-[width] duration-300 ${selectedEod ? 'w-full lg:w-4/12' : 'w-full lg:w-7/12'} p-6 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="text-base font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
                     <span>Live Daily EOD Feed</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-mono">
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-white/10 text-white/65 font-mono">
                       {filteredEods.length} reports
                     </span>
                   </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Real-time submissions and risk scoring</p>
+                  <p className="text-xs text-white/60">Real-time submissions and risk scoring</p>
                 </div>
 
                 {/* Filter & Search Bar */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-zinc-400" />
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-white/55" />
                     <input
                       type="text"
                       placeholder="Search report or blocker..."
                       value={searchTerm}
                       onChange={e => setSearchTerm(e.target.value)}
-                      className="pl-8 pr-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent w-40 sm:w-44"
+                      className="pl-8 pr-3 py-1.5 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent w-40 sm:w-44"
                     />
                   </div>
 
-                  <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-950 p-1 rounded-2xl border border-zinc-200 dark:border-zinc-800">
+                  <div className="flex items-center gap-1 bg-[#070E26] p-1 rounded-2xl border border-white/10">
                     <button
                       type="button"
                       onClick={() => setEodFilter('all')}
                       className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                        eodFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                        eodFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-white/65 hover:text-zinc-950 dark:hover:text-white'
                       }`}
                     >
                       All
@@ -573,7 +573,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                       type="button"
                       onClick={() => setEodFilter('blockers')}
                       className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                        eodFilter === 'blockers' ? 'bg-rose-600 text-white' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                        eodFilter === 'blockers' ? 'bg-rose-600 text-white' : 'text-white/65 hover:text-zinc-950 dark:hover:text-white'
                       }`}
                     >
                       Blockers
@@ -582,7 +582,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                       type="button"
                       onClick={() => setEodFilter('pending')}
                       className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                        eodFilter === 'pending' ? 'bg-indigo-600 text-white' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                        eodFilter === 'pending' ? 'bg-indigo-600 text-white' : 'text-white/65 hover:text-zinc-950 dark:hover:text-white'
                       }`}
                     >
                       Pending
@@ -594,7 +594,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
+                    <tr className="border-b border-white/10 text-white/60">
                       <th className="pb-2.5 font-semibold">Report</th>
                       <th className="pb-2.5 font-semibold">Intern</th>
                       <th className="pb-2.5 font-semibold">Health Score</th>
@@ -613,22 +613,22 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                           className={`cursor-pointer transition-colors ${
                             isSelected 
                               ? 'bg-indigo-50/80 dark:bg-indigo-900/30 font-medium' 
-                              : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
+                              : 'hover:bg-white/[0.04]'
                           }`}
                         >
-                          <td className="py-3 font-mono text-zinc-600 dark:text-zinc-300">
+                          <td className="py-3 font-mono text-white/75">
                             {item.updateId}
                           </td>
                           <td className="py-3">
-                            <div className="font-semibold text-zinc-900 dark:text-white">{item.internName}</div>
-                            <div className="text-[10px] text-zinc-400">{item.internEmail}</div>
+                            <div className="font-semibold text-white">{item.internName}</div>
+                            <div className="text-[10px] text-white/55">{item.internEmail}</div>
                           </td>
                           <td className="py-3 w-28">
-                            <div className="flex items-center justify-between text-[10px] font-mono mb-1 text-zinc-500 dark:text-zinc-400">
+                            <div className="flex items-center justify-between text-[10px] font-mono mb-1 text-white/60">
                               <span>{score}%</span>
                               <span>{item.hasBlocker ? 'Risk' : 'Good'}</span>
                             </div>
-                            <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
+                            <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
                               <div 
                                 className={`h-full rounded-full transition-[width] duration-300 ${
                                   item.hasBlocker ? 'bg-rose-500' : 'bg-emerald-500'
@@ -652,7 +652,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); setSelectedEod(item); }}
-                              className="px-2.5 py-1 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-white text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                              className="px-2.5 py-1 rounded-xl bg-zinc-100 hover:bg-white/10 dark:hover:bg-zinc-700 text-zinc-800 dark:text-white text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                             >
                               Inspect
                             </button>
@@ -668,43 +668,43 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
             {/* Antigravity Spec: Slide-Over Inspection Drawer (w-4/12 when selected) */}
             {selectedEod && (
-              <div className="w-full lg:w-4/12 p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-indigo-300 dark:border-indigo-500/40 shadow-2xl space-y-4 animate-scale-in">
-                <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="w-full lg:w-4/12 p-6 rounded-2xl bg-[#0B1430] border border-indigo-300 dark:border-indigo-500/40 shadow-[0_16px_48px_rgba(0,0,0,0.45)] space-y-4 animate-scale-in">
+                <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-white/10">
                   <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span className="text-sm font-bold text-zinc-950 dark:text-white">
+                    <Shield className="w-4 h-4 text-[#60A5FA]" />
+                    <span className="text-sm font-bold text-white">
                       CTO Triage: {selectedEod.updateId}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedEod(null)}
-                    className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="p-1.5 rounded-xl text-white/55 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs space-y-2">
+                <div className="p-3.5 rounded-2xl bg-[#070E26] border border-white/10 text-xs space-y-2">
                   <div>
-                    <span className="text-zinc-400">Intern:</span>{' '}
-                    <strong className="text-zinc-900 dark:text-white">{selectedEod.internName}</strong> ({selectedEod.internEmail})
+                    <span className="text-white/55">Intern:</span>{' '}
+                    <strong className="text-white">{selectedEod.internName}</strong> ({selectedEod.internEmail})
                   </div>
                   <div>
-                    <span className="text-zinc-400">Tasks Completed:</span>
+                    <span className="text-white/55">Tasks Completed:</span>
                     <p className="text-zinc-700 dark:text-zinc-300 font-mono text-[11px] mt-0.5 whitespace-pre-line">
                       {selectedEod.doneYesterday}
                     </p>
                   </div>
                   <div>
-                    <span className="text-zinc-400">Blockers:</span>
+                    <span className="text-white/55">Blockers:</span>
                     <p className={`font-mono text-[11px] mt-0.5 ${selectedEod.hasBlocker ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-zinc-500'}`}>
                       {selectedEod.blockers}
                     </p>
                   </div>
-                  <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-[11px]">
-                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Agent Assessment:</span>
-                    <span className="font-mono text-zinc-600 dark:text-zinc-300">{selectedEod.sentimentHealth}</span>
+                  <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px]">
+                    <span className="text-[#60A5FA] font-semibold">Agent Assessment:</span>
+                    <span className="font-mono text-white/75">{selectedEod.sentimentHealth}</span>
                   </div>
                 </div>
 
@@ -717,7 +717,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={ctoFeedback}
                     onChange={e => setCtoFeedback(e.target.value)}
                     placeholder="e.g. Quota approved on Google Cloud Project. Please re-run the benchmark..."
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                   />
                 </div>
 
@@ -740,7 +740,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                         title: `CTO Blocker Triage: ${selectedEod.internName} (${selectedEod.updateId})`
                       }));
                     }}
-                    className="w-full py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="w-full py-2.5 rounded-2xl bg-zinc-100 hover:bg-white/10 dark:hover:bg-zinc-700 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                   >
                     <Calendar className="w-4 h-4" />
                     <span>Schedule 1-on-1 Google Meet</span>
@@ -757,26 +757,26 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
       {/* ==================== TAB 2: FOUNDER -> CTO AI ROADMAP ==================== */}
       {activeTab === 'roadmap' && (
         <div className="space-y-6">
-          <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl">
-            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 mb-2">
+          <div className="p-6 sm:p-8 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
+            <div className="flex items-center gap-2 text-[#60A5FA] mb-2">
               <Sparkles className="w-5 h-5" />
               <span className="text-xs font-mono font-semibold uppercase">Autonomous Milestone Decomposer</span>
             </div>
-            <h3 className="text-lg font-bold text-zinc-950 dark:text-white mb-2">
+            <h3 className="text-lg font-bold text-white mb-2">
               Translate Raw Founder Specs into 4-Week Milestone Roadmaps
             </h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-6">
+            <p className="text-xs text-white/60 mb-6">
               Enter unstructured engineering objectives or founder vision. Our Agent translates them into sequential deliverables, task tickets, and XP bounties.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Target Intern / Engineer Name</label>
+                <label className="block text-xs font-semibold text-white/65 mb-1">Target Intern / Engineer Name</label>
                 <input
                   type="text"
                   value={internName}
                   onChange={e => setInternName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                  className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                 />
               </div>
             </div>
@@ -789,7 +789,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                 rows={3}
                 value={founderWork}
                 onChange={e => setFounderWork(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
               />
             </div>
 
@@ -797,7 +797,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               type="button"
               onClick={handleGenerateRoadmap}
               disabled={isGeneratingRoadmap}
-              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-semibold text-xs shadow-md shadow-indigo-500/25 transition-colors flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="px-6 py-3 rounded-2xl bg-[#1F6BFF] hover:bg-[#1557E5] text-white font-semibold text-xs shadow-md shadow-[#1F6BFF]/35 transition-colors flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               {isGeneratingRoadmap ? (
                 <>
@@ -817,7 +817,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
           {roadmap && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h4 className="text-base font-bold text-zinc-950 dark:text-white">
+                <h4 className="text-base font-bold text-white">
                   Generated 4-Week Milestone Plan for {internName}
                 </h4>
                 <button
@@ -846,7 +846,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {roadmap.map(milestone => (
-                  <div key={milestone.week} className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm space-y-3">
+                  <div key={milestone.week} className="p-6 rounded-2xl bg-[#0B1430] border border-white/10 shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
                         WEEK {milestone.week}
@@ -856,10 +856,10 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                       </span>
                     </div>
 
-                    <h5 className="font-bold text-sm text-zinc-950 dark:text-white">{milestone.title}</h5>
+                    <h5 className="font-bold text-sm text-white">{milestone.title}</h5>
 
                     <div>
-                      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1">Deliverables:</div>
+                      <div className="text-[11px] font-semibold text-white/60 mb-1">Deliverables:</div>
                       <ul className="space-y-1">
                         {milestone.deliverables.map((d, i) => (
                           <li key={i} className="text-xs text-zinc-700 dark:text-zinc-300 flex items-start gap-1.5">
@@ -870,16 +870,16 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                       </ul>
                     </div>
 
-                    <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-2">Task Tickets:</div>
+                    <div className="pt-2 border-t border-zinc-100 dark:border-white/10">
+                      <div className="text-[11px] font-semibold text-white/60 mb-2">Task Tickets:</div>
                       <div className="space-y-1.5">
                         {milestone.tasks.map(t => (
-                          <div key={t.id} className="p-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs">
+                          <div key={t.id} className="p-2 rounded-xl bg-[#070E26] border border-zinc-100 dark:border-white/10 flex items-center justify-between text-xs">
                             <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-mono text-zinc-400">{t.id}</span>
+                              <span className="text-[10px] font-mono text-white/55">{t.id}</span>
                               <span className="text-zinc-800 dark:text-white font-medium">{t.title}</span>
                             </div>
-                            <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-bold">+{t.xp} XP</span>
+                            <span className="text-[11px] font-mono text-[#60A5FA] font-bold">+{t.xp} XP</span>
                           </div>
                         ))}
                       </div>
@@ -896,16 +896,16 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
       {/* ==================== TAB 3: TALENT & CANDIDATE PIPELINE ==================== */}
       {activeTab === 'applicants' && (
         <div className="space-y-6">
-          <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl">
+          <div className="p-6 sm:p-8 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
               <div>
-                <h3 className="text-base font-bold text-zinc-950 dark:text-white">Talent Pipeline & Fast-Track Decision Engine</h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">Review candidate applicants and dispatch offer/rejection emails via Gmail</p>
+                <h3 className="text-base font-bold text-white">Talent Pipeline & Fast-Track Decision Engine</h3>
+                <p className="text-xs text-white/60">Review candidate applicants and dispatch offer/rejection emails via Gmail</p>
               </div>
 
               <div className="flex items-center gap-2">
                 {/* View Mode Toggle */}
-                <div className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800">
+                <div className="flex items-center gap-1 p-1 bg-[#070E26] rounded-2xl border border-white/10">
                   <button
                     type="button"
                     onClick={() => setApplicantViewMode('kanban')}
@@ -935,7 +935,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddApplicant(!showAddApplicant)}
-                  className="px-3.5 py-2 rounded-2xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-white text-xs font-semibold transition-colors flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="px-3.5 py-2 rounded-2xl bg-zinc-100 hover:bg-white/10 dark:hover:bg-zinc-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>{showAddApplicant ? 'Close Form' : 'Ingest Candidate'}</span>
@@ -945,47 +945,47 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
             {/* Ingest Candidate Form */}
             {showAddApplicant && (
-              <form onSubmit={handleAddApplicant} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 mb-6 space-y-3">
+              <form onSubmit={handleAddApplicant} className="p-4 rounded-2xl bg-[#070E26] border border-white/10 mb-6 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Candidate Name</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Candidate Name</label>
                     <input
                       type="text"
                       required
                       value={newApplicantForm.name}
                       onChange={e => setNewApplicantForm({...newApplicantForm, name: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0B1430] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Candidate Email</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Candidate Email</label>
                     <input
                       type="email"
                       required
                       value={newApplicantForm.email}
                       onChange={e => setNewApplicantForm({...newApplicantForm, email: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0B1430] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Target Role</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Target Role</label>
                     <input
                       type="text"
                       value={newApplicantForm.role}
                       onChange={e => setNewApplicantForm({...newApplicantForm, role: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0B1430] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Skills</label>
+                    <label className="block text-xs font-semibold text-white/65 mb-1">Skills</label>
                     <input
                       type="text"
                       value={newApplicantForm.skills}
                       onChange={e => setNewApplicantForm({...newApplicantForm, skills: e.target.value})}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0B1430] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                     />
                   </div>
                 </div>
@@ -1001,24 +1001,24 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
             {/* Selected Applicant Decision Drawer */}
             {selectedApplicant && (
-              <div className="p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-indigo-300 dark:border-indigo-500/40 mb-6 space-y-3 animate-scale-in">
+              <div className="p-5 rounded-2xl bg-[#070E26] border border-indigo-300 dark:border-indigo-500/40 mb-6 space-y-3 animate-scale-in">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-zinc-950 dark:text-white">
+                  <span className="text-sm font-bold text-white">
                     CTO Decision for: {selectedApplicant.name} ({selectedApplicant.appId})
                   </span>
                   <button 
                     type="button"
                     onClick={() => setSelectedApplicant(null)} 
-                    className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white p-1 rounded-lg"
+                    className="text-white/55 hover:text-zinc-900 dark:hover:text-white p-1 rounded-lg"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
                 <div className="text-xs text-zinc-700 dark:text-zinc-300">
-                  Role: <strong className="text-zinc-950 dark:text-white">{selectedApplicant.role}</strong> | Skills: {selectedApplicant.skills}
+                  Role: <strong className="text-white">{selectedApplicant.role}</strong> | Skills: {selectedApplicant.skills}
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+                  <label className="block text-xs font-semibold text-white/65 mb-1">
                     Personalized Notes / Guidance for Candidate:
                   </label>
                   <textarea
@@ -1026,7 +1026,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     value={applicantActionFeedback}
                     onChange={e => setApplicantActionFeedback(e.target.value)}
                     placeholder="Enter interview notes or offer welcome message..."
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                    className="w-full px-3 py-2 rounded-xl bg-[#0B1430] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                   />
                 </div>
                 <div className="flex items-center gap-3">
@@ -1066,10 +1066,10 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                     return a.decision === 'Rejected' || a.decision === 'Archived';
                   });
                   return (
-                    <div key={col.status} className={`p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border ${col.color}`}>
+                    <div key={col.status} className={`p-4 rounded-2xl bg-[#070E26] border ${col.color}`}>
                       <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-bold text-zinc-900 dark:text-white">{col.title}</span>
-                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                        <span className="text-xs font-bold text-white">{col.title}</span>
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-white/75">
                           {colItems.length}
                         </span>
                       </div>
@@ -1079,14 +1079,14 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                           <div
                             key={c.appId}
                             onClick={() => setSelectedApplicant(c)}
-                            className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm hover:border-indigo-500/40 cursor-pointer transition-colors"
+                            className="p-3.5 rounded-xl bg-[#0B1430] border border-white/10 shadow-sm hover:border-indigo-500/40 cursor-pointer transition-colors"
                           >
                             <div className="flex items-center justify-between mb-1">
-                              <span className="font-bold text-xs text-zinc-900 dark:text-white">{c.name}</span>
-                              <span className="text-[10px] font-mono text-zinc-400">{c.appId}</span>
+                              <span className="font-bold text-xs text-white">{c.name}</span>
+                              <span className="text-[10px] font-mono text-white/55">{c.appId}</span>
                             </div>
-                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-2">{c.role}</div>
-                            <div className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 p-1.5 rounded-lg border border-indigo-100 dark:border-indigo-900/40 truncate">
+                            <div className="text-[11px] text-white/60 mb-2">{c.role}</div>
+                            <div className="text-[10px] font-mono text-[#60A5FA] bg-indigo-50 dark:bg-indigo-950/60 p-1.5 rounded-lg border border-indigo-100 dark:border-indigo-900/40 truncate">
                               {c.skills}
                             </div>
                           </div>
@@ -1101,7 +1101,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
+                    <tr className="border-b border-white/10 text-white/60">
                       <th className="pb-2.5 font-semibold">App ID</th>
                       <th className="pb-2.5 font-semibold">Candidate</th>
                       <th className="pb-2.5 font-semibold">Target Role</th>
@@ -1112,14 +1112,14 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
                     {applicants.map(c => (
-                      <tr key={c.appId} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                        <td className="py-3 font-mono text-zinc-600 dark:text-zinc-300">{c.appId}</td>
+                      <tr key={c.appId} className="hover:bg-white/[0.04]">
+                        <td className="py-3 font-mono text-white/75">{c.appId}</td>
                         <td className="py-3">
-                          <div className="font-semibold text-zinc-900 dark:text-white">{c.name}</div>
-                          <div className="text-[10px] text-zinc-400">{c.email}</div>
+                          <div className="font-semibold text-white">{c.name}</div>
+                          <div className="text-[10px] text-white/55">{c.email}</div>
                         </td>
                         <td className="py-3 text-zinc-700 dark:text-zinc-300">{c.role}</td>
-                        <td className="py-3 text-zinc-500 dark:text-zinc-400 max-w-[200px] truncate">{c.skills}</td>
+                        <td className="py-3 text-white/60 max-w-[200px] truncate">{c.skills}</td>
                         <td className="py-3">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                             c.decision === 'Selected'
@@ -1135,7 +1135,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                           <button
                             type="button"
                             onClick={() => setSelectedApplicant(c)}
-                            className="px-2.5 py-1 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-white text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                            className="px-2.5 py-1 rounded-xl bg-zinc-100 hover:bg-white/10 dark:hover:bg-zinc-700 text-zinc-800 dark:text-white text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                           >
                             Decide
                           </button>
@@ -1154,40 +1154,40 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
       {/* ==================== TAB 4: INSTANT MEET SCHEDULER ==================== */}
       {activeTab === 'meetings' && (
         <div className="space-y-6">
-          <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl">
-            <h3 className="text-base font-bold text-zinc-950 dark:text-white mb-1">Instant Google Meet Generator & AI Agenda</h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-6">
+          <div className="p-6 sm:p-8 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
+            <h3 className="text-base font-bold text-white mb-1">Instant Google Meet Generator & AI Agenda</h3>
+            <p className="text-xs text-white/60 mb-6">
               Create native Google Meet links with pre-meeting agendas dispatched directly to attendee calendars.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Meeting Title</label>
+                <label className="block text-xs font-semibold text-white/65 mb-1">Meeting Title</label>
                 <input
                   type="text"
                   value={meetForm.title}
                   onChange={e => setMeetForm({...meetForm, title: e.target.value})}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                  className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Attendee Email(s)</label>
+                <label className="block text-xs font-semibold text-white/65 mb-1">Attendee Email(s)</label>
                 <input
                   type="text"
                   value={meetForm.attendees}
                   onChange={e => setMeetForm({...meetForm, attendees: e.target.value})}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                  className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
               <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Meeting Type</label>
+                <label className="block text-xs font-semibold text-white/65 mb-1">Meeting Type</label>
                 <select
                   value={meetForm.type}
                   onChange={e => setMeetForm({...meetForm, type: e.target.value})}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                  className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                 >
                   <option>Incident Triage</option>
                   <option>1-on-1 Mentorship Sync</option>
@@ -1196,12 +1196,12 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Duration (Minutes)</label>
+                <label className="block text-xs font-semibold text-white/65 mb-1">Duration (Minutes)</label>
                 <input
                   type="number"
                   value={meetForm.duration}
                   onChange={e => setMeetForm({...meetForm, duration: e.target.value})}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
+                  className="w-full px-3 py-2 rounded-xl bg-[#070E26] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
                 />
               </div>
             </div>
@@ -1209,14 +1209,14 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             <button
               type="button"
               onClick={handleScheduleMeet}
-              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-semibold text-xs shadow-md shadow-indigo-500/25 transition-colors flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="px-6 py-3 rounded-2xl bg-[#1F6BFF] hover:bg-[#1557E5] text-white font-semibold text-xs shadow-md shadow-[#1F6BFF]/35 transition-colors flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <Calendar className="w-4 h-4" />
               <span>Generate Google Meet & Dispatch Calendar Invite</span>
             </button>
 
             {scheduledMeeting && (
-              <div className="mt-6 p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-emerald-300 dark:border-emerald-500/30 text-xs space-y-2 animate-scale-in">
+              <div className="mt-6 p-5 rounded-2xl bg-[#070E26] border border-emerald-300 dark:border-emerald-500/30 text-xs space-y-2 animate-scale-in">
                 <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-bold">
                   <span>Calendar Invite Dispatched</span>
                   {sanitizeHttpUrl(scheduledMeeting.meetLink) && (
@@ -1237,8 +1237,8 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                 <div className="text-zinc-700 dark:text-zinc-300">
                   <strong>Attendees:</strong> {scheduledMeeting.attendees}
                 </div>
-                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                  <div className="font-semibold text-zinc-600 dark:text-zinc-400 mb-1">AI Generated Pre-Meeting Agenda:</div>
+                <div className="pt-2 border-t border-white/10">
+                  <div className="font-semibold text-white/65 mb-1">AI Generated Pre-Meeting Agenda:</div>
                   <ul className="space-y-1 text-zinc-700 dark:text-zinc-300">
                     {scheduledMeeting.agenda.map((item: string, idx: number) => (
                       <li key={idx}>{item}</li>
@@ -1255,44 +1255,44 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
       {/* ==================== TAB 5: AI PERFORMANCE & VELOCITY RADAR ==================== */}
       {activeTab === 'analytics' && (
         <div className="space-y-6">
-          <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm dark:shadow-xl">
-            <h3 className="text-base font-bold text-zinc-950 dark:text-white mb-1">Continuous AI Performance & Health Coaching</h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-6">
+          <div className="p-6 sm:p-8 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
+            <h3 className="text-base font-bold text-white mb-1">Continuous AI Performance & Health Coaching</h3>
+            <p className="text-xs text-white/60 mb-6">
               Synthesize daily standup history, task completion rates, and blocker metrics into actionable coaching feedback.
             </p>
 
             {/* Metric Cards Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">Delivery Reliability</div>
+              <div className="p-4 rounded-2xl bg-[#070E26] border border-white/10">
+                <div className="text-[11px] text-white/60 mb-1">Delivery Reliability</div>
                 <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
                   94.2%
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 mt-2 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-white/15 mt-2 overflow-hidden">
                   <div className="h-full bg-emerald-500 rounded-full" style={{ width: '94.2%' }} />
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">Blocker Resolution</div>
-                <div className="text-2xl font-bold font-mono text-indigo-600 dark:text-indigo-400">
+              <div className="p-4 rounded-2xl bg-[#070E26] border border-white/10">
+                <div className="text-[11px] text-white/60 mb-1">Blocker Resolution</div>
+                <div className="text-2xl font-bold font-mono text-[#60A5FA]">
                   &lt; 2.4 hrs
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 mt-2 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-white/15 mt-2 overflow-hidden">
                   <div className="h-full bg-indigo-500 rounded-full" style={{ width: '85%' }} />
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">Org Hierarchy Tier</div>
+              <div className="p-4 rounded-2xl bg-[#070E26] border border-white/10">
+                <div className="text-[11px] text-white/60 mb-1">Org Hierarchy Tier</div>
                 <div className="text-base font-bold text-cyan-600 dark:text-cyan-300 truncate">
                   Senior Apprentice
                 </div>
-                <div className="text-[10px] text-zinc-400 font-mono mt-1">Level 4 • 1,420 XP</div>
+                <div className="text-[10px] text-white/55 font-mono mt-1">Level 4 • 1,420 XP</div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">Submission Streak</div>
+              <div className="p-4 rounded-2xl bg-[#070E26] border border-white/10">
+                <div className="text-[11px] text-white/60 mb-1">Submission Streak</div>
                 <div className="text-2xl font-bold font-mono text-amber-500 dark:text-amber-400 flex items-center gap-1">
                   <Flame className="w-5 h-5 text-amber-500" />
                   <span>14 Days</span>
@@ -1302,11 +1302,11 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             </div>
 
             {/* Visual 7-Day Velocity & Blocker Trend Chart */}
-            <div className="p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 mb-6">
+            <div className="p-5 rounded-2xl bg-[#070E26] border border-white/10 mb-6">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <Activity className="w-4 h-4 text-indigo-500" />
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white">7-Day Team Velocity & Blocker Triage Telemetry</span>
+                  <span className="text-xs font-bold text-white">7-Day Team Velocity & Blocker Triage Telemetry</span>
                 </div>
                 <div className="flex items-center gap-4 text-[11px] font-medium">
                   <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
@@ -1343,14 +1343,14 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
                         title={`${item.blockers} blockers`}
                       />
                     </div>
-                    <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">{item.day}</span>
+                    <span className="text-[11px] font-mono text-white/60">{item.day}</span>
                   </div>
                 ))}
               </div>
             </div>
 
             {/* AI Coaching Guidance Box */}
-            <div className="p-5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-2">
+            <div className="p-5 rounded-2xl bg-[#070E26] border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-2">
               <div className="font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-2">
                 <Sparkles className="w-4 h-4" />
                 <span>Leadership Agent Coaching Assessment:</span>

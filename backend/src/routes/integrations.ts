@@ -38,6 +38,7 @@ interface PersistedIntegrationsState {
   oauthApps?: typeof store.oauthApps;
   integrationSecrets?: typeof store.integrationSecrets;
   developerGithubAuth?: typeof store.developerGithubAuth;
+  workspaceSlackAuth?: typeof store.workspaceSlackAuth;
   connectors?: Array<{
     id: IntegrationProviderId;
     enabled: boolean;
@@ -55,6 +56,7 @@ function loadPersistedIntegrations(): void {
     if (raw.oauthApps) Object.assign(store.oauthApps, raw.oauthApps);
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
     if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
+    if (raw.workspaceSlackAuth) Object.assign(store.workspaceSlackAuth, raw.workspaceSlackAuth);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
         const target = store.integrations.find((c) => c.id === saved.id);
@@ -79,6 +81,7 @@ function savePersistedIntegrations(): void {
     oauthApps: store.oauthApps,
     integrationSecrets: store.integrationSecrets,
     developerGithubAuth: store.developerGithubAuth,
+    workspaceSlackAuth: store.workspaceSlackAuth,
     connectors: store.integrations.map((c) => ({
       id: c.id,
       enabled: c.enabled,
@@ -141,6 +144,7 @@ function getOAuthCreds(id: string): { clientId: string; clientSecret: string; ap
   if (dyn?.clientId && dyn?.clientSecret) return dyn;
   if (id === 'github') return { clientId: env.githubClientId, clientSecret: env.githubClientSecret };
   if (id === 'slack') return { clientId: env.slackClientId, clientSecret: env.slackClientSecret };
+  if (id === 'teams') return { clientId: env.msTeamsClientId, clientSecret: env.msTeamsClientSecret };
   return { clientId: '', clientSecret: '' };
 }
 
@@ -280,13 +284,19 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
   }
 });
 
-function encodeOAuthState(payload: { email?: string; returnTo?: string; provider?: string }, secret?: string): string {
+function encodeOAuthState(
+  payload: { email?: string; companyId?: string; returnTo?: string; provider?: string },
+  secret?: string
+): string {
   return signOAuthState(payload, secret);
 }
 
-function decodeOAuthState(state: string, secret?: string): { email?: string; returnTo?: string; provider?: string } | null {
+function decodeOAuthState(
+  state: string,
+  secret?: string
+): { email?: string; companyId?: string; returnTo?: string; provider?: string } | null {
   if (!state) return null;
-  return verifyOAuthState<{ email?: string; returnTo?: string; provider?: string }>(state, secret);
+  return verifyOAuthState<{ email?: string; companyId?: string; returnTo?: string; provider?: string }>(state, secret);
 }
 
 /* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
@@ -338,6 +348,50 @@ integrationsRouter.get('/github/status', async (req: Request, res: Response) => 
   });
 });
 
+/* ─── Per-Workspace Slack OAuth Status & Channel Switcher ───── */
+integrationsRouter.get('/slack/status', (req: Request, res: Response) => {
+  const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
+  const wsAuth = store.workspaceSlackAuth[companyId] || Object.values(store.workspaceSlackAuth)[0];
+  const globalSecret = store.integrationSecrets.slack;
+  const connector = store.integrations.find((c) => c.id === 'slack');
+  res.json({
+    status: 'success',
+    oauthReady: isOAuthConfigured('slack'),
+    connected: Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
+    teamId: wsAuth?.teamId || '',
+    teamName: wsAuth?.teamName || globalSecret?.account || connector?.connectedAccount || '',
+    workspaceUrl: wsAuth?.workspaceUrl || '',
+    defaultChannelName: wsAuth?.defaultChannelName || connector?.target || env.slackChannel,
+    channels: wsAuth?.channels || [],
+    memberCount: wsAuth?.memberCount || 0,
+    connectedByEmail: wsAuth?.connectedByEmail || '',
+    connectedAt: wsAuth?.connectedAt || connector?.lastSyncAt || '',
+    publicUrl: env.publicUrl,
+  });
+});
+
+integrationsRouter.post('/slack/channel', (req: Request, res: Response) => {
+  const companyId = String(req.body?.companyId || 'default').trim().toLowerCase() || 'default';
+  const rawChannel = String(req.body?.channel || '').trim();
+  if (!rawChannel) {
+    return res.status(400).json({ status: 'error', message: 'channel is required' });
+  }
+  const normalized = rawChannel.startsWith('#') ? rawChannel : `#${rawChannel}`;
+  const connector = store.integrations.find((c) => c.id === 'slack');
+  if (connector) {
+    connector.target = normalized;
+    connector.lastSyncAt = nowTimestamp();
+  }
+  const wsAuth = store.workspaceSlackAuth[companyId] || Object.values(store.workspaceSlackAuth)[0];
+  if (wsAuth) {
+    wsAuth.defaultChannelName = normalized;
+    const match = wsAuth.channels.find((c) => `#${c.name}`.toLowerCase() === normalized.toLowerCase());
+    if (match) wsAuth.defaultChannelId = match.id;
+  }
+  savePersistedIntegrations();
+  return res.json({ status: 'success', channel: normalized });
+});
+
 /* ─── OAuth2 Start Redirect (GitHub / Slack / Google Unified) ─ */
 integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   const id = String(req.params.id);
@@ -359,15 +413,21 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   }
 
   if (id === 'slack') {
-    if (!creds.clientId) {
-      return res.status(400).json({ status: 'error', message: 'Slack OAuth is not initialized yet.' });
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=slack`);
     }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
     const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
     const url = new URL('https://slack.com/oauth/v2/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('scope', 'channels:read,channels:history,users:read,chat:write');
-    url.searchParams.set('state', encodeOAuthState({ provider: 'slack' }, creds.clientSecret));
+    url.searchParams.set(
+      'scope',
+      'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read'
+    );
+    url.searchParams.set('state', encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'slack' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -394,6 +454,27 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     return res.redirect(url.toString());
   }
 
+  if (id === 'teams') {
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=teams`);
+    }
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
+    const redirectUri = `${env.publicUrl}/api/integrations/teams/oauth/callback`;
+    const url = new URL('https://login.microsoftonline.com/common/oauth2/v2.0/authorize');
+    url.searchParams.set('client_id', creds.clientId);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('response_mode', 'query');
+    url.searchParams.set(
+      'scope',
+      'User.Read Team.ReadBasic.All Channel.ReadBasic.All OnlineMeetings.ReadWrite Calendars.ReadWrite offline_access'
+    );
+    url.searchParams.set('state', encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'teams' }, creds.clientSecret));
+    return res.redirect(url.toString());
+  }
+
   return res.status(400).json({ status: 'error', message: `OAuth not supported for "${id}".` });
 });
 
@@ -402,7 +483,12 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
   const id = String(req.params.id);
   const code = String(req.query.code || '');
   const state = String(req.query.state || '');
+  const oauthError = String(req.query.error || '');
   const creds = getOAuthCreds(id);
+
+  if (oauthError) {
+    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=${encodeURIComponent(oauthError)}`);
+  }
 
   if (!code) {
     return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=missing_code`);
@@ -494,25 +580,174 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         body: form.toString(),
         signal: AbortSignal.timeout(10_000),
       });
-      const tokenJson = (await tokenRes.json()) as { ok: boolean; access_token?: string; team?: { name?: string }; error?: string };
+      const tokenJson = (await tokenRes.json()) as {
+        ok: boolean;
+        access_token?: string;
+        bot_user_id?: string;
+        authed_user?: { id?: string };
+        team?: { id?: string; name?: string };
+        error?: string;
+      };
       if (!tokenJson.ok || !tokenJson.access_token) throw new Error(tokenJson.error || 'Slack OAuth failed');
 
-      const account = tokenJson.team?.name || 'Slack Workspace';
-      store.integrationSecrets.slack = { accessToken: tokenJson.access_token, account };
+      const botToken = tokenJson.access_token;
+      const authHeaders = { Authorization: `Bearer ${botToken}` };
+
+      // Automatically pull workspace metadata, channels, and human team member count
+      const [authInfoRes, channelsRes, usersRes] = await Promise.all([
+        fetch('https://slack.com/api/auth.test', { method: 'POST', headers: authHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        fetch('https://slack.com/api/conversations.list?types=public_channel,private_channel&exclude_archived=true&limit=50', {
+          headers: authHeaders,
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
+        fetch('https://slack.com/api/users.list?limit=100', { headers: authHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+      ]);
+
+      const authInfo = authInfoRes?.ok
+        ? ((await authInfoRes.json().catch(() => ({}))) as { url?: string; team_id?: string; team?: string })
+        : {};
+      const chJson = channelsRes?.ok
+        ? ((await channelsRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            channels?: Array<{ id: string; name: string; is_private?: boolean }>;
+          })
+        : {};
+      const usrJson = usersRes?.ok
+        ? ((await usersRes.json().catch(() => ({}))) as {
+            members?: Array<{ id?: string; deleted?: boolean; is_bot?: boolean; id_bot?: boolean }>;
+          })
+        : {};
+
+      const channels = (chJson.channels || []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        isPrivate: Boolean(c.is_private),
+      }));
+      const preferredOrder = ['questo-alerts', 'alerts', 'engineering', 'standups', 'general'];
+      const chosenChannel =
+        channels.find((c) => preferredOrder.includes(c.name.toLowerCase())) || channels[0];
+
+      // Auto-join chosen public channel & pull initial messages
+      let pulledMessages = 0;
+      if (chosenChannel) {
+        if (!chosenChannel.isPrivate) {
+          await fetch('https://slack.com/api/conversations.join', {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({ channel: chosenChannel.id }),
+            signal: AbortSignal.timeout(6000),
+          }).catch(() => {});
+        }
+        const histRes = await fetch(`https://slack.com/api/conversations.history?channel=${chosenChannel.id}&limit=10`, {
+          headers: authHeaders,
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => null);
+        if (histRes?.ok) {
+          const histJson = (await histRes.json().catch(() => ({}))) as { ok?: boolean; messages?: unknown[] };
+          if (histJson.ok && Array.isArray(histJson.messages)) {
+            pulledMessages = histJson.messages.length;
+          }
+        }
+      }
+
+      const memberCount = Array.isArray(usrJson.members)
+        ? usrJson.members.filter((m) => !m.deleted && !m.is_bot && m.id !== 'USLACKBOT').length
+        : 0;
+
+      const teamId = tokenJson.team?.id || authInfo.team_id || '';
+      const teamName = tokenJson.team?.name || authInfo.team || 'Slack Workspace';
+      const defaultChannelName = chosenChannel ? `#${chosenChannel.name}` : env.slackChannel || '#general';
+      const companyId = (decodedState.companyId || 'default').trim().toLowerCase() || 'default';
+
+      store.workspaceSlackAuth[companyId] = {
+        companyId,
+        teamId,
+        teamName,
+        workspaceUrl: authInfo.url,
+        accessToken: botToken,
+        authedUserId: tokenJson.authed_user?.id,
+        botUserId: tokenJson.bot_user_id,
+        connectedByEmail: decodedState.email,
+        defaultChannelId: chosenChannel?.id,
+        defaultChannelName,
+        channels,
+        memberCount,
+        connectedAt: nowTimestamp(),
+      };
+
+      store.integrationSecrets.slack = { accessToken: botToken, account: teamName };
       connector.enabled = true;
-      connector.connectedAccount = account;
+      connector.connectedAccount = teamName;
+      connector.target = defaultChannelName;
+      connector.eventsIngested += pulledMessages;
       connector.lastSyncAt = nowTimestamp();
       savePersistedIntegrations();
 
       pushSignal({
         provider: 'slack',
         kind: 'acp_pull',
-        title: `Slack Connected via OAuth`,
-        summary: `Verified live workspace connection: ${account}.`,
+        title: `Slack Logged In & Synced (${teamName})`,
+        summary: `Authorized via Slack OAuth — pulled ${channels.length} channel(s), ${memberCount} member(s), and ${pulledMessages} message(s) (${defaultChannelName}).`,
+        author: teamName,
+        severity: 'info',
+      });
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
+      return res.redirect(
+        `${env.frontendUrl}${returnPath}?connected=slack&team=${encodeURIComponent(teamName)}&channels=${channels.length}&members=${memberCount}`
+      );
+    }
+
+    if (id === 'teams') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
+      const connector = store.integrations.find((c) => c.id === 'teams')!;
+      const redirectUri = `${env.publicUrl}/api/integrations/teams/oauth/callback`;
+      const form = new URLSearchParams({
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        code,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      });
+      const tokenRes = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
+      if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Microsoft Teams OAuth failed');
+
+      const msHeaders = { Authorization: `Bearer ${tokenJson.access_token}` };
+      const [meRes, teamsRes] = await Promise.all([
+        fetch('https://graph.microsoft.com/v1.0/me', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        fetch('https://graph.microsoft.com/v1.0/me/joinedTeams', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+      ]);
+      const meJson = meRes?.ok ? ((await meRes.json().catch(() => ({}))) as { userPrincipalName?: string; mail?: string; displayName?: string }) : {};
+      const teamsJson = teamsRes?.ok ? ((await teamsRes.json().catch(() => ({}))) as { value?: Array<{ id?: string; displayName?: string }> }) : {};
+
+      const account = meJson.mail || meJson.userPrincipalName || meJson.displayName || 'Microsoft Teams Account';
+      const joinedTeams = Array.isArray(teamsJson.value) ? teamsJson.value : [];
+      store.integrationSecrets.teams = { accessToken: tokenJson.access_token, account };
+      connector.enabled = true;
+      connector.connectedAccount = account;
+      connector.target = joinedTeams[0]?.displayName || 'OnlineMeetings';
+      connector.eventsIngested += joinedTeams.length;
+      connector.lastSyncAt = nowTimestamp();
+      savePersistedIntegrations();
+
+      pushSignal({
+        provider: 'teams',
+        kind: 'acp_pull',
+        title: `Microsoft Teams Connected via OAuth`,
+        summary: `Authorized ${account} (${joinedTeams.length} Teams group(s) synced).`,
         author: account,
         severity: 'info',
       });
-      return res.redirect(`${env.frontendUrl}/app/settings?connected=slack`);
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
+      return res.redirect(`${env.frontendUrl}${returnPath}?connected=teams&teams=${joinedTeams.length}`);
     }
 
     if (id === 'google' || isGoogleProvider(id)) {
@@ -732,6 +967,33 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
           connector.target = trimmedTarget || gJson.email;
           connector.enabled = true;
         }
+      }
+    } else if (id === 'teams') {
+      const targetUrl = trimmedTarget.startsWith('http') ? trimmedTarget : '';
+      const tokenVal = candidateToken;
+      if (!tokenVal && !targetUrl) {
+        return res.status(400).json({ status: 'error', message: 'Sign in with Microsoft Teams OAuth or provide a Teams Incoming Webhook / Meeting URL.' });
+      }
+      if (targetUrl) {
+        const parsed = await assertSafeOutboundUrl(targetUrl);
+        store.integrationSecrets.teams = { accessToken: parsed.toString(), account: parsed.host };
+        connector.connectedAccount = parsed.host;
+        connector.target = parsed.toString();
+        connector.enabled = true;
+      } else {
+        const meRes = await fetch('https://graph.microsoft.com/v1.0/me', {
+          headers: { Authorization: `Bearer ${tokenVal}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        const meJson = (await meRes.json().catch(() => ({}))) as { mail?: string; userPrincipalName?: string; error?: { message?: string } };
+        if (!meRes.ok) {
+          return res.status(401).json({ status: 'error', message: meJson.error?.message || `Microsoft Graph failed (HTTP ${meRes.status})` });
+        }
+        const acct = meJson.mail || meJson.userPrincipalName || 'Microsoft Teams';
+        store.integrationSecrets.teams = { accessToken: tokenVal, account: acct };
+        connector.connectedAccount = acct;
+        connector.target = trimmedTarget || 'OnlineMeetings';
+        connector.enabled = true;
       }
     } else if (id === 'calendar') {
       if (!candidateToken) {
@@ -1003,6 +1265,42 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
           title: `Gmail Synced (${connector.connectedAccount || 'Inbox'})`,
           summary: `Fetched ${ids.length} recent thread(s). Latest: "${firstSubject.slice(0, 90)}"`,
           author: connector.connectedAccount || 'Gmail API',
+          severity: 'info',
+        });
+      }
+    } else if (id === 'teams') {
+      if (token.startsWith('http')) {
+        connector.enabled = true;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'teams',
+          kind: 'acp_pull',
+          title: 'Microsoft Teams Room Active',
+          summary: `Connected Microsoft Teams endpoint (${connector.connectedAccount || 'Teams URL'}).`,
+          author: connector.connectedAccount || 'Microsoft Teams',
+          severity: 'info',
+        });
+      } else {
+        const tRes = await fetch('https://graph.microsoft.com/v1.0/me/joinedTeams', {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        const tJson = (await tRes.json().catch(() => ({}))) as { value?: Array<{ displayName?: string }>; error?: { message?: string } };
+        if (!tRes.ok) {
+          return res.status(tRes.status).json({ status: 'error', message: tJson.error?.message || 'Microsoft Teams Graph API pull failed' });
+        }
+        const teamsList = tJson.value || [];
+        connector.enabled = true;
+        connector.eventsIngested += teamsList.length;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'teams',
+          kind: 'acp_pull',
+          title: 'Microsoft Teams Synced',
+          summary: `Loaded ${teamsList.length} team(s)${teamsList[0]?.displayName ? `: ${teamsList.map((t) => t.displayName).slice(0, 3).join(', ')}` : ''}.`,
+          author: connector.connectedAccount || 'Microsoft Teams',
           severity: 'info',
         });
       }

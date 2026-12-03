@@ -11,8 +11,6 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
 
-const EXECUTIVE_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
-
 function buildGoogleCalendarUrl(m: MeetingItem): string {
   const safeCalUrl = sanitizeHttpUrl(m.calendarEventUrl);
   if (safeCalUrl) return safeCalUrl;
@@ -44,6 +42,14 @@ export const MeetingsPage: React.FC = () => {
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [workspaceDomain, setWorkspaceDomain] = useState('questo.sbs');
+  const [workspaceTeams, setWorkspaceTeams] = useState<WorkspaceTeamGroup[]>([]);
+  const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
+  const [preferredProvider, setPreferredProvider] = useState<'questo' | 'msteams' | 'google-meet'>('questo');
+  const [customMeetLink, setCustomMeetLink] = useState('');
+  const [showNewTeamForm, setShowNewTeamForm] = useState(false);
+  const [newTeamName, setNewTeamName] = useState('');
+  const [savingTeam, setSavingTeam] = useState(false);
 
   // Per-card direct email invite state
   const [inviteTargetByMeeting, setInviteTargetByMeeting] = useState<Record<string, string>>({});
@@ -83,7 +89,7 @@ export const MeetingsPage: React.FC = () => {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [user?.companyId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -95,12 +101,12 @@ export const MeetingsPage: React.FC = () => {
   const isSearchingMembers = memberSearch.trim() !== debouncedMemberSearch.trim();
 
   // Only platform members matching hierarchy rule can be invited:
-  // Executives can invite anyone; members/interns can NEVER invite CTO/CEO/Super Admin.
+  // Executives can invite anyone; functional members can NEVER invite Leadership.
   const eligibleInvitees = useMemo(() => {
     const myEmail = (user?.email || '').toLowerCase();
     return directory.filter((member) => {
       if (member.email.toLowerCase() === myEmail) return false;
-      if (!isExecutive && EXECUTIVE_ROLES.has(member.role)) return false;
+      if (!isExecutive && PERMISSIONS.isExecutiveHierarchy(member.role as any)) return false;
       return true;
     });
   }, [directory, isExecutive, user?.email]);
@@ -122,12 +128,52 @@ export const MeetingsPage: React.FC = () => {
     );
   };
 
+  const toggleTeamSelection = (team: WorkspaceTeamGroup) => {
+    const myEmail = (user?.email || '').toLowerCase();
+    const eligibleSet = new Set(eligibleInvitees.map((m) => m.email.toLowerCase()));
+    const teamEmails = team.memberEmails.filter((e) => {
+      const low = e.toLowerCase();
+      return low !== myEmail && eligibleSet.has(low);
+    });
+    const isSelected = selectedTeamIds.includes(team.teamId);
+    if (isSelected) {
+      setSelectedTeamIds((prev) => prev.filter((id) => id !== team.teamId));
+      setSelectedEmails((prev) => prev.filter((e) => !teamEmails.includes(e.toLowerCase())));
+    } else {
+      setSelectedTeamIds((prev) => [...prev, team.teamId]);
+      setSelectedEmails((prev) => Array.from(new Set([...prev, ...teamEmails])));
+    }
+  };
+
+  const handleCreateCustomTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.companyId || !user?.email || !newTeamName.trim()) return;
+    setSavingTeam(true);
+    setErrorBanner(null);
+    try {
+      const targetMembers = selectedEmails.length > 0 ? [...selectedEmails, user.email] : [user.email];
+      await ApiService.saveWorkspaceTeam(user.companyId, {
+        actorEmail: user.email,
+        name: newTeamName.trim(),
+        domain: workspaceDomain,
+        memberEmails: targetMembers,
+      });
+      setNewTeamName('');
+      setShowNewTeamForm(false);
+      await loadAll();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create team.');
+    } finally {
+      setSavingTeam(false);
+    }
+  };
+
   const handleTogglePolicy = async () => {
     if (!isExecutive || !user?.email) return;
     setIsUpdatingPolicy(true);
     setErrorBanner(null);
     try {
-      const updated = await ApiService.updateMeetingPolicy(!allowMemberMeetings, user.email);
+      const updated = await ApiService.updateMeetingPolicy(!allowMemberMeetings, user.email, user.companyId);
       setAllowMemberMeetings(updated.allowMemberMeetings);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to update meeting policy.');
@@ -225,8 +271,8 @@ export const MeetingsPage: React.FC = () => {
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorBanner(null);
-    if (!title || selectedEmails.length === 0) {
-      setErrorBanner('Select at least one existing platform member to invite.');
+    if (!title || (selectedEmails.length === 0 && selectedTeamIds.length === 0)) {
+      setErrorBanner('Select at least one team or platform member to invite.');
       return;
     }
     setIsScheduling(true);
@@ -257,7 +303,13 @@ export const MeetingsPage: React.FC = () => {
         status: 'Scheduled',
       };
 
-      const saved = await ApiService.saveMeeting(draftMeeting);
+      const saved = await ApiService.saveMeeting({
+        ...draftMeeting,
+        workspaceId: user?.companyId,
+        targetTeams: selectedTeamIds,
+        preferredProvider,
+        customMeetLink: customMeetLink.trim() || undefined,
+      });
       await loadAll();
       setLastScheduled(saved);
       setSelectedEmails([]);
@@ -301,7 +353,7 @@ export const MeetingsPage: React.FC = () => {
         />
 
         {isExecutive && (
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm shrink-0">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800  shrink-0">
             <ShieldCheck className="w-4 h-4 text-indigo-500" />
             <div className="text-left">
               <p className="text-xs font-semibold text-zinc-900 dark:text-white">
@@ -329,11 +381,63 @@ export const MeetingsPage: React.FC = () => {
       </div>
 
       {errorBanner && (
-        <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+        <div className="p-3.5 rounded-xl bg-[#DC2626]/10 border border-[#DC2626]/20 text-xs text-[#DC2626] flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorBanner}</span>
         </div>
       )}
+
+      {/* Workspace Domain & Teams Directory Bar */}
+      <div className="p-4 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EEF2FF] dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8] font-mono font-medium">
+            <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
+            @{workspaceDomain}
+          </span>
+          <span className="text-[#52525B] dark:text-[#A1A1AA]">
+            {workspaceTeams.length} workspace team(s) ready for 1-click meeting invites
+          </span>
+        </div>
+
+        {isExecutive && (
+          <div className="flex items-center gap-2">
+            {showNewTeamForm ? (
+              <form onSubmit={handleCreateCustomTeam} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newTeamName}
+                  onChange={(e) => setNewTeamName(e.target.value)}
+                  placeholder="Team name (e.g. Backend Core)"
+                  className="h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                />
+                <button
+                  type="submit"
+                  disabled={savingTeam || !newTeamName.trim()}
+                  className="h-9 px-3 rounded-lg bg-[#4F46E5] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {savingTeam ? 'Saving...' : 'Save Team'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewTeamForm(false)}
+                  className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] text-xs text-[#52525B] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNewTeamForm(true)}
+                className="h-9 px-3 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] text-xs font-semibold text-[#18181B] dark:text-[#FAFAFA] inline-flex items-center gap-1.5 transition-ui cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Create Team</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Scheduled Meetings Feed (7 Cols) */}
@@ -352,13 +456,13 @@ export const MeetingsPage: React.FC = () => {
             {meetings.map((m) => (
               <div
                 key={m.meetingId}
-                className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-5 shadow-sm space-y-4"
+                className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5  space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-zinc-950 dark:text-white">{m.title}</h4>
-                    <span className="text-xs text-zinc-400">
-                      📅 {m.scheduledAt} • {m.duration} mins • Host: {m.createdBy}
+                    <span className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      {m.scheduledAt} · {m.duration} mins · Host: {m.createdBy}
                     </span>
                   </div>
 
@@ -412,8 +516,8 @@ export const MeetingsPage: React.FC = () => {
                 )}
 
                 {cardInviteNotice[m.meetingId] && (
-                  <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                    ✓ {cardInviteNotice[m.meetingId]}
+                  <p className="text-[11px] font-medium text-[#16A34A]">
+                    {cardInviteNotice[m.meetingId]}
                   </p>
                 )}
 
@@ -474,7 +578,7 @@ export const MeetingsPage: React.FC = () => {
         </div>
 
         {/* Right Column: Meeting Scheduler Form (5 Cols) */}
-        <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 p-6 shadow-sm space-y-4">
+        <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-zinc-800">
             <div className="flex items-center gap-2">
               <Video className="w-4 h-4 text-indigo-500" />
@@ -556,6 +660,68 @@ export const MeetingsPage: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
+
+              <div>
+                <label className="block text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA] mb-1.5">
+                  Meeting Room / Provider
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'questo' as const, label: 'Questo Video' },
+                    { id: 'msteams' as const, label: 'MS Teams' },
+                    { id: 'google-meet' as const, label: 'Google Meet' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPreferredProvider(opt.id)}
+                      className={`h-9 px-2 rounded-lg border text-xs font-semibold transition-ui cursor-pointer ${
+                        preferredProvider === opt.id
+                          ? 'bg-[#EEF2FF] dark:bg-[rgba(129,140,248,0.12)] border-[#4F46E5] dark:border-[#818CF8] text-[#4F46E5] dark:text-[#818CF8]'
+                          : 'bg-[#FAFAFA] dark:bg-[#09090B] border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {preferredProvider === 'msteams' && (
+                  <input
+                    type="url"
+                    value={customMeetLink}
+                    onChange={(e) => setCustomMeetLink(e.target.value)}
+                    placeholder="Optional Teams link (leave blank if Teams OAuth connected)"
+                    className="mt-2 w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                  />
+                )}
+              </div>
+
+              {workspaceTeams.length > 0 && (
+                <div>
+                  <label className="block text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA] mb-1.5">
+                    Invite Team-by-Team (@{workspaceDomain})
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {workspaceTeams.map((team) => {
+                      const active = selectedTeamIds.includes(team.teamId);
+                      return (
+                        <button
+                          key={team.teamId}
+                          type="button"
+                          onClick={() => toggleTeamSelection(team)}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-ui cursor-pointer ${
+                            active
+                              ? 'bg-[#4F46E5] dark:bg-[#818CF8] border-[#4F46E5] dark:border-[#818CF8] text-white dark:text-[#09090B]'
+                              : 'bg-[#FAFAFA] dark:bg-[#09090B] border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#4F46E5]'
+                          }`}
+                        >
+                          {team.name} ({team.memberEmails.length})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -687,11 +853,11 @@ export const MeetingsPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isScheduling || selectedEmails.length === 0}
-                className="w-full py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                disabled={isScheduling || (selectedEmails.length === 0 && selectedTeamIds.length === 0)}
+                className="w-full h-9 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] font-semibold text-xs disabled:opacity-50 transition-ui flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Video className="w-3.5 h-3.5" />
-                <span>{isScheduling ? 'Provisioning & Sending...' : 'Create Meeting & Send Email Invite'}</span>
+                <Video className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>{isScheduling ? 'Provisioning & Sending...' : 'Create Meeting & Send Team Mail'}</span>
               </button>
             </form>
           )}
@@ -699,8 +865,8 @@ export const MeetingsPage: React.FC = () => {
           {lastScheduled && (
             <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                  ✓ Meeting Ready — {lastScheduled.title}
+                <span className="font-bold text-[#16A34A]">
+                  Meeting Ready — {lastScheduled.title}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-white dark:bg-zinc-900 text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
                   {lastScheduled.provider || 'jitsi'}
@@ -710,7 +876,7 @@ export const MeetingsPage: React.FC = () => {
               {lastScheduled.emailInvites && (
                 <p className={`text-[11px] font-medium ${lastScheduled.emailInvites.sent ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
                   {lastScheduled.emailInvites.sent
-                    ? `✉ Direct email invite dispatched to ${lastScheduled.emailInvites.to?.join(', ')} (${lastScheduled.emailInvites.from})`
+                    ? `Direct email invite dispatched to ${lastScheduled.emailInvites.to?.join(', ')} (${lastScheduled.emailInvites.from})`
                     : `Email notice: ${lastScheduled.emailInvites.error || 'Could not dispatch'}`}
                 </p>
               )}

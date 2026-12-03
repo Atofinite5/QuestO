@@ -32,12 +32,14 @@ const getAvatarTone = (seed: string) => {
   return AVATAR_TONES[hash % AVATAR_TONES.length];
 };
 
-const getRoleGroup = (role: string): 'Leadership' | 'Engineering' | 'Interns' => {
-  if (role === 'CEO' || role === 'CTO' || role === 'TEAM_LEAD' || role === 'SUPER_ADMIN') {
+const getRoleGroup = (role: string): 'Leadership' | 'Developers' | 'Marketing' | 'Other' => {
+  const upper = role.toUpperCase();
+  if (['CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD', 'SUPER_ADMIN'].includes(upper)) {
     return 'Leadership';
   }
-  if (role === 'INTERN') return 'Interns';
-  return 'Engineering';
+  if (upper === 'MARKETER') return 'Marketing';
+  if (upper === 'DEVELOPER' || upper === 'ENGINEER' || upper === 'INTERN') return 'Developers';
+  return 'Other';
 };
 
 const ROLE_TIER_ORDER: UserRole[] = [
@@ -93,12 +95,15 @@ export const TeamPage: React.FC = () => {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<UserRole>('ENGINEER');
+  const [inviteRole, setInviteRole] = useState<UserRole>('DEVELOPER');
   const [inviteDept, setInviteDept] = useState('Engineering');
   const [inviteNote, setInviteNote] = useState('');
   const [sendEmailInvite, setSendEmailInvite] = useState(true);
   const [inviting, setInviting] = useState(false);
   const [updatingEmail, setUpdatingEmail] = useState<string | null>(null);
+  const [rotatingCode, setRotatingCode] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState(false);
+  const [copiedToken, setCopiedToken] = useState<'code' | 'link' | null>(null);
   const [inviteBanner, setInviteBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Interactive Role & Access Modal State
@@ -230,39 +235,100 @@ export const TeamPage: React.FC = () => {
     }
   };
 
+  const handleCopyToken = async (kind: 'code' | 'link', value?: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedToken(kind);
+      setTimeout(() => setCopiedToken(null), 1800);
+    } catch {
+      setCopiedToken(null);
+    }
+  };
+
+  const handleRotateCode = async () => {
+    if (!user?.companyId || !user?.email || !canInvite) return;
+    setRotatingCode(true);
+    try {
+      await ApiService.rotateWorkspaceInviteCode(user.companyId, user.email);
+      await refreshWorkspace();
+      setInviteBanner({ ok: true, text: 'Generated a fresh workspace invite code & link.' });
+    } catch (err) {
+      setInviteBanner({ ok: false, text: err instanceof Error ? err.message : 'Unable to rotate invite code.' });
+    } finally {
+      setRotatingCode(false);
+    }
+  };
+
+  const handleTrackSwitch = async (nextRole: FunctionalRole) => {
+    setSwitchingRole(true);
+    const res = await switchFunctionalRole(nextRole);
+    setSwitchingRole(false);
+    setInviteBanner({ ok: res.success, text: res.message });
+    if (res.success) await loadTeam();
+  };
+
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManageTeam || !inviteEmail.trim() || !inviteName.trim()) return;
+    const isCodeInvite = inviteRole === 'DEVELOPER' || inviteRole === 'MARKETER' || inviteRole === 'OTHER';
+    if (!inviteEmail.trim()) return;
+    if (isCodeInvite ? !canInvite : !canManageTeam) return;
     setInviting(true);
     setInviteBanner(null);
 
-    const addedName = inviteName.trim();
-    const res = await ApiService.sendInvite({
-      name: addedName,
-      email: inviteEmail.trim(),
-      role: inviteRole,
-      department: inviteDept.trim() || 'Engineering',
-      customNote: inviteNote.trim(),
-      sendEmail: sendEmailInvite,
-      actorRole: user?.role,
-      actorEmail: user?.email,
-    });
-
-    await loadTeam();
-    setInviting(false);
-    setShowInviteModal(false);
-    setInviteName('');
-    setInviteEmail('');
-    setInviteNote('');
-    setInviteBanner(
-      res.status === 'error'
-        ? { ok: false, text: `Failed to add ${addedName}: ${res.emailError || 'Backend error'}` }
-        : !sendEmailInvite
-        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) to this organization.` }
-        : res.emailSent
-        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and sent welcome email from ${res.from || 'QuestO Mail'}.` }
-        : { ok: false, text: `Added ${addedName} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
-    );
+    const addedName = inviteName.trim() || inviteEmail.trim().split('@')[0];
+    try {
+      if (isCodeInvite && user?.companyId && user?.email) {
+        // Functional roles join through a workspace invite code / join link.
+        const res = await ApiService.inviteWorkspaceMember(user.companyId, {
+          actorEmail: user.email,
+          email: inviteEmail.trim(),
+          name: addedName,
+          role: inviteRole as FunctionalRole,
+          customNote: inviteNote.trim(),
+        });
+        await loadTeam();
+        setShowInviteModal(false);
+        setInviteName('');
+        setInviteEmail('');
+        setInviteNote('');
+        setInviteBanner(
+          res.emailSent
+            ? { ok: true, text: `Invited ${inviteEmail.trim()} (${inviteRole}) with Code ${res.inviteCode} via ${res.from || 'mail'}.` }
+            : { ok: true, text: `Invite created (Code: ${res.inviteCode}). Share the code or join link directly (${res.emailError || 'mail skipped'}).` }
+        );
+      } else {
+        // Leadership / managed roles are provisioned with emailed credentials (IAM).
+        const res = await ApiService.sendInvite({
+          name: addedName,
+          email: inviteEmail.trim(),
+          role: inviteRole,
+          department: inviteDept.trim() || 'Engineering',
+          customNote: inviteNote.trim(),
+          sendEmail: sendEmailInvite,
+          actorRole: user?.role,
+          actorEmail: user?.email,
+        });
+        await loadTeam();
+        setShowInviteModal(false);
+        setInviteName('');
+        setInviteEmail('');
+        setInviteNote('');
+        setInviteBanner(
+          res.status === 'error'
+            ? { ok: false, text: `Failed to add ${addedName}: ${res.emailError || 'Backend error'}` }
+            : !sendEmailInvite
+            ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) to this organization.` }
+            : res.emailSent
+            ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and sent welcome email from ${res.from || 'QuestO Mail'}.` }
+            : { ok: false, text: `Added ${addedName} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
+        );
+      }
+    } catch (err) {
+      setInviteBanner({ ok: false, text: err instanceof Error ? err.message : 'Unable to send invite.' });
+    } finally {
+      setInviting(false);
+    }
   };
 
   const handleRemoveMember = async (member: TeamMember) => {
@@ -328,8 +394,9 @@ export const TeamPage: React.FC = () => {
   const roleCounts = useMemo(() => ({
     All: team.length,
     Leadership: team.filter((m) => getRoleGroup(m.role) === 'Leadership').length,
-    Engineering: team.filter((m) => getRoleGroup(m.role) === 'Engineering').length,
-    Interns: team.filter((m) => getRoleGroup(m.role) === 'Interns').length,
+    Developers: team.filter((m) => getRoleGroup(m.role) === 'Developers').length,
+    Marketing: team.filter((m) => getRoleGroup(m.role) === 'Marketing').length,
+    Other: team.filter((m) => getRoleGroup(m.role) === 'Other').length,
   }), [team]);
 
   return (
@@ -360,22 +427,24 @@ export const TeamPage: React.FC = () => {
                 <span className="tabular-nums font-semibold">{team.length}</span>
                 <span className="text-zinc-400">active members</span>
               </div>
-              {canManageTeam && (
+              {(canInvite || canManageTeam) && (
                 <>
-                  <Link
-                    to="/app/users"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Manage Users &amp; Permissions</span>
-                  </Link>
+                  {canManageTeam && (
+                    <Link
+                      to="/app/users"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Manage Users &amp; Permissions</span>
+                    </Link>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowInviteModal(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>Add Member</span>
+                    <span>Invite Member</span>
                   </button>
                 </>
               )}
@@ -399,6 +468,79 @@ export const TeamPage: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* Hierarchy Invite Code Panel OR Functional Member Role Switcher */}
+          {canInvite && workspace?.inviteCode ? (
+            <div className="p-4 sm:p-5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/25 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                  <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>{workspace.name} — Leadership Workspace Access</span>
+                </div>
+                <p className="text-xs text-indigo-800/80 dark:text-indigo-300/80">
+                  Share this Invite Code or Join Link with Developers, Marketers, or Other team members. Only hierarchy members can generate codes or invite users.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-500/30 font-mono text-xs font-bold tracking-wider text-indigo-700 dark:text-indigo-300">
+                  {workspace.inviteCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyToken('code', workspace.inviteCode)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  {copiedToken === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedToken === 'code' ? 'Code Copied' : 'Copy Code'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyToken('link', workspace.inviteLink)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {copiedToken === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                  <span>{copiedToken === 'link' ? 'Link Copied' : 'Copy Invite Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={rotatingCode}
+                  onClick={handleRotateCode}
+                  title="Generate new invite code"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${rotatingCode ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+          ) : !canInvite && PERMISSIONS.isFunctionalMember(user?.role) ? (
+            <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-zinc-900 dark:text-white">
+                  Your Functional Workspace Role Track
+                </p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Switch your functional focus between Developer, Marketer, or Other (inviting members &amp; managing codes remain restricted to Hierarchy Leadership).
+                </p>
+              </div>
+              <div className="inline-flex p-1 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shrink-0">
+                {(['DEVELOPER', 'MARKETER', 'OTHER'] as FunctionalRole[]).map((track) => (
+                  <button
+                    key={track}
+                    type="button"
+                    disabled={switchingRole || user?.role === track}
+                    onClick={() => handleTrackSwitch(track)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      user?.role === track
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {track === 'DEVELOPER' ? 'Developer' : track === 'MARKETER' ? 'Marketer' : 'Other'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* 4-Cell Apple Hairline Metric Strip */}
           <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden">
@@ -599,7 +741,7 @@ export const TeamPage: React.FC = () => {
               <div className="space-y-3.5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start overflow-x-auto max-w-full">
-                    {(['All', 'Leadership', 'Engineering', 'Interns'] as const).map((group) => {
+                    {(['All', 'Leadership', 'Developers', 'Marketing', 'Other'] as const).map((group) => {
                       const active = roleFilter === group;
                       return (
                         <button
@@ -1330,8 +1472,8 @@ export const TeamPage: React.FC = () => {
 
       {/* Add / Invite Member Modal */}
       {showInviteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] p-6 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200/70 dark:border-indigo-500/30 flex items-center justify-center">
@@ -1340,7 +1482,7 @@ export const TeamPage: React.FC = () => {
                 <div>
                   <h3 className="text-base font-bold text-zinc-950 dark:text-white">Add Member to Organization</h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Enroll in <strong className="text-zinc-800 dark:text-zinc-200">{user?.companyName || 'this tenant'}</strong> and assign RBAC role
+                    Enroll in <strong className="text-zinc-800 dark:text-zinc-200">{user?.companyName || 'this tenant'}</strong>: functional roles get an invite code &amp; join link, leadership roles get emailed credentials
                   </p>
                 </div>
               </div>
@@ -1386,7 +1528,10 @@ export const TeamPage: React.FC = () => {
                     onChange={(e) => setInviteRole(e.target.value as UserRole)}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    {TENANT_ROLE_OPTIONS.map((opt) => (
+                    {(canManageTeam
+                      ? TENANT_ROLE_OPTIONS
+                      : TENANT_ROLE_OPTIONS.filter((opt) => opt.role === 'DEVELOPER' || opt.role === 'MARKETER' || opt.role === 'OTHER')
+                    ).map((opt) => (
                       <option key={opt.role} value={opt.role}>
                         {opt.label}
                       </option>

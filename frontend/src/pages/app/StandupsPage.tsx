@@ -567,8 +567,8 @@ export const StandupsPage: React.FC = () => {
         }));
       }
       addNotification({
-        title: `📋 Standup Submitted by ${form.name}`,
-        message: `Daily EOD report logged (+20 XP). ${res.hasBlocker ? '🚨 P0 blocker escalated to CTO.' : 'Sentinel verified delivery velocity.'}`,
+        title: `Standup Submitted by ${form.name}`,
+        message: `Daily EOD report logged (+20 XP). ${res.hasBlocker ? 'P0 blocker escalated to CTO.' : 'Sentinel verified delivery velocity.'}`,
         type: res.hasBlocker ? 'blocker' : 'standup',
         actionUrl: '/app/standups',
         targetRoles: ['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD'],
@@ -604,7 +604,7 @@ export const StandupsPage: React.FC = () => {
     await ApiService.acknowledgeEod(updateId, feedback);
 
     addNotification({
-      title: '✅ Blocker Resolved by Leadership',
+      title: 'Blocker Resolved by Leadership',
       message: `CTO posted directive: "${feedback.slice(0, 80)}..."`,
       type: 'directive',
       actionUrl: '/app/standups',
@@ -623,7 +623,7 @@ export const StandupsPage: React.FC = () => {
       `**${e.internName}** (${new Date(e.timestamp).toLocaleDateString()}):\n` +
       `• Done: ${e.doneYesterday.replace(/\n/g, ' ')}\n` +
       `• Planned: ${e.plannedToday.replace(/\n/g, ' ')}\n` +
-      (e.hasBlocker ? `• 🚨 BLOCKER: ${e.blockers}\n` : '')
+      (e.hasBlocker ? `• BLOCKER: ${e.blockers}\n` : '')
     )).join('\n---\n');
 
     navigator.clipboard.writeText(digest);
@@ -633,7 +633,7 @@ export const StandupsPage: React.FC = () => {
 
   const handleNudgeMember = async (member: { name: string; email: string; role?: string }) => {
     addNotification({
-      title: `🔔 Standup Reminder for ${member.name}`,
+      title: `Standup Reminder for ${member.name}`,
       message: `Leadership nudged ${member.name} (${member.email}) to submit today's EOD standup.`,
       type: 'nudge',
       actionUrl: '/app/standups',
@@ -659,7 +659,7 @@ export const StandupsPage: React.FC = () => {
   const handleSimulateCheckin = async (member: { name: string; email: string }) => {
     await ApiService.simulateStandup(member.email, member.name);
     addNotification({
-      title: `📋 Standup Submitted by ${member.name}`,
+      title: `Standup Submitted by ${member.name}`,
       message: `${member.name} submitted their daily EOD standup (+20 XP). Evaluated by Sentinel.`,
       type: 'standup',
       actionUrl: '/app/standups',
@@ -821,7 +821,7 @@ export const StandupsPage: React.FC = () => {
               onClick={() => setSelectedMemberFilter(null)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer shrink-0 ${
                 selectedMemberFilter === null
-                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
+                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 '
                   : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300'
               }`}
             >
@@ -894,7 +894,7 @@ export const StandupsPage: React.FC = () => {
         <div className="max-w-7xl mx-auto space-y-5">
           {/* Nudge confirmation banner */}
           {nudgeNotice && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700 shadow-sm text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700  text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0">
                   <BellRing className="w-4 h-4" />
@@ -1498,7 +1498,7 @@ export const StandupsPage: React.FC = () => {
                           onClick={() => setForm(f => ({ ...f, sentiment: opt.id }))}
                           className={`py-2 px-3 rounded-xl text-left text-[11px] font-medium border flex items-center gap-2 transition-all cursor-pointer ${
                             active
-                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-xs'
+                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white '
                               : 'bg-zinc-50/75 dark:bg-zinc-950 border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300'
                           }`}
                         >

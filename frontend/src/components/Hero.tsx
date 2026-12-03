@@ -1,306 +1,423 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  ArrowUpRight, Star, ShieldCheck, Sparkles, Check, 
-  Bot, Clock, Users, Database, Layers, Flame, Search
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowRight,
+  ArrowUp,
+  CheckCircle2,
+  Mic,
+  Paperclip,
+  Plus,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
+import { UnblockedGridMark } from './ui/Logo';
 
-interface HeroProps {
+export interface HeroProps {
   onLaunchSandbox?: () => void;
   onSubmitEod?: () => void;
 }
 
-export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox, onSubmitEod }) => {
-  const navigate = useNavigate();
-  const [activeCategory, setActiveCategory] = useState('All');
+const PLACEHOLDER_PHRASES = [
+  'Plan my product launch…',
+  "Summarize this week's tickets…",
+  'Draft a client proposal…',
+];
 
-  const categories = [
-    'All',
-    'Engineering',
-    'AI Systems',
-    'Roadmaps',
-    'Talent Pipeline',
-    '1-on-1 Meets',
-    'Architecture'
-  ];
+const STARS = [
+  { top: '11%', left: '14%', size: 1.5, delay: 0 },
+  { top: '16%', left: '31%', size: 2, delay: 0.7 },
+  { top: '9%', left: '54%', size: 1.5, delay: 1.3 },
+  { top: '14%', left: '76%', size: 2, delay: 0.5 },
+  { top: '21%', left: '89%', size: 1.5, delay: 1.1 },
+  { top: '26%', left: '19%', size: 2, delay: 1.6 },
+  { top: '24%', left: '66%', size: 1.5, delay: 0.8 },
+  { top: '31%', left: '84%', size: 1.5, delay: 1.8 },
+  { top: '29%', left: '8%', size: 1.5, delay: 0.3 },
+];
 
-  // ADPList style mentor/intern leader showcase cards
-  const leaders = [
-    {
-      name: 'Rohan Sharma',
-      role: 'AI Systems Engineering Intern',
-      company: 'Questo Labs',
-      rating: '4.9',
-      reviews: '48 reports',
-      sessions: '14 day streak',
-      avatarColor: 'from-blue-500 to-indigo-600',
-      initials: 'RS',
-      status: 'Blocked on Vertex Quota',
-      hasBlocker: true,
-      tag: 'PyTorch • LangChain'
-    },
-    {
-      name: 'Ananya Verma',
-      role: 'Full-Stack Lead Intern',
-      company: 'Ex-Google Fellow',
-      rating: '5.0',
-      reviews: '62 reports',
-      sessions: '21 day streak',
-      avatarColor: 'from-purple-500 to-pink-600',
-      initials: 'AV',
-      status: 'All PRs Merged',
-      hasBlocker: false,
-      tag: 'React 19 • Apps Script'
-    },
-    {
-      name: 'Devansh Kulkarni',
-      role: 'Infrastructure & Data Intern',
-      company: 'QuestO Core',
-      rating: '4.8',
-      reviews: '39 reports',
-      sessions: '11 day streak',
-      avatarColor: 'from-emerald-500 to-teal-600',
-      initials: 'DK',
-      status: 'Reviewing ScaNN Vector Eval',
-      hasBlocker: false,
-      tag: 'BigQuery • n8n'
-    }
-  ];
+const AVATARS = [
+  { initials: 'AR', bg: '#2563EB' },
+  { initials: 'MK', bg: '#0F172A' },
+  { initials: 'SL', bg: '#5046E5' },
+  { initials: 'JD', bg: '#3B82F6' },
+  { initials: 'NP', bg: '#1E40AF' },
+];
+
+export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox }) => {
+  const [prompt, setPrompt] = useState('');
+  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [typedLength, setTypedLength] = useState(0);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
+  const [replyVisible, setReplyVisible] = useState(false);
+  const [lastSubmitted, setLastSubmitted] = useState('');
+  const [activeModel, setActiveModel] = useState<'questo agent' | 'questo fast'>('questo agent');
+
+  useEffect(() => {
+    if (prompt.length > 0) return;
+    const current = PLACEHOLDER_PHRASES[phraseIndex];
+
+    const timer = setTimeout(
+      () => {
+        if (!isDeleting) {
+          if (typedLength < current.length) {
+            setTypedLength((n) => n + 1);
+          } else {
+            setIsDeleting(true);
+          }
+        } else {
+          if (typedLength > 0) {
+            setTypedLength((n) => n - 1);
+          } else {
+            setIsDeleting(false);
+            setPhraseIndex((idx) => (idx + 1) % PLACEHOLDER_PHRASES.length);
+          }
+        }
+      },
+      !isDeleting && typedLength === current.length
+        ? 1400
+        : isDeleting
+        ? 28
+        : 48
+    );
+
+    return () => clearTimeout(timer);
+  }, [prompt, phraseIndex, typedLength, isDeleting]);
+
+  const animatedPlaceholder =
+    prompt.length > 0
+      ? ''
+      : PLACEHOLDER_PHRASES[phraseIndex].slice(0, typedLength) || 'Describe what your team is shipping…';
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isThinking) return;
+    const query = prompt.trim() || PLACEHOLDER_PHRASES[phraseIndex];
+    setLastSubmitted(query);
+    setReplyVisible(false);
+    setIsThinking(true);
+
+    setTimeout(() => {
+      setIsThinking(false);
+      setReplyVisible(true);
+    }, 1850);
+  };
 
   return (
-    <section id="hero" className="pt-16 sm:pt-24 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
-      
-      {/* Social Proof Star Rating Badge (ADPList Style) */}
-      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 font-medium mb-8 animate-fade-in">
-        <div className="flex items-center text-amber-500">
-          <Star className="w-3.5 h-3.5 fill-current" />
-          <Star className="w-3.5 h-3.5 fill-current" />
-          <Star className="w-3.5 h-3.5 fill-current" />
-          <Star className="w-3.5 h-3.5 fill-current" />
-          <Star className="w-3.5 h-3.5 fill-current" />
-        </div>
-        <span className="font-semibold text-zinc-950 dark:text-white">4.9 out of 5</span>
-        <span className="text-zinc-400">•</span>
-        <span>Synchronized with 8 Google Sheets Tabs</span>
-      </div>
+    <section
+      id="top"
+      className="relative overflow-hidden bg-[#F7F7FB] pt-32 pb-20 sm:pt-40 sm:pb-24 lg:pt-44 lg:pb-28"
+    >
+      {/* Top Aurora Horizon matching reference: deep navy corners -> cobalt/electric-blue arc -> soft icy blue -> clean #F7F7FB white */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[86%]"
+        style={{
+          background:
+            'radial-gradient(115% 75% at 50% 4%, #040B22 0%, #091B4C 26%, #1342A6 46%, #2F75F6 63%, #9CC7FF 80%, #EEF5FF 92%, #F7F7FB 100%)',
+        }}
+      />
+      {/* Luminous center-left & right aurora sweeps */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[1100px] h-[520px] rounded-full blur-[90px] opacity-55"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 45%, rgba(56,146,255,0.55) 0%, rgba(37,99,235,0.28) 48%, transparent 78%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-44"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(247,247,251,0) 0%, rgba(247,247,251,0.85) 60%, #F7F7FB 100%)',
+        }}
+      />
 
-      {/* Main Big Headline (ADPList Style: text-5xl to text-7xl, leading-[1.08]) */}
-      <h1 className="text-4xl sm:text-6xl lg:text-[72px] font-semibold tracking-[-0.03em] text-zinc-950 dark:text-white leading-[1.08] max-w-4xl mx-auto">
-        Autonomous engineering leadership for your team.
-      </h1>
-
-      {/* Subhead (ADPList Style: text-lg to text-xl, warm gray, max-w-2xl) */}
-      <p className="mt-5 text-lg sm:text-xl text-zinc-600 dark:text-zinc-300 font-normal leading-relaxed max-w-2xl mx-auto">
-        Turn daily blocker chaos into forward momentum. Deconstruct milestones with our Autonomous Agent, resolve engineering hurdles, and automate ops across your entire workspace.
-      </p>
-
-      {/* Primary Action Buttons (ADPList Pill Button Sizing) */}
-      <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
-        <button
-          type="button"
-          onClick={() => navigate('/login')}
-          className="w-full sm:w-auto rounded-full px-8 py-4 bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-medium text-base hover:opacity-90 transition-opacity shadow-sm inline-flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
-        >
-          <span>Enter Workspace</span>
-          <ArrowUpRight className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('/login')}
-          className="w-full sm:w-auto rounded-full px-7 py-4 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-medium text-base transition-colors border border-zinc-200 dark:border-zinc-800 inline-flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4 text-indigo-500" />
-          <span>Sign In to Submit Standup</span>
-        </button>
-      </div>
-
-      {/* Micro Info Text */}
-      <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-        Includes instant Sentinel Agent triage • Zero setup required • Free for teams
-      </p>
-
-      {/* Domain Category Filter Pills (ADPList Style) */}
-      <div className="mt-12 flex items-center justify-center gap-2 overflow-x-auto py-2">
-        {categories.map(cat => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => {
-              setActiveCategory(cat);
-              if (onLaunchSandbox) onLaunchSandbox();
+      {/* Subtle twinkling star dots in top sky */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        {STARS.map((star, idx) => (
+          <motion.span
+            key={idx}
+            initial={{ opacity: 0.25 }}
+            animate={{ opacity: [0.2, 0.85, 0.2] }}
+            transition={{
+              duration: 3.4,
+              repeat: Infinity,
+              delay: star.delay,
+              ease: 'easeInOut',
             }}
-            className={`px-4 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-              activeCategory === cat
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold'
-                : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-800/80'
-            }`}
-          >
-            {cat}
-          </button>
+            style={{
+              top: star.top,
+              left: star.left,
+              width: star.size,
+              height: star.size,
+            }}
+            className="absolute rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+          />
         ))}
       </div>
 
-      {/* Three ADPList-Style Editorial Pillar Cards */}
-      <div className="mt-14 text-left">
-        <div className="mb-6">
-          <h2 className="text-2xl sm:text-3xl font-semibold text-zinc-950 dark:text-white tracking-tight">
-            You don't need to have it all figured out. Just a place to start.
-          </h2>
-          <p className="text-zinc-500 dark:text-zinc-400 text-sm mt-1">
-            Three core pillars designed to keep engineers unblocked and founders aligned.
+      {/* Main content container */}
+      <div className="relative z-10 max-w-[1200px] mx-auto px-5 sm:px-6 flex flex-col items-center text-center">
+        {/* Headline + Multiplayer cursors positioned cleanly outside text */}
+        <div className="relative w-full max-w-[960px] mt-2">
+          <motion.div
+            aria-hidden="true"
+            initial={{ opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0, y: [0, -7, 0] }}
+            transition={{
+              opacity: { duration: 0.5, delay: 0.3 },
+              y: { duration: 4.5, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            className="hidden lg:flex items-center gap-1.5 absolute lg:-left-10 xl:-left-16 top-4 select-none"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M2 1.5L13.5 7.2L8.1 8.8L5.7 14L2 1.5Z"
+                fill="#FFFFFF"
+                stroke="#1E40AF"
+                strokeWidth="1.2"
+              />
+            </svg>
+            <span className="px-2.5 py-1 rounded-full bg-[#1E3A8A]/70 backdrop-blur-md border border-white/25 text-white text-[11px] font-medium shadow-[0_8px_20px_rgba(0,0,0,0.2)]">
+              Aarav_88
+            </span>
+          </motion.div>
+
+          <motion.div
+            aria-hidden="true"
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0, y: [0, 8, 0] }}
+            transition={{
+              opacity: { duration: 0.5, delay: 0.45 },
+              y: { duration: 5.2, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            className="hidden lg:flex items-center gap-1.5 absolute lg:-right-2 xl:-right-8 bottom-3 select-none"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M2 1.5L13.5 7.2L8.1 8.8L5.7 14L2 1.5Z"
+                fill="#FBBF24"
+                stroke="#050B1F"
+                strokeWidth="1.2"
+              />
+            </svg>
+            <span className="px-2.5 py-1 rounded-full bg-[#1E3A8A]/70 backdrop-blur-md border border-white/25 text-white text-[11px] font-medium shadow-[0_8px_20px_rgba(0,0,0,0.2)]">
+              Michael Brooks
+            </span>
+          </motion.div>
+
+          <motion.h1
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.08 }}
+            className="font-manrope font-bold text-[44px] sm:text-[62px] lg:text-[74px] leading-[1.04] tracking-[-0.03em] text-white drop-shadow-[0_2px_20px_rgba(5,11,31,0.22)]"
+          >
+            Unblock your team&apos;s work,
+            <br />
+            <span className="italic font-semibold text-[#E8F1FF]">powered by AI</span>
+          </motion.h1>
+        </div>
+
+        {/* Subtext */}
+        <motion.p
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: 0.16 }}
+          className="mt-5 max-w-[520px] text-[16px] sm:text-[18px] leading-[1.6] text-white/90 font-inter drop-shadow-[0_1px_12px_rgba(5,11,31,0.2)]"
+        >
+          questo is an AI agent workspace that helps teams plan, run and ship work faster.
+        </motion.p>
+
+        {/* Frosted White Glass AI Prompt Box resting on the light aurora transition */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, delay: 0.24 }}
+          className="mt-10 w-full max-w-[640px]"
+        >
+          <form
+            onSubmit={handleSubmit}
+            className="relative rounded-[24px] bg-white/90 backdrop-blur-xl border border-white shadow-[0_24px_70px_rgba(37,99,235,0.22),0_4px_20px_rgba(15,23,42,0.06)] p-4 text-left transition-shadow focus-within:ring-2 focus-within:ring-[#2563EB]"
+          >
+            <label htmlFor="hero-questo-prompt" className="sr-only">
+              Ask questo agent
+            </label>
+            <textarea
+              id="hero-questo-prompt"
+              rows={2}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSubmit(e);
+                }
+              }}
+              placeholder={animatedPlaceholder}
+              className="w-full resize-none bg-transparent text-[#141414] placeholder:text-[#64748B] text-base leading-relaxed font-inter focus:outline-none px-1.5 pt-1"
+            />
+
+            {/* Bottom toolbar */}
+            <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPrompt("Summarize this week's blockers across engineering & design")}
+                  aria-label="Insert quick prompt"
+                  className="w-7 h-7 rounded-full bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#141414] flex items-center justify-center transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveModel((m) => (m === 'questo agent' ? 'questo fast' : 'questo agent'))
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#2563EB]/20 text-[12px] font-medium text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{activeModel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrompt('Review Q2 launch checklist.md and highlight missing owners')}
+                  className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[12px] font-medium text-[#475569] transition-colors"
+                >
+                  <Paperclip className="w-3 h-3" />
+                  <span>Files</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrompt('Connect Slack + GitHub PRs and unblock stalled reviews')}
+                  className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[12px] font-medium text-[#475569] transition-colors"
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>Tools</span>
+                </button>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[12px] font-medium text-[#475569]">
+                  Auto
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-medium text-[#475569] px-2 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0]">
+                  ⊕ 100
+                </span>
+                <button
+                  type="button"
+                  aria-label="Voice input"
+                  onClick={() => setPrompt('Draft a crisp client proposal for our Q3 platform rollout')}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#475569] hover:text-[#141414] hover:bg-[#F8FAFC] transition-colors"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  type="submit"
+                  aria-label="Send prompt to questo agent"
+                  disabled={isThinking}
+                  className="w-9 h-9 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shadow-[0_6px_18px_rgba(37,99,235,0.4)] transition-all disabled:cursor-wait"
+                >
+                  {isThinking ? (
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ duration: 1.1, repeat: Infinity, ease: 'linear' }}
+                      className="flex items-center justify-center"
+                    >
+                      <UnblockedGridMark size={18} variant="dark" showGhosts={false} />
+                    </motion.div>
+                  ) : (
+                    <ArrowUp className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Animated sample reply card */}
+          <AnimatePresence>
+            {replyVisible && (
+              <motion.div
+                initial={{ opacity: 0, y: -10, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: 'auto' }}
+                exit={{ opacity: 0, y: -8, height: 0 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
+                className="overflow-hidden"
+              >
+                <div className="mt-3 rounded-[20px] bg-white border border-[#E7E7EF] shadow-[0_18px_48px_rgba(20,20,20,0.06)] p-4 sm:p-5 text-left">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#5046E5]">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>questo agent plan ready</span>
+                    </div>
+                    <span className="text-[11px] font-medium text-[#8A8A99]">0.8s · Synced context</span>
+                  </div>
+                  <p className="mt-2 text-sm font-medium text-[#141414]">
+                    Task: <span className="text-[#5B5B6B] font-normal">&ldquo;{lastSubmitted}&rdquo;</span>
+                  </p>
+                  <div className="mt-3 grid sm:grid-cols-3 gap-2">
+                    {[
+                      '1. Gather PR & Slack blockers',
+                      '2. Assign owners & timeline',
+                      '3. Ship digest to workspace',
+                    ].map((step) => (
+                      <div
+                        key={step}
+                        className="px-3 py-2 rounded-xl bg-[#F7F7FB] border border-[#E7E7EF] text-xs font-medium text-[#141414]"
+                      >
+                        {step}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setReplyVisible(false)}
+                      className="text-xs font-medium text-[#8A8A99] hover:text-[#141414]"
+                    >
+                      Dismiss preview
+                    </button>
+                    <Link
+                      to="/login?mode=signup"
+                      onClick={onLaunchSandbox}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#5046E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition-colors"
+                    >
+                      <span>Run this in your workspace</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+
+        {/* Trusted by 2,000+ teams */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: 0.34 }}
+          className="mt-10 flex flex-col sm:flex-row items-center gap-3.5 px-4 py-2 rounded-full bg-white/85 backdrop-blur-md border border-[#E2E8F0] shadow-[0_4px_16px_rgba(15,23,42,0.05)]"
+        >
+          <div className="flex items-center -space-x-2.5">
+            {AVATARS.map((av) => (
+              <div
+                key={av.initials}
+                style={{ backgroundColor: av.bg }}
+                className="w-8 h-8 rounded-full border-2 border-white flex items-center justify-center text-[10px] font-bold text-white shadow-[0_2px_8px_rgba(0,0,0,0.12)]"
+              >
+                {av.initials}
+              </div>
+            ))}
+          </div>
+          <p className="text-sm font-medium text-[#475569]">
+            Trusted by <span className="font-semibold text-[#0F172A]">2,000+ teams</span> shipping every day
           </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          
-          {/* Pillar 1: Get unstuck on blockers */}
-          <div 
-            onClick={onSubmitEod}
-            className="p-7 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm hover:border-zinc-400 dark:hover:border-zinc-700 cursor-pointer transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-semibold mb-4 border border-rose-200 dark:border-rose-500/20">
-                <span>Blocker Resolution</span>
-              </div>
-              <h3 className="text-xl font-semibold text-zinc-950 dark:text-white mb-2">
-                Get unstuck on technical hurdles
-              </h3>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Priorities, dependency bottlenecks, and "what should I do next?" — surfaced instantly to the CTO with our Sentinel Agent sentiment scoring.
-              </p>
-            </div>
-
-            <div className="mt-8 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              <span>Review Blocker Desk</span>
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Pillar 2: Deconstruct Milestones */}
-          <div 
-            onClick={onLaunchSandbox}
-            className="p-7 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm hover:border-zinc-400 dark:hover:border-zinc-700 cursor-pointer transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-xs font-semibold mb-4 border border-indigo-200 dark:border-indigo-500/20">
-                <span>Milestone Engine</span>
-              </div>
-              <h3 className="text-xl font-semibold text-zinc-950 dark:text-white mb-2">
-                Decompose raw founder vision
-              </h3>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Transform open-ended engineering goals into 4-week sequential task tickets, deliverables, and XP bounties provisioned directly to Google Sheets.
-              </p>
-            </div>
-
-            <div className="mt-8 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              <span>Generate 4-Week Roadmap</span>
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Pillar 3: Level up craft & velocity */}
-          <div 
-            onClick={onLaunchSandbox}
-            className="p-7 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm hover:border-zinc-400 dark:hover:border-zinc-700 cursor-pointer transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold mb-4 border border-emerald-200 dark:border-emerald-500/20">
-                <span>Velocity & Radar</span>
-              </div>
-              <h3 className="text-xl font-semibold text-zinc-950 dark:text-white mb-2">
-                Level up engineering craft
-              </h3>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Sharpen delivery with 1-on-1 Google Meet syncs, 7-day velocity telemetry, and continuous Agent coaching assessments.
-              </p>
-            </div>
-
-            <div className="mt-8 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              <span>Inspect Velocity Radar</span>
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
-          </div>
-
-        </div>
+        </motion.div>
       </div>
-
-      {/* ADPList Style: Experienced People & Team Directory Showcase */}
-      <div className="mt-16 text-left">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 gap-2">
-          <div>
-            <h2 className="text-2xl sm:text-3xl font-semibold text-zinc-950 dark:text-white tracking-tight">
-              Active engineering talent. Guidance for your next step.
-            </h2>
-            <p className="text-zinc-500 dark:text-zinc-400 text-sm mt-1">
-              Top engineers, interns, and team leads delivering on core project milestones.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onLaunchSandbox}
-            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 self-start sm:self-auto"
-          >
-            <span>View all talent & pipeline</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {leaders.map(leader => (
-            <div 
-              key={leader.name}
-              onClick={onLaunchSandbox}
-              className="p-6 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm hover:border-zinc-400 dark:hover:border-zinc-700 cursor-pointer transition-colors"
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${leader.avatarColor} text-white font-bold flex items-center justify-center text-sm shadow-sm`}>
-                    {leader.initials}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-base text-zinc-950 dark:text-white leading-tight">
-                      {leader.name}
-                    </h4>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      {leader.role}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-semibold border border-amber-200 dark:border-amber-500/20">
-                  <Star className="w-3 h-3 fill-current" />
-                  <span>{leader.rating}</span>
-                </div>
-              </div>
-
-              <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400 mb-4 flex items-center gap-2">
-                <span>{leader.company}</span>
-                <span>•</span>
-                <span>{leader.reviews}</span>
-                <span>•</span>
-                <span className="text-amber-500">{leader.sessions}</span>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-100 dark:border-zinc-800 text-xs flex items-center justify-between">
-                <span className={`font-medium ${leader.hasBlocker ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-zinc-600 dark:text-zinc-300'}`}>
-                  {leader.status}
-                </span>
-                <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
-                  {leader.tag}
-                </span>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-white">
-                <span>Schedule 1-on-1 Sync</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-zinc-400" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
     </section>
   );
 };

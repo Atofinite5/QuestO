@@ -129,28 +129,29 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/60 backdrop-blur-md animate-fade-in">
-      <div 
-        className="w-full max-w-xl rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden animate-scale-in text-zinc-900 dark:text-white"
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/65 backdrop-blur-md">
+      <div
+        className="w-full max-w-xl rounded-2xl bg-[#0B1430] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.5)] overflow-hidden text-white"
         onClick={e => e.stopPropagation()}
       >
         {/* Search Header */}
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-zinc-100 dark:border-zinc-800">
-          <Search className="w-5 h-5 text-zinc-400" />
+        <div className="flex items-center gap-3 px-5 py-4 border-b border-white/10">
+          <Search className="w-4 h-4 text-[#60A5FA]" />
           <input
             ref={inputRef}
             type="text"
             placeholder="Type a command or search actions..."
             value={query}
             onChange={e => setQuery(e.target.value)}
-            className="flex-1 bg-transparent text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus-visible:ring-0"
+            className="flex-1 bg-transparent text-sm text-white placeholder:text-white/45 focus:outline-none focus-visible:ring-0"
           />
-          <kbd className="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 border border-zinc-200 dark:border-zinc-700">
+          <kbd className="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-white/60 border border-white/10">
             ESC
           </kbd>
           <button
+            type="button"
             onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 p-1 rounded-lg"
+            className="text-white/50 hover:text-white p-1 rounded-lg cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

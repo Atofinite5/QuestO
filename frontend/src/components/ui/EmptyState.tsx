@@ -1,5 +1,5 @@
 import React from 'react';
-import { Inbox } from 'lucide-react';
+import { UnblockedGridMark } from './Logo';
 
 interface EmptyStateProps {
   icon?: React.ReactNode;
@@ -12,21 +12,20 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   icon,
   title,
   description,
-  action
+  action,
 }) => {
   return (
-    <div className="py-14 px-6 text-center rounded-2xl border border-dashed border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 flex flex-col items-center justify-center">
-      <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 flex items-center justify-center mb-3">
-        {icon || <Inbox className="w-6 h-6" />}
+    <div className="py-12 px-6 text-center rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] flex flex-col items-center justify-center">
+      <div className="mb-3 flex items-center justify-center">
+        {icon || <UnblockedGridMark size={36} variant="muted" />}
       </div>
-      <h3 className="text-sm font-semibold text-zinc-900 dark:text-white mb-1">
+      <h3 className="text-sm font-bold text-[#18181B] dark:text-[#FAFAFA] mb-1">
         {title}
       </h3>
-      <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mb-4">
+      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] max-w-sm mb-4">
         {description}
       </p>
-      {action && <div>{action}</div>}
+      {action && <div className="flex items-center justify-center">{action}</div>}
     </div>
   );
 };
-

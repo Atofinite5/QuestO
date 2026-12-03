@@ -10,6 +10,7 @@
 *.pem
 *.token
 .questo-integrations.json
+.questo-workspaces.json
 
 # Tooling & IDE internals
 .gemini/

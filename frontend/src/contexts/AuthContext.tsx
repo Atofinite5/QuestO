@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import type { User, UserRole } from '../types';
+import type { FunctionalRole, User, UserRole, WorkspaceSummary } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApiService, TenantOrgItem } from '../services/api';
 
@@ -39,6 +39,7 @@ export const DEV_ACCOUNTS: DevAccount[] = [
 
 interface AuthContextType {
   user: User | null;
+  workspace: WorkspaceSummary | null;
   baseUser: User | null;
   activeTenantOrg: TenantOrgItem | null;
   isGoverningMode: boolean;
@@ -53,6 +54,22 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
+  createWorkspace: (params: {
+    name: string;
+    email: string;
+    password: string;
+    workspaceName: string;
+    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+  }) => Promise<{ success: boolean; message: string }>;
+  joinWorkspace: (params: {
+    inviteCode: string;
+    name: string;
+    email: string;
+    password: string;
+    role: FunctionalRole;
+  }) => Promise<{ success: boolean; message: string }>;
+  switchFunctionalRole: (role: FunctionalRole) => Promise<{ success: boolean; message: string }>;
+  refreshWorkspace: () => Promise<void>;
   loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
   demoAccounts: DevAccount[];
@@ -65,6 +82,12 @@ const ROLE_STYLE: Record<UserRole, string> = {
   SUPER_ADMIN: 'from-rose-500 to-amber-600',
   CEO: 'from-amber-500 to-orange-600',
   CTO: 'from-indigo-500 to-violet-600',
+  CMO: 'from-fuchsia-500 to-pink-600',
+  CBO: 'from-emerald-500 to-teal-600',
+  HR: 'from-sky-500 to-blue-600',
+  DEVELOPER: 'from-indigo-500 to-cyan-600',
+  MARKETER: 'from-pink-500 to-rose-600',
+  OTHER: 'from-zinc-500 to-slate-600',
   TEAM_LEAD: 'from-cyan-500 to-blue-600',
   ENGINEER: 'from-purple-500 to-pink-600',
   INTERN: 'from-blue-500 to-indigo-600',
@@ -121,6 +144,7 @@ async function loadCompanyUser(session: Session): Promise<User> {
 const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
 const AUTH_TOKEN_STORAGE_KEY = 'questo_auth_token';
 const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
+const WORKSPACE_STORAGE_KEY = 'questo_workspace';
 
 function readValidStoredDemoUser(): User | null {
   if (typeof window === 'undefined') return null;
@@ -178,6 +202,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return savedRole || null;
     }
     return null;
+  });
+  const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const saved = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved) as WorkspaceSummary;
+    } catch {
+      localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+      return null;
+    }
   });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -358,6 +393,101 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, activeTenantOrg]);
 
+  /**
+   * Single place that establishes an authenticated session for credential, workspace
+   * (create / join / role-switch) and IAM logins so storage and API context never diverge.
+   * `token === undefined` keeps the stored bearer token (used for role switches).
+   */
+  const applySession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null, token?: string) => {
+    setActiveTenantOrg(null);
+    setAssumedRoleState(null);
+    ApiService.setActiveOrgId(nextUser.role === 'SUPER_ADMIN' ? '' : nextUser.companyId);
+    const nextToken =
+      token === undefined
+        ? (typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '' : '')
+        : token;
+    ApiService.setAuthContext({ token: nextToken, role: nextUser.role, email: nextUser.email });
+    setUser(nextUser);
+    setWorkspace(nextWs);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(nextUser));
+        if (nextToken) localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
+        else localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        if (nextWs) localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(nextWs));
+        else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+        sessionStorage.setItem(`questo_session_logged_${nextUser.email}_${nextUser.role}`, '1');
+      } catch {}
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    if (!user?.companyId || !user?.email) return;
+    const latest = await ApiService.getCurrentWorkspace(user.companyId, user.email);
+    if (latest) {
+      setWorkspace(latest);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(latest));
+        } catch {}
+      }
+    }
+  }, [user?.companyId, user?.email]);
+
+  const createWorkspace = useCallback(async (params: {
+    name: string;
+    email: string;
+    password: string;
+    workspaceName: string;
+    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+  }) => {
+    try {
+      const { user: nextUser, workspace: nextWs } = await ApiService.createWorkspace(params);
+      applySession(nextUser, nextWs, '');
+      recordAuthAudit(nextUser, 'WORKSPACE_CREATED', 'workspace-signup');
+      return { success: true, message: `Created workspace "${nextWs.name}".` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to create workspace.' };
+    }
+  }, [applySession]);
+
+  const joinWorkspace = useCallback(async (params: {
+    inviteCode: string;
+    name: string;
+    email: string;
+    password: string;
+    role: FunctionalRole;
+  }) => {
+    try {
+      const { user: nextUser, workspace: nextWs } = await ApiService.joinWorkspace(params);
+      applySession(nextUser, nextWs, '');
+      recordAuthAudit(nextUser, 'WORKSPACE_JOINED', 'invite-code');
+      return { success: true, message: `Joined workspace "${nextWs.name}".` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to join workspace.' };
+    }
+  }, [applySession]);
+
+  const switchFunctionalRole = useCallback(async (role: FunctionalRole) => {
+    if (!user?.companyId || !user?.email) {
+      return { success: false, message: 'No active workspace session found.' };
+    }
+    try {
+      const { user: nextUser, workspace: nextWs } = await ApiService.switchFunctionalRole(
+        user.companyId,
+        user.email,
+        role
+      );
+      applySession(nextUser, nextWs);
+      recordAuthAudit(nextUser, 'FUNCTIONAL_ROLE_SWITCHED', 'member-track-switch');
+      return { success: true, message: `Switched workspace specialization to ${role}.` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to switch role.' };
+    }
+  }, [user, applySession]);
+
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
@@ -373,26 +503,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const workspaceLogin = await ApiService.loginWithWorkspaceCredentials(trimmedEmail, password);
     if (workspaceLogin.ok && workspaceLogin.user) {
       const loggedUser = workspaceLogin.user;
-      setActiveTenantOrg(null);
-      setAssumedRoleState(null);
-      ApiService.setActiveOrgId(loggedUser.role === 'SUPER_ADMIN' ? '' : loggedUser.companyId);
-      ApiService.setAuthContext({
-        token: workspaceLogin.token || '',
-        role: loggedUser.role,
-        email: loggedUser.email,
-      });
-      setUser(loggedUser);
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-          localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
-          localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(loggedUser));
-          if (workspaceLogin.token) {
-            localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, workspaceLogin.token);
-          }
-          sessionStorage.setItem(`questo_session_logged_${loggedUser.email}_${loggedUser.role}`, '1');
-        } catch {}
-      }
+      applySession(loggedUser, workspaceLogin.workspace || null, workspaceLogin.token || '');
       return { success: true, message: 'Signed in successfully.' };
     }
 
@@ -432,9 +543,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         ApiService.setAuthContext({ role: loaded.role, email: loaded.email, token: '' });
         setUser(loaded);
+        setWorkspace(null);
         if (typeof window !== 'undefined') {
           localStorage.removeItem(DEMO_USER_STORAGE_KEY);
           localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+          localStorage.removeItem(WORKSPACE_STORAGE_KEY);
           sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
         }
         recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
@@ -452,7 +565,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: 'Could not reach the authentication service. Check your connection or credentials.',
       };
     }
-  }, [loginAsDevUser]);
+  }, [loginAsDevUser, applySession]);
 
   const completePasswordRotation = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -486,6 +599,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ApiService.setAuthContext({ token: '', role: '', email: '' });
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
+    setWorkspace(null);
     if (typeof window !== 'undefined') {
       try {
         const toRemove: string[] = [
@@ -493,6 +607,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ASSUMED_ROLE_STORAGE_KEY,
           AUTH_TOKEN_STORAGE_KEY,
           DEMO_USER_STORAGE_KEY,
+          WORKSPACE_STORAGE_KEY,
           'questo_notifications_v3',
         ];
         for (let i = 0; i < localStorage.length; i += 1) {
@@ -548,6 +663,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const contextValue = useMemo(
     () => ({
       user: effectiveUser,
+      workspace,
       baseUser: user,
       activeTenantOrg: user?.role === 'SUPER_ADMIN' ? activeTenantOrg : null,
       isGoverningMode,
@@ -556,6 +672,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       enterTenantOrg,
       exitToGoverningOrg,
       completePasswordRotation,
+      createWorkspace,
+      joinWorkspace,
+      switchFunctionalRole,
+      refreshWorkspace,
       isAuthenticated: !!user,
       isLoading,
       login,
@@ -564,7 +684,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

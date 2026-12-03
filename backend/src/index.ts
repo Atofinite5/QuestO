@@ -9,6 +9,8 @@ import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { usersRouter } from './routes/users.js';
+import { workspacesRouter } from './routes/workspaces.js';
+import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, resolveTeamMemberEmails } from './services/workspaceService.js';
 import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -408,7 +410,7 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
   res.json({ status: 'success', leave: item });
 });
 
-const EXECUTIVE_HIERARCHY_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
+const EXECUTIVE_HIERARCHY_ROLES = HIERARCHY_ROLES;
 
 const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string }> = [
   { name: 'Vikram Singhania', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
@@ -424,14 +426,23 @@ async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: stri
   for (const dev of DEV_WORKSPACE_DIRECTORY) {
     byEmail.set(dev.email.toLowerCase(), { ...dev });
   }
+  for (const wsMember of getAllWorkspaceDirectoryEntries(scopeId)) {
+    byEmail.set(wsMember.email.toLowerCase(), {
+      name: wsMember.name,
+      email: wsMember.email,
+      role: String(wsMember.role || 'DEVELOPER').toUpperCase(),
+    });
+  }
   for (const member of team) {
     const email = String(member.email || '').trim();
     if (!email) continue;
-    byEmail.set(email.toLowerCase(), {
-      name: member.name || email.split('@')[0],
-      email,
-      role: String(member.role || 'ENGINEER').toUpperCase(),
-    });
+    if (!byEmail.has(email.toLowerCase())) {
+      byEmail.set(email.toLowerCase(), {
+        name: member.name || email.split('@')[0],
+        email,
+        role: String(member.role || 'DEVELOPER').toUpperCase(),
+      });
+    }
   }
   for (const u of workspaceUsers) {
     if (u.status === 'Suspended') continue;
@@ -455,21 +466,22 @@ app.get('/api/meetings', async (req, res) => {
 
 app.get('/api/meetings/policy', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const directory = await getWorkspaceDirectory(orgId);
+  const queryWorkspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : undefined;
+  const directory = await getWorkspaceDirectory(queryWorkspaceId || orgId);
   res.json({ status: 'success', policy: store.meetingPolicy, directory });
 });
 
 app.patch('/api/meetings/policy', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const { allowMemberMeetings, actorEmail } = req.body || {};
+  const { allowMemberMeetings, actorEmail, workspaceId } = req.body || {};
   const cleanActor = String(actorEmail || '').trim().toLowerCase();
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : orgId);
   const actor = directory.find((u) => u.email.toLowerCase() === cleanActor);
 
   if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
     return res.status(403).json({
       status: 'error',
-      message: 'Only CTO or Executive Leadership (CTO / CEO / Super Admin) can change meeting policy.',
+      message: 'Only Executive Hierarchy Leadership (CEO, CTO, CMO, CBO, HR) can change meeting policy.',
     });
   }
 
@@ -489,7 +501,7 @@ app.post('/api/meetings', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
 
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(meeting.workspaceId ? String(meeting.workspaceId) : orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
   const organizer = dirMap.get(organizerEmail);
@@ -510,14 +522,23 @@ app.post('/api/meetings', async (req, res) => {
   }
 
   const rawAttendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const requestedTeams: string[] = Array.isArray(meeting.targetTeams) ? meeting.targetTeams.map(String) : [];
+  const teamResolution = requestedTeams.length > 0
+    ? resolveTeamMemberEmails(meeting.workspaceId ? String(meeting.workspaceId) : undefined, requestedTeams)
+    : { emails: [], teamLabels: [] };
+
   const cleanAttendees = Array.from(
-    new Set(rawAttendees.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))
+    new Set(
+      [...rawAttendees, ...teamResolution.emails]
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => Boolean(e) && e !== organizerEmail)
+    )
   );
 
   if (cleanAttendees.length === 0) {
     return res.status(400).json({
       status: 'error',
-      message: 'Please select at least one existing platform member to invite.',
+      message: 'Please select at least one team or platform member to invite.',
     });
   }
 
@@ -546,14 +567,25 @@ app.post('/api/meetings', async (req, res) => {
   const safeDuration = Math.max(5, Number(meeting.duration || 30) || 30);
   const safeMeetingId = String(meeting.meetingId).replace(/[^A-Za-z0-9_.-]/g, '') || `MTG-${randomIdSuffix(2)}`;
   const canonicalAttendees = cleanAttendees.map((e) => dirMap.get(e)!.email);
-  const provisioned = await provisionRealMeetingRoom({
-    meetingId: safeMeetingId,
-    title: String(meeting.title).trim(),
-    attendees: canonicalAttendees,
-    scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
-    duration: safeDuration,
-    agenda: safeAgenda,
-  });
+  let provisioned;
+  try {
+    provisioned = await provisionRealMeetingRoom({
+      meetingId: safeMeetingId,
+      title: String(meeting.title).trim(),
+      attendees: canonicalAttendees,
+      scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
+      duration: safeDuration,
+      agenda: safeAgenda,
+      preferredProvider: meeting.preferredProvider,
+      customMeetLink: meeting.customMeetLink,
+    });
+  } catch (err) {
+    const code = typeof (err as any)?.statusCode === 'number' ? (err as any).statusCode : 502;
+    return res.status(code).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Failed to provision meeting room.',
+    });
+  }
 
   const validMeetingTypes: MeetingRecord['type'][] = [
     '1-on-1 Mentorship',
@@ -593,6 +625,15 @@ app.post('/api/meetings', async (req, res) => {
 
   let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } | undefined;
   if (req.body?.sendEmailInvites !== false && isMailConfigured()) {
+    const teamLabel = teamResolution.teamLabels.length > 0 ? teamResolution.teamLabels.join(', ') : undefined;
+    const providerLabel =
+      provisioned.provider === 'msteams'
+        ? 'Microsoft Teams'
+        : provisioned.provider === 'google-meet'
+        ? 'Google Meet'
+        : provisioned.provider === 'custom'
+        ? 'Custom Meeting Room'
+        : 'Questo Video';
     const rendered = renderQuestOEmailTemplate('meeting_invite', {
       meetingTitle: savedMeeting.title,
       scheduledAt: savedMeeting.scheduledAt,
@@ -602,6 +643,8 @@ app.post('/api/meetings', async (req, res) => {
       organizerName: organizer.name,
       organizerEmail: organizer.email,
       isExecutiveOrganizer: isExecutive,
+      teamLabel,
+      providerLabel,
     });
     const sent = await sendEmail({
       to: canonicalAttendees,
@@ -609,7 +652,7 @@ app.post('/api/meetings', async (req, res) => {
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
-      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via QuestO`,
+      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via Questo`,
     });
     emailResult = {
       sent: sent.sent,
@@ -623,6 +666,7 @@ app.post('/api/meetings', async (req, res) => {
     status: 'success',
     meeting: savedMeeting,
     provider: provisioned.provider,
+    teamsInvited: teamResolution.teamLabels,
     calendarEventUrl: provisioned.calendarEventUrl,
     emailInvites: emailResult,
   });
@@ -630,14 +674,14 @@ app.post('/api/meetings', async (req, res) => {
 
 app.post('/api/meetings/:id/invite', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const { recipientEmail, actorEmail } = req.body || {};
+  const { recipientEmail, actorEmail, workspaceId } = req.body || {};
   const meetings = await DataService.getMeetings(orgId);
   const targetMeeting = meetings.find((m) => m.meetingId === req.params.id);
   if (!targetMeeting) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
 
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
 
@@ -718,7 +762,10 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
 });
 
 const TENANT_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
-const TENANT_MEMBER_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+const TENANT_MEMBER_ROLES = new Set([
+  'CEO', 'CTO', 'CMO', 'CBO', 'HR',
+  'TEAM_LEAD', 'DEVELOPER', 'MARKETER', 'OTHER', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE',
+]);
 
 function checkTenantAdminHeaderOrBody(req: express.Request): { ok: true } | { ok: false; message: string } {
   const rawRole = req.body?.actorRole || req.headers['x-questo-role'];
@@ -740,15 +787,15 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
     return res.status(403).json({ status: 'error', message: auth.message });
   }
   const orgId = resolveRequestOrgId(req);
-  const { name, email, role, department, title, customNote, enrollInTeam, sendEmail: sendEmailFlag } = req.body || {};
+  const { name, email, role, department, title, customNote, enrollInTeam, actorEmail, sendEmail: sendEmailFlag } = req.body || {};
   const cleanEmail = String(email || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
   }
   const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
 
-  const requestedRole = String(role || 'ENGINEER').trim().toUpperCase();
-  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'ENGINEER';
+  const requestedRole = String(role || 'DEVELOPER').trim().toUpperCase();
+  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'DEVELOPER';
 
   const initials =
     cleanName
@@ -775,7 +822,7 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
           ? 'Engineering Intern'
           : normalizedRole.replace('_', ' ')),
       department: String(department || 'Engineering').trim(),
-      reportsTo: '',
+      reportsTo: String(actorEmail || ''),
       totalXp: 0,
       level: 1,
       streakDays: 0,
@@ -1093,7 +1140,7 @@ app.post('/api/applicants/:id/start-trial', async (req, res) => {
     role: 'TRIAL_CANDIDATE',
     title: `${target.role} (3-Day Trial)`,
     department: 'Talent Trial',
-    reportsTo: 'lead@questo.app',
+    reportsTo: '',
     totalXp: 0,
     level: 1,
     streakDays: 0,
@@ -1256,7 +1303,7 @@ app.post('/api/orgs', async (req, res) => {
     });
   }
   pushRuntimeAudit({
-    actor: 'admin@questo.app',
+    actor: String(req.body?.actorEmail || 'system'),
     category: 'TENANT',
     severity: 'INFO',
     action: 'TENANT_PROVISIONED',
@@ -1297,7 +1344,7 @@ app.patch('/api/orgs/:id', async (req, res) => {
   }
 
   pushRuntimeAudit({
-    actor: 'super-admin@questo.app',
+    actor: String(req.body?.actorEmail || 'system'),
     category: status === 'SUSPENDED' ? 'SECURITY' : 'TENANT',
     severity: status === 'SUSPENDED' ? 'WARN' : 'INFO',
     action: plan ? 'TENANT_PLAN_UPDATED' : 'TENANT_STATUS_UPDATED',
@@ -1491,6 +1538,11 @@ app.use('/api/github', githubApiRouter);
 
 /* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
 app.use('/api/integrations', integrationsRouter);
+
+/* ─── Multi-Tenant Workspace & Invite Infrastructure ───────── */
+// Mounted before the IAM router so workspace accounts (invite-code / self-serve) resolve first;
+// workspacesRouter's /auth/login defers to the IAM credential store when no workspace account matches.
+app.use('/api', workspacesRouter);
 
 /* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
 app.use('/api', usersRouter);
