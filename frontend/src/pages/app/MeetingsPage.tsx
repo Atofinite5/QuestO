@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap
+  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
 import { ApiService, GitHubPrItem, InternEodItem } from '../../services/api';
@@ -55,6 +55,7 @@ export const MeetingsPage: React.FC = () => {
   const [agendaNotes, setAgendaNotes] = useState('');
   const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
   const [memberSearch, setMemberSearch] = useState('');
+  const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('');
   const [meetingType, setMeetingType] = useState<MeetingItem['type']>('1-on-1 Mentorship');
   const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [meetingTime, setMeetingTime] = useState('14:30');
@@ -84,6 +85,15 @@ export const MeetingsPage: React.FC = () => {
     loadAll();
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMemberSearch(memberSearch);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [memberSearch]);
+
+  const isSearchingMembers = memberSearch.trim() !== debouncedMemberSearch.trim();
+
   // Only platform members matching hierarchy rule can be invited:
   // Executives can invite anyone; members/interns can NEVER invite CTO/CEO/Super Admin.
   const eligibleInvitees = useMemo(() => {
@@ -96,7 +106,7 @@ export const MeetingsPage: React.FC = () => {
   }, [directory, isExecutive, user?.email]);
 
   const filteredInvitees = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
+    const q = debouncedMemberSearch.trim().toLowerCase();
     if (!q) return eligibleInvitees;
     return eligibleInvitees.filter(
       (m) =>
@@ -104,7 +114,7 @@ export const MeetingsPage: React.FC = () => {
         m.email.toLowerCase().includes(q) ||
         m.role.toLowerCase().includes(q)
     );
-  }, [eligibleInvitees, memberSearch]);
+  }, [eligibleInvitees, debouncedMemberSearch]);
 
   const toggleRecipient = (email: string) => {
     setSelectedEmails((prev) =>
@@ -554,14 +564,20 @@ export const MeetingsPage: React.FC = () => {
                   </label>
                   <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
                 </div>
-                <input
-                  type="text"
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Search workspace members..."
-                  className="w-full px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
-                />
-                {(filteredInvitees.length > 0 || memberSearch.trim().length > 0) && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Search workspace members..."
+                    className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  {isSearchingMembers && (
+                    <Loader2 className="w-3.5 h-3.5 text-indigo-500 animate-spin pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+                {!isSearchingMembers && (filteredInvitees.length > 0 || debouncedMemberSearch.trim().length > 0) && (
                   <div className="mt-2 max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
                     {filteredInvitees.length === 0 ? (
                       <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
