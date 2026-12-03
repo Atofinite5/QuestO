@@ -278,7 +278,14 @@ export const LoginPage: React.FC = () => {
                       <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                         Your Full Name
                       </label>
-                      <span className="text-[10px] text-zinc-400">Use emailed temporary or personal password</span>
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Your Name"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
                     </div>
                   </div>
 

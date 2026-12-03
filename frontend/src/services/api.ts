@@ -1028,7 +1028,7 @@ export class ApiService {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
       method: 'PATCH',
       headers: this.buildHeaders(),
-      body: JSON.stringify({ allowMemberMeetings, actorEmail }),
+      body: JSON.stringify({ allowMemberMeetings, actorEmail, workspaceId }),
       signal: AbortSignal.timeout(5000),
     });
     const data = await res.json().catch(() => null);
@@ -1400,8 +1400,8 @@ export class ApiService {
   public static async loginWithWorkspaceCredentials(
     email: string,
     password: string
-  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; message?: string }> {
-    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; message?: string }>(
+  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; workspace?: import('../types').WorkspaceSummary; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; workspace?: import('../types').WorkspaceSummary; message?: string }>(
       '/api/auth/login',
       {
         method: 'POST',
@@ -1413,6 +1413,7 @@ export class ApiService {
       status: res.status,
       token: res.data?.token,
       user: res.data?.user,
+      workspace: res.data?.workspace,
       message: res.message,
     };
   }

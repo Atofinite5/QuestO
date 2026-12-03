@@ -74,7 +74,7 @@ workspacesRouter.post('/workspaces/join', async (req, res) => {
   }
 });
 
-workspacesRouter.post('/auth/login', (req, res) => {
+workspacesRouter.post('/auth/login', (req, res, next) => {
   const { email, password, workspaceId } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ status: 'error', message: 'Email and password are required.' });
@@ -88,6 +88,8 @@ workspacesRouter.post('/auth/login', (req, res) => {
     });
     return res.json({ status: 'success', ...result });
   } catch (err) {
+    // 401 = not a self-serve workspace account: defer to the IAM credential login (usersRouter).
+    if ((err as any)?.statusCode === 401) return next();
     return sendErr(res, err, 'Authentication failed');
   }
 });

@@ -2,9 +2,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
-  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2
+  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2,
+  Copy, Check, RotateCcw, KeyRound, Link2
 } from 'lucide-react';
-import { TeamMember, UserRole } from '../../types';
+import type { FunctionalRole, TeamMember, UserRole } from '../../types';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS, TENANT_ROLE_OPTIONS } from '../../lib/permissions';
@@ -36,7 +37,8 @@ const getRoleGroup = (role: string): 'Leadership' | 'Developers' | 'Marketing' |
 };
 
 export const TeamPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, workspace, refreshWorkspace, switchFunctionalRole } = useAuth();
+  const canInvite = PERMISSIONS.canManageWorkspaceInvites(user);
   const canManageTeam = PERMISSIONS.canManageTeamMembers(user);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Developers' | 'Marketing' | 'Other'>('All');
@@ -46,12 +48,15 @@ export const TeamPage: React.FC = () => {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<UserRole>('ENGINEER');
+  const [inviteRole, setInviteRole] = useState<UserRole>('DEVELOPER');
   const [inviteDept, setInviteDept] = useState('Engineering');
   const [inviteNote, setInviteNote] = useState('');
   const [sendEmailInvite, setSendEmailInvite] = useState(true);
   const [inviting, setInviting] = useState(false);
   const [updatingEmail, setUpdatingEmail] = useState<string | null>(null);
+  const [rotatingCode, setRotatingCode] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState(false);
+  const [copiedToken, setCopiedToken] = useState<'code' | 'link' | null>(null);
   const [inviteBanner, setInviteBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadTeam = async () => {
@@ -97,37 +102,65 @@ export const TeamPage: React.FC = () => {
 
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManageTeam || !inviteEmail.trim() || !inviteName.trim()) return;
+    const isCodeInvite = inviteRole === 'DEVELOPER' || inviteRole === 'MARKETER' || inviteRole === 'OTHER';
+    if (!inviteEmail.trim()) return;
+    if (isCodeInvite ? !canInvite : !canManageTeam) return;
     setInviting(true);
     setInviteBanner(null);
 
-    const addedName = inviteName.trim();
-    const res = await ApiService.sendInvite({
-      name: addedName,
-      email: inviteEmail.trim(),
-      role: inviteRole,
-      department: inviteDept.trim() || 'Engineering',
-      customNote: inviteNote.trim(),
-      sendEmail: sendEmailInvite,
-      actorRole: user?.role,
-      actorEmail: user?.email,
-    });
-
-    await loadTeam();
-    setInviting(false);
-    setShowInviteModal(false);
-    setInviteName('');
-    setInviteEmail('');
-    setInviteNote('');
-    setInviteBanner(
-      res.status === 'error'
-        ? { ok: false, text: `Failed to add ${addedName}: ${res.emailError || 'Backend error'}` }
-        : !sendEmailInvite
-        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) to this organization.` }
-        : res.emailSent
-        ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and sent welcome email from ${res.from || 'QuestO Mail'}.` }
-        : { ok: false, text: `Added ${addedName} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
-    );
+    const addedName = inviteName.trim() || inviteEmail.trim().split('@')[0];
+    try {
+      if (isCodeInvite && user?.companyId && user?.email) {
+        // Functional roles join through a workspace invite code / join link.
+        const res = await ApiService.inviteWorkspaceMember(user.companyId, {
+          actorEmail: user.email,
+          email: inviteEmail.trim(),
+          name: addedName,
+          role: inviteRole as FunctionalRole,
+          customNote: inviteNote.trim(),
+        });
+        await loadTeam();
+        setShowInviteModal(false);
+        setInviteName('');
+        setInviteEmail('');
+        setInviteNote('');
+        setInviteBanner(
+          res.emailSent
+            ? { ok: true, text: `Invited ${inviteEmail.trim()} (${inviteRole}) with Code ${res.inviteCode} via ${res.from || 'mail'}.` }
+            : { ok: true, text: `Invite created (Code: ${res.inviteCode}). Share the code or join link directly (${res.emailError || 'mail skipped'}).` }
+        );
+      } else {
+        // Leadership / managed roles are provisioned with emailed credentials (IAM).
+        const res = await ApiService.sendInvite({
+          name: addedName,
+          email: inviteEmail.trim(),
+          role: inviteRole,
+          department: inviteDept.trim() || 'Engineering',
+          customNote: inviteNote.trim(),
+          sendEmail: sendEmailInvite,
+          actorRole: user?.role,
+          actorEmail: user?.email,
+        });
+        await loadTeam();
+        setShowInviteModal(false);
+        setInviteName('');
+        setInviteEmail('');
+        setInviteNote('');
+        setInviteBanner(
+          res.status === 'error'
+            ? { ok: false, text: `Failed to add ${addedName}: ${res.emailError || 'Backend error'}` }
+            : !sendEmailInvite
+            ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) to this organization.` }
+            : res.emailSent
+            ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and sent welcome email from ${res.from || 'QuestO Mail'}.` }
+            : { ok: false, text: `Added ${addedName} to directory, but email failed: ${res.emailError || 'Check Mail API config'}` }
+        );
+      }
+    } catch (err) {
+      setInviteBanner({ ok: false, text: err instanceof Error ? err.message : 'Unable to send invite.' });
+    } finally {
+      setInviting(false);
+    }
   };
 
   const handleRoleChange = async (member: TeamMember, nextRole: UserRole) => {
@@ -242,22 +275,24 @@ export const TeamPage: React.FC = () => {
                 <span className="tabular-nums font-semibold">{team.length}</span>
                 <span className="text-zinc-400">active members</span>
               </div>
-              {canManageTeam && (
+              {(canInvite || canManageTeam) && (
                 <>
-                  <Link
-                    to="/app/users"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Manage Users &amp; Permissions</span>
-                  </Link>
+                  {canManageTeam && (
+                    <Link
+                      to="/app/users"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Manage Users &amp; Permissions</span>
+                    </Link>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowInviteModal(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>Add Member</span>
+                    <span>Invite Member</span>
                   </button>
                 </>
               )}
@@ -849,7 +884,7 @@ export const TeamPage: React.FC = () => {
                 <div>
                   <h3 className="text-base font-bold text-zinc-950 dark:text-white">Add Member to Organization</h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Enroll in <strong className="text-zinc-800 dark:text-zinc-200">{user?.companyName || 'this tenant'}</strong> and assign RBAC role
+                    Enroll in <strong className="text-zinc-800 dark:text-zinc-200">{user?.companyName || 'this tenant'}</strong>: functional roles get an invite code &amp; join link, leadership roles get emailed credentials
                   </p>
                 </div>
               </div>
@@ -895,7 +930,10 @@ export const TeamPage: React.FC = () => {
                     onChange={(e) => setInviteRole(e.target.value as UserRole)}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    {TENANT_ROLE_OPTIONS.map((opt) => (
+                    {(canManageTeam
+                      ? TENANT_ROLE_OPTIONS
+                      : TENANT_ROLE_OPTIONS.filter((opt) => opt.role === 'DEVELOPER' || opt.role === 'MARKETER' || opt.role === 'OTHER')
+                    ).map((opt) => (
                       <option key={opt.role} value={opt.role}>
                         {opt.label}
                       </option>

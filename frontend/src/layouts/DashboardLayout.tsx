@@ -20,7 +20,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction, TenantOrgItem } from '../services/api';
 import { PERMISSIONS, ROLE_CATALOG } from '../lib/permissions';
-import { UserRole } from '../types';
+import { QuestoLogo } from '../components/ui/Logo';
+import type { FunctionalRole, UserRole } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 interface SidebarLink {
@@ -37,7 +38,7 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, baseUser, logout, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation } = useAuth();
+  const { user, baseUser, workspace, logout, switchFunctionalRole, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
@@ -53,6 +54,7 @@ export const DashboardLayout: React.FC = () => {
   const [rotationConfirmPw, setRotationConfirmPw] = useState('');
   const [rotationError, setRotationError] = useState('');
   const [rotatingPw, setRotatingPw] = useState(false);
+  const [copiedCodeHeader, setCopiedCodeHeader] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -153,6 +155,10 @@ export const DashboardLayout: React.FC = () => {
     };
   }, [devSwitcherOpen, canShowOrgSwitcher]);
 
+  const isHierarchy = PERMISSIONS.isExecutiveHierarchy(user?.role);
+  const isFunctional = PERMISSIONS.isFunctionalMember(user?.role);
+  const role = user?.role;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -174,7 +180,7 @@ export const DashboardLayout: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [agentOpen, agentResult, user?.role, isGoverningMode]);
+  }, [agentOpen, agentResult, isFunctional, isGoverningMode]);
 
   const handleLogout = () => {
     logout();
@@ -225,6 +231,17 @@ export const DashboardLayout: React.FC = () => {
     }
   };
 
+  const handleCopyHeaderCode = async () => {
+    if (!workspace?.inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(workspace.inviteCode);
+      setCopiedCodeHeader(true);
+      setTimeout(() => setCopiedCodeHeader(false), 1800);
+    } catch {
+      setCopiedCodeHeader(false);
+    }
+  };
+
   // Build AWS-style Governing Org vs Tenant Organization sidebar navigation
   const sections: SidebarSection[] = [];
 
@@ -238,7 +255,7 @@ export const DashboardLayout: React.FC = () => {
       ],
     });
   } else {
-    // Tenant Organization Workspace (standard QuestO interface)
+    // Tenant Organization Workspace (role-tailored, ordered by workflow & frequency)
     const commandLinks: SidebarLink[] = [
       { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
     ];
@@ -250,29 +267,36 @@ export const DashboardLayout: React.FC = () => {
       links: commandLinks,
     });
 
+    // Execution & Cadence (Marketer sees Marketing view label; Developer sees Engineering quests)
+    const executionLinks: SidebarLink[] = [
+      { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
+      {
+        label: role === 'MARKETER' ? 'Marketing Quests' : 'Tasks & Quests',
+        path: '/app/tasks',
+        icon: <ListChecks className="w-4 h-4" />,
+      },
+      { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
+    ];
+    if (PERMISSIONS.canCreateRoadmaps(user)) {
+      executionLinks.splice(2, 0, { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> });
+    }
     sections.push({
-      title: 'EXECUTION',
-      links: [
-        { label: 'Daily Standups', path: '/app/standups', icon: <ClipboardList className="w-4 h-4" /> },
-        { label: 'Tasks & Quests', path: '/app/tasks', icon: <ListChecks className="w-4 h-4" /> },
-        { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> },
-        { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
-      ],
+      title: role === 'MARKETER' ? 'MARKETING' : 'EXECUTION',
+      links: executionLinks,
     });
 
+    // People & Growth (Directory -> Availability -> Hiring)
     const peopleLinks: SidebarLink[] = [
       { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
       { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
     ];
-
     if (PERMISSIONS.canAccessTalent(user)) {
       peopleLinks.push({
         label: 'Talent Pipeline',
         path: '/app/talent',
-        icon: <UserPlus className="w-4 h-4" />
+        icon: <UserPlus className="w-4 h-4" />,
       });
     }
-
     sections.push({
       title: 'PEOPLE',
       links: peopleLinks,
@@ -358,9 +382,9 @@ export const DashboardLayout: React.FC = () => {
         ))}
       </nav>
 
-      {/* Bottom Dock: Settings, Org Switcher & Profile Card */}
-      <div className="px-3 pb-3 pt-2 space-y-2 shrink-0">
-        {/* Settings link — only shown inside Tenant Organization when user has settings clearance */}
+      {/* Bottom Dock: Settings, Org Switcher, Workspace Code & Profile */}
+      <div className="px-3 pb-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2 shrink-0">
+        {/* Settings link — only inside a Tenant Organization when the user has settings clearance */}
         {!isGoverningMode && PERMISSIONS.canAccessSettings(user) && (
           <NavLink
             to="/app/settings"
@@ -426,6 +450,24 @@ export const DashboardLayout: React.FC = () => {
         </button>
         )}
 
+        {isHierarchy && workspace?.inviteCode ? (
+          <button
+            type="button"
+            onClick={handleCopyHeaderCode}
+            className={`w-full h-9 flex items-center gap-2 px-2.5 rounded-md bg-[#EEF2FF] hover:bg-[#EEF2FF]/80 dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8] border border-[#4F46E5]/20 dark:border-[#818CF8]/25 text-xs font-mono font-medium transition-ui cursor-pointer ${
+              sidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+            title="Copy Workspace Invite Code"
+          >
+            <Zap className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            {!sidebarCollapsed && (
+              <span className="truncate">
+                {copiedCodeHeader ? 'Code Copied' : `Code: ${workspace.inviteCode}`}
+              </span>
+            )}
+          </button>
+        ) : null}
+
         {/* Profile Switcher */}
         <div className="relative pt-1">
           <button
@@ -477,6 +519,14 @@ export const DashboardLayout: React.FC = () => {
                       Switch Organization
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => { navigate('/app/team'); setUserMenuOpen(false); }}
+                    className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors font-medium cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Workspace &amp; Members
+                  </button>
                   <button
                     type="button"
                     onClick={() => { navigate('/'); setUserMenuOpen(false); }}
@@ -606,6 +656,37 @@ export const DashboardLayout: React.FC = () => {
               <Building2 className="w-3.5 h-3.5 text-amber-500" />
               <span>{activeTenantOrg ? 'Switch Tenant' : 'Switch Org'}</span>
             </button>
+            )}
+
+            {/* Hierarchy Invite Code Copy Pill OR Functional Track Switcher */}
+            {isHierarchy && workspace?.inviteCode && (
+              <button
+                type="button"
+                onClick={handleCopyHeaderCode}
+                title="Copy Workspace Invite Code"
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-mono font-semibold transition-colors cursor-pointer"
+              >
+                {copiedCodeHeader ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedCodeHeader ? 'Code Copied' : workspace.inviteCode}</span>
+              </button>
+            )}
+            {isFunctional && user?.companyId && (
+              <div className="hidden md:inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+                {(['DEVELOPER', 'MARKETER', 'OTHER'] as FunctionalRole[]).map((track) => (
+                  <button
+                    key={track}
+                    type="button"
+                    onClick={() => void switchFunctionalRole(track)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      user?.role === track
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-xs'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {track === 'DEVELOPER' ? 'Dev' : track === 'MARKETER' ? 'Marketing' : 'Other'}
+                  </button>
+                ))}
+              </div>
             )}
 
             {/* Theme Toggle */}
@@ -760,7 +841,9 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet key={`${user?.id || 'anon'}:${activeTenantOrg?.id || (isGoverningMode ? 'governing' : user?.companyId || 'tenant')}`} />
+          <div className="max-w-[1280px] mx-auto w-full">
+            <Outlet key={`${user?.id || 'anon'}:${activeTenantOrg?.id || (isGoverningMode ? 'governing' : user?.companyId || 'tenant')}`} />
+          </div>
         </main>
       </div>
 

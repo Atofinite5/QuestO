@@ -19,7 +19,10 @@ import { isValidEmail } from '../utils/security.js';
 
 export const usersRouter = Router();
 
-const ALLOWED_TENANT_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+const ALLOWED_TENANT_ROLES = new Set([
+  'CEO', 'CTO', 'CMO', 'CBO', 'HR',
+  'TEAM_LEAD', 'DEVELOPER', 'MARKETER', 'OTHER', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE',
+]);
 const ALLOWED_ALL_ROLES = new Set(['SUPER_ADMIN', ...ALLOWED_TENANT_ROLES]);
 const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
 

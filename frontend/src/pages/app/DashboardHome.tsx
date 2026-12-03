@@ -192,9 +192,9 @@ export const DashboardHome: React.FC = () => {
     void load(false);
   }, [user?.role]);
 
-  const isIntern = user?.role === 'INTERN' || user?.role === 'ENGINEER' || user?.role === 'TRIAL_CANDIDATE';
-  const isStrictIntern = user?.role === 'INTERN' || user?.role === 'TRIAL_CANDIDATE';
-  const canResolve = PERMISSIONS.canResolveBlockers(user) || user?.role === 'CEO';
+  const isIntern = PERMISSIONS.isFunctionalMember(user?.role);
+  const isStrictIntern = PERMISSIONS.isFunctionalMember(user?.role);
+  const canResolve = PERMISSIONS.canResolveBlockers(user);
   const canApproveLeaves = PERMISSIONS.canApproveLeaves(user);
 
   const handleAcknowledge = async (eodId: string) => {

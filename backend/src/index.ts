@@ -9,6 +9,8 @@ import { aiRouter } from './routes/ai.js';
 import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { usersRouter } from './routes/users.js';
+import { workspacesRouter } from './routes/workspaces.js';
+import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, resolveTeamMemberEmails } from './services/workspaceService.js';
 import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -412,33 +414,35 @@ const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string
   { name: 'Vikram Singhania', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
 ];
 
-async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
-  const team = await DataService.getTeam(orgId);
+/**
+ * Directory of people visible within a scope. `scopeId` is the tenant org id / workspace id
+ * (they are the same identifier for workspace-created tenants); undefined = platform-wide.
+ */
+async function getWorkspaceDirectory(scopeId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
+  const team = await DataService.getTeam(scopeId);
   const byEmail = new Map<string, { name: string; email: string; role: string }>();
 
-  for (const wsMember of getAllWorkspaceDirectoryEntries(workspaceId)) {
+  for (const dev of DEV_WORKSPACE_DIRECTORY) {
+    byEmail.set(dev.email.toLowerCase(), { ...dev });
+  }
+  for (const wsMember of getAllWorkspaceDirectoryEntries(scopeId)) {
     byEmail.set(wsMember.email.toLowerCase(), {
       name: wsMember.name,
       email: wsMember.email,
       role: String(wsMember.role || 'DEVELOPER').toUpperCase(),
     });
   }
-
-  if (!workspaceId) {
-    const team = await DataService.getTeam();
-    for (const member of team) {
-      const email = String(member.email || '').trim();
-      if (!email) continue;
-      if (!byEmail.has(email.toLowerCase())) {
-        byEmail.set(email.toLowerCase(), {
-          name: member.name || email.split('@')[0],
-          email,
-          role: String(member.role || 'DEVELOPER').toUpperCase(),
-        });
-      }
+  for (const member of team) {
+    const email = String(member.email || '').trim();
+    if (!email) continue;
+    if (!byEmail.has(email.toLowerCase())) {
+      byEmail.set(email.toLowerCase(), {
+        name: member.name || email.split('@')[0],
+        email,
+        role: String(member.role || 'DEVELOPER').toUpperCase(),
+      });
     }
   }
-
   return Array.from(byEmail.values());
 }
 
@@ -451,15 +455,16 @@ app.get('/api/meetings', async (req, res) => {
 
 app.get('/api/meetings/policy', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const directory = await getWorkspaceDirectory(orgId);
+  const queryWorkspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : undefined;
+  const directory = await getWorkspaceDirectory(queryWorkspaceId || orgId);
   res.json({ status: 'success', policy: store.meetingPolicy, directory });
 });
 
 app.patch('/api/meetings/policy', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const { allowMemberMeetings, actorEmail } = req.body || {};
+  const { allowMemberMeetings, actorEmail, workspaceId } = req.body || {};
   const cleanActor = String(actorEmail || '').trim().toLowerCase();
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : orgId);
   const actor = directory.find((u) => u.email.toLowerCase() === cleanActor);
 
   if (!actor || !EXECUTIVE_HIERARCHY_ROLES.has(actor.role)) {
@@ -485,7 +490,7 @@ app.post('/api/meetings', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
 
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(meeting.workspaceId ? String(meeting.workspaceId) : orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
   const organizer = dirMap.get(organizerEmail);
@@ -658,14 +663,14 @@ app.post('/api/meetings', async (req, res) => {
 
 app.post('/api/meetings/:id/invite', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const { recipientEmail, actorEmail } = req.body || {};
+  const { recipientEmail, actorEmail, workspaceId } = req.body || {};
   const meetings = await DataService.getMeetings(orgId);
   const targetMeeting = meetings.find((m) => m.meetingId === req.params.id);
   if (!targetMeeting) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
 
-  const directory = await getWorkspaceDirectory(orgId);
+  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : orgId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
 
@@ -746,7 +751,10 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
 });
 
 const TENANT_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
-const TENANT_MEMBER_ROLES = new Set(['CEO', 'CTO', 'TEAM_LEAD', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE']);
+const TENANT_MEMBER_ROLES = new Set([
+  'CEO', 'CTO', 'CMO', 'CBO', 'HR',
+  'TEAM_LEAD', 'DEVELOPER', 'MARKETER', 'OTHER', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE',
+]);
 
 function checkTenantAdminHeaderOrBody(req: express.Request): { ok: true } | { ok: false; message: string } {
   const rawRole = req.body?.actorRole || req.headers['x-questo-role'];
@@ -768,15 +776,15 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
     return res.status(403).json({ status: 'error', message: auth.message });
   }
   const orgId = resolveRequestOrgId(req);
-  const { name, email, role, department, title, customNote, enrollInTeam, sendEmail: sendEmailFlag } = req.body || {};
+  const { name, email, role, department, title, customNote, enrollInTeam, actorEmail, sendEmail: sendEmailFlag } = req.body || {};
   const cleanEmail = String(email || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
   }
   const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
 
-  const requestedRole = String(role || 'ENGINEER').trim().toUpperCase();
-  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'ENGINEER';
+  const requestedRole = String(role || 'DEVELOPER').trim().toUpperCase();
+  const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'DEVELOPER';
 
   const initials =
     cleanName
@@ -803,7 +811,7 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
           ? 'Engineering Intern'
           : normalizedRole.replace('_', ' ')),
       department: String(department || 'Engineering').trim(),
-      reportsTo: '',
+      reportsTo: String(actorEmail || ''),
       totalXp: 0,
       level: 1,
       streakDays: 0,
@@ -1271,7 +1279,7 @@ app.post('/api/orgs', async (req, res) => {
     });
   }
   pushRuntimeAudit({
-    actor: 'admin@questo.app',
+    actor: String(req.body?.actorEmail || 'system'),
     category: 'TENANT',
     severity: 'INFO',
     action: 'TENANT_PROVISIONED',
@@ -1506,6 +1514,11 @@ app.use('/api/github', githubApiRouter);
 
 /* ─── Unified Integration Hub & ACP Tool Connectors ────────── */
 app.use('/api/integrations', integrationsRouter);
+
+/* ─── Multi-Tenant Workspace & Invite Infrastructure ───────── */
+// Mounted before the IAM router so workspace accounts (invite-code / self-serve) resolve first;
+// workspacesRouter's /auth/login defers to the IAM credential store when no workspace account matches.
+app.use('/api', workspacesRouter);
 
 /* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
 app.use('/api', usersRouter);
