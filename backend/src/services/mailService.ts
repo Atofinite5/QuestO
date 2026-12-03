@@ -1,9 +1,23 @@
+import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import { env } from '../config/env.js';
 import { store } from '../store/memoryStore.js';
+import { isValidEmail, stripHeaderControls } from '../utils/security.js';
 
 const HOSTINGER_MAIL_BASE = 'https://api.mail.hostinger.com/api/v1';
 
 export type QuestOEmailTemplate = 'member_invite' | 'trial_invite' | 'meeting_invite' | 'offer_invite';
+
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+  fromName: string;
+}
 
 export interface HostingerMailboxInfo {
   resourceId: string;
@@ -12,6 +26,7 @@ export interface HostingerMailboxInfo {
 
 export interface SendMailResult {
   sent: boolean;
+  provider?: 'smtp' | 'hostinger';
   from: string;
   to: string[];
   messageId?: string;
@@ -19,16 +34,207 @@ export interface SendMailResult {
 }
 
 let cachedMailbox: HostingerMailboxInfo | null = null;
+let cachedTransporterKey = '';
+let cachedTransporter: Transporter | null = null;
+
+export function clearCachedMailbox(): void {
+  cachedMailbox = null;
+  if (cachedTransporter) {
+    try {
+      cachedTransporter.close();
+    } catch {}
+    cachedTransporter = null;
+    cachedTransporterKey = '';
+  }
+}
 
 function getMailToken(overrideToken?: string): string {
   if (overrideToken?.trim()) return overrideToken.trim();
   const dyn = store.integrationSecrets.mail?.accessToken;
-  if (dyn && !dyn.startsWith('ya29.')) return dyn;
+  if (dyn && !dyn.startsWith('ya29.') && dyn !== 'smtp-configured') return dyn;
   return env.hostingerMailToken || '';
+}
+
+export function getSmtpConfig(override?: Partial<SmtpConfig>): SmtpConfig {
+  const dyn = store.integrationSecrets.mail?.smtp;
+  const host = (override?.host ?? dyn?.host ?? env.smtpHost ?? '').trim();
+  const port = Number(override?.port ?? dyn?.port ?? env.smtpPort ?? 587) || 587;
+  const secure =
+    typeof override?.secure === 'boolean'
+      ? override.secure
+      : typeof dyn?.secure === 'boolean'
+      ? dyn.secure
+      : port === 465
+      ? true
+      : env.smtpSecure;
+  const user = (override?.user ?? dyn?.user ?? env.smtpUser ?? '').trim();
+  const pass = override?.pass ?? dyn?.pass ?? env.smtpPass ?? '';
+  const from = (
+    override?.from ??
+    dyn?.from ??
+    (env.smtpFrom || user || env.hostingerMailFrom || 'bhargav@questo.sbs')
+  ).trim();
+  const fromName = (override?.fromName ?? dyn?.fromName ?? env.smtpFromName ?? 'QuestO').trim() || 'QuestO';
+
+  return { host, port, secure, user, pass, from, fromName };
+}
+
+export function isSmtpConfigured(override?: Partial<SmtpConfig>): boolean {
+  const cfg = getSmtpConfig(override);
+  return Boolean(cfg.host && (!cfg.user || cfg.pass));
 }
 
 export function isHostingerMailConfigured(): boolean {
   return Boolean(getMailToken());
+}
+
+export function getMailProviderName(): 'smtp' | 'hostinger' | 'none' {
+  if (isSmtpConfigured()) return 'smtp';
+  if (isHostingerMailConfigured()) return 'hostinger';
+  return 'none';
+}
+
+export function isMailConfigured(): boolean {
+  return isSmtpConfigured() || isHostingerMailConfigured();
+}
+
+export function getMailSenderAddress(): string {
+  if (isSmtpConfigured()) return getSmtpConfig().from;
+  return env.hostingerMailFrom || env.smtpFrom || 'bhargav@questo.sbs';
+}
+
+function getSmtpTransporter(cfg: SmtpConfig): Transporter {
+  const key = crypto
+    .createHash('sha256')
+    .update(`${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass}`)
+    .digest('hex');
+
+  if (cachedTransporter && cachedTransporterKey === key) {
+    return cachedTransporter;
+  }
+
+  if (cachedTransporter) {
+    try {
+      cachedTransporter.close();
+    } catch {}
+  }
+
+  cachedTransporter = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    pool: true,
+    maxConnections: 5,
+    maxMessages: 100,
+    ...(cfg.user ? { auth: { user: cfg.user, pass: cfg.pass } } : {}),
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+  cachedTransporterKey = key;
+  return cachedTransporter;
+}
+
+export async function verifySmtpConnection(override?: Partial<SmtpConfig>): Promise<{
+  ok: boolean;
+  host: string;
+  port: number;
+  from: string;
+  error?: string;
+}> {
+  const cfg = getSmtpConfig(override);
+  if (!isSmtpConfigured(override)) {
+    return {
+      ok: false,
+      host: cfg.host,
+      port: cfg.port,
+      from: cfg.from,
+      error: 'SMTP host and credentials (SMTP_HOST, SMTP_USER, SMTP_PASS) are required.',
+    };
+  }
+  try {
+    const transporter = getSmtpTransporter(cfg);
+    await transporter.verify();
+    return { ok: true, host: cfg.host, port: cfg.port, from: cfg.from };
+  } catch (err) {
+    return {
+      ok: false,
+      host: cfg.host,
+      port: cfg.port,
+      from: cfg.from,
+      error: err instanceof Error ? err.message : 'SMTP verification failed',
+    };
+  }
+}
+
+export async function sendSmtpEmail(
+  params: {
+    to: string[];
+    cc?: string[];
+    replyTo?: string;
+    subject: string;
+    text: string;
+    html: string;
+    displayName?: string;
+  },
+  override?: Partial<SmtpConfig>
+): Promise<SendMailResult> {
+  const cfg = getSmtpConfig(override);
+  const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
+  const ccList = (params.cc || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
+  const safeReplyTo = isValidEmail(params.replyTo) ? params.replyTo.trim() : undefined;
+  const safeFrom = isValidEmail(cfg.from) ? cfg.from : 'bhargav@questo.sbs';
+
+  if (!isSmtpConfigured(override)) {
+    return {
+      sent: false,
+      provider: 'smtp',
+      from: safeFrom,
+      to: recipients,
+      error: 'SMTP is not configured (set SMTP_HOST, SMTP_USER, and SMTP_PASS).',
+    };
+  }
+  if (recipients.length === 0) {
+    return {
+      sent: false,
+      provider: 'smtp',
+      from: safeFrom,
+      to: [],
+      error: 'No valid recipient email address provided.',
+    };
+  }
+
+  try {
+    const transporter = getSmtpTransporter(cfg);
+    const senderLabel = stripHeaderControls(params.displayName || cfg.fromName || 'QuestO').replace(/"/g, '').trim();
+    const formattedFrom = senderLabel ? `"${senderLabel}" <${safeFrom}>` : safeFrom;
+
+    const info = await transporter.sendMail({
+      from: formattedFrom,
+      to: recipients.join(', '),
+      ...(ccList.length > 0 ? { cc: ccList.join(', ') } : {}),
+      ...(safeReplyTo ? { replyTo: safeReplyTo } : {}),
+      subject: stripHeaderControls(params.subject),
+      text: params.text,
+      html: params.html,
+    });
+
+    return {
+      sent: true,
+      provider: 'smtp',
+      from: safeFrom,
+      to: recipients,
+      messageId: info.messageId || `smtp-${Date.now()}`,
+    };
+  } catch (err) {
+    return {
+      sent: false,
+      provider: 'smtp',
+      from: safeFrom,
+      to: recipients,
+      error: err instanceof Error ? err.message : 'SMTP send failed',
+    };
+  }
 }
 
 export async function resolveHostingerMailbox(overrideToken?: string): Promise<HostingerMailboxInfo | null> {
@@ -97,7 +303,7 @@ export async function sendHostingerEmail(params: {
   displayName?: string;
   overrideToken?: string;
 }): Promise<SendMailResult> {
-  const recipients = (params.to || []).map((e) => e.trim()).filter((e) => e.includes('@'));
+  const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const token = getMailToken(params.overrideToken);
   if (!token) {
     return {
@@ -157,6 +363,7 @@ export async function sendHostingerEmail(params: {
 
     return {
       sent: true,
+      provider: 'hostinger',
       from: mailbox.address,
       to: recipients,
       messageId: data.data?.messageId || data.data?.id || `hostinger-${Date.now()}`,
@@ -164,6 +371,7 @@ export async function sendHostingerEmail(params: {
   } catch (err) {
     return {
       sent: false,
+      provider: 'hostinger',
       from: env.hostingerMailFrom || 'bhargav@questo.sbs',
       to: recipients,
       error: err instanceof Error ? err.message : 'Hostinger Mail request failed',
@@ -171,15 +379,48 @@ export async function sendHostingerEmail(params: {
   }
 }
 
+export async function sendEmail(params: {
+  to: string[];
+  cc?: string[];
+  replyTo?: string;
+  subject: string;
+  text: string;
+  html: string;
+  displayName?: string;
+  overrideToken?: string;
+}): Promise<SendMailResult> {
+  if (isSmtpConfigured()) {
+    return sendSmtpEmail(params);
+  }
+  if (isHostingerMailConfigured() || params.overrideToken) {
+    return sendHostingerEmail(params);
+  }
+  const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
+  return {
+    sent: false,
+    from: getMailSenderAddress(),
+    to: recipients,
+    error: 'Email provider is not configured. Set SMTP_HOST, SMTP_USER, and SMTP_PASS in backend/.env or connect SMTP in Settings.',
+  };
+}
+
 function escapeHtml(str: string): string {
   return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeCtaUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${env.frontendUrl}/login`;
 }
 
 function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLabel: string, ctaUrl: string): string {
+  const cleanUrl = safeCtaUrl(ctaUrl);
   return `<!doctype html>
 <html>
   <body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b;">
@@ -200,7 +441,7 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
                   ${bodyHtml}
                 </div>
                 <div style="margin-top:24px;">
-                  <a href="${escapeHtml(ctaUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#09090b;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">
+                  <a href="${escapeHtml(cleanUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#09090b;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">
                     ${escapeHtml(ctaLabel)} →
                   </a>
                 </div>
@@ -208,7 +449,7 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
             </tr>
             <tr>
               <td style="padding:16px 32px;background:#fafafa;border-top:1px solid #f4f4f5;font-size:11px;color:#71717a;">
-                Sent via QuestO · Reply directly to ${escapeHtml(env.hostingerMailFrom || 'bhargav@questo.sbs')}
+                Sent via QuestO · Reply directly to ${escapeHtml(getMailSenderAddress())}
               </td>
             </tr>
           </table>
@@ -275,7 +516,7 @@ export function renderQuestOEmailTemplate(
       : '';
     const joinUrl = data.meetLink || `${env.frontendUrl}/app/meetings`;
     const organizerLine = data.isExecutiveOrganizer
-      ? `Leadership Invite (${escapeHtml(env.hostingerMailFrom || 'bhargav@questo.sbs')})`
+      ? `Leadership Invite (${escapeHtml(getMailSenderAddress())})`
       : `${escapeHtml(data.organizerName || 'Team Member')} (${escapeHtml(data.organizerEmail || '')})`;
     const html = wrapEmailLayout(
       data.isExecutiveOrganizer ? 'CTO / Leadership Meeting' : 'Team Meeting Invite',
@@ -288,7 +529,7 @@ export function renderQuestOEmailTemplate(
       'Join Video Call',
       joinUrl
     );
-    const text = `Meeting Invite: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? env.hostingerMailFrom : `${data.organizerName || ''} (${data.organizerEmail || ''})`}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
+    const text = `Meeting Invite: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
     return { subject, text, html };
   }
 

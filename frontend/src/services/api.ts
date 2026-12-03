@@ -244,6 +244,10 @@ export interface BackendHealth {
     n8nConfigured: boolean;
     githubWebhookConfigured?: boolean;
     slackConfigured?: boolean;
+    mailConfigured?: boolean;
+    smtpConfigured?: boolean;
+    mailProvider?: string;
+    mailFrom?: string;
   };
 }
 
@@ -420,7 +424,7 @@ export class ApiService {
           'Content-Type': 'application/json',
           ...(init?.headers || {}),
         },
-        signal: init?.signal || AbortSignal.timeout(2500),
+        signal: init?.signal || AbortSignal.timeout(8000),
       });
       if (!res.ok) return null;
       return (await res.json()) as T;
@@ -429,15 +433,23 @@ export class ApiService {
     }
   }
 
+  private static writeLocal(key: string, value: unknown): void {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* ignore QuotaExceededError / private mode restrictions */
+    }
+  }
+
   private static readLocal<T>(key: string, fallback: T[]): T[] {
-    const saved = localStorage.getItem(key);
-    if (saved) {
-      try {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch { /* ignore */ }
-    }
-    localStorage.setItem(key, JSON.stringify(fallback));
+      }
+    } catch { /* ignore */ }
+    this.writeLocal(key, fallback);
     return fallback;
   }
 
@@ -448,7 +460,7 @@ export class ApiService {
         const parsed = JSON.parse(saved);
         if (parsed.geminiKey) {
           delete parsed.geminiKey;
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+          this.writeLocal(SETTINGS_KEY, parsed);
         }
         if (!parsed.webAppUrl) parsed.webAppUrl = this.DEFAULT_GAS_URL;
         parsed.useLiveBackend = true;
@@ -470,7 +482,7 @@ export class ApiService {
 
   public static saveSettings(settings: BackendSettings) {
     const { geminiKey: _legacySecret, ...safeSettings } = settings as BackendSettings & { geminiKey?: string };
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(safeSettings));
+    this.writeLocal(SETTINGS_KEY, safeSettings);
   }
 
   public static async getBackendHealth(): Promise<BackendHealth | null> {
@@ -496,7 +508,7 @@ export class ApiService {
   public static async getRecentEods(): Promise<InternEodItem[]> {
     const remote = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods');
     if (remote?.status === 'success' && Array.isArray(remote.eods)) {
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(remote.eods));
+      this.writeLocal(STORAGE_EOD_KEY, remote.eods);
       return remote.eods;
     }
     return this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
@@ -519,7 +531,7 @@ export class ApiService {
 
     if (remote?.status === 'success' && remote.result) {
       const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([remote.result, ...current.filter(x => x.updateId !== remote.result.updateId)]));
+      this.writeLocal(STORAGE_EOD_KEY, [remote.result, ...current.filter(x => x.updateId !== remote.result.updateId)]);
       return remote.result;
     }
 
@@ -534,7 +546,9 @@ export class ApiService {
     const riskLevel = hasBlocker ? '🔴 High Risk' : '🟢 Low';
     const sentimentMap: Record<string, string> = {
       'High Velocity': '9/10 - High velocity momentum and strong sprint delivery',
+      'On Track': '8/10 - Solid sprint progress on active deliverables',
       'Steady Pace': '7/10 - Steady sprint progress on active deliverables',
+      Overloaded: '5/10 - High friction / overloaded, needs async technical guidance',
       Struggling: '5/10 - Experiencing friction, needs async technical guidance',
       Blocked: '4/10 - Blocked on external dependency, requires CTO triage',
     };
@@ -570,7 +584,7 @@ export class ApiService {
     };
 
     const current = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
-    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify([newItem, ...current]));
+    this.writeLocal(STORAGE_EOD_KEY, [newItem, ...current]);
 
     return { updateId, sentimentHealth, extractedRisks, hasBlocker, suggestedAdvice, riskLevel };
   }
@@ -586,7 +600,7 @@ export class ApiService {
     if (item) {
       item.reviewStatus = '✅ Acknowledged & Unblocked by CTO';
       item.ctoFeedback = feedback || 'Reviewed and unblocked by CTO.';
-      localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_EOD_KEY, list);
       return true;
     }
     return false;
@@ -624,7 +638,7 @@ export class ApiService {
 
     const list = this.readLocal(STORAGE_EOD_KEY, DEFAULT_EODS);
     const updated = [newItem, ...list.filter(x => x.internEmail.toLowerCase() !== email.toLowerCase())];
-    localStorage.setItem(STORAGE_EOD_KEY, JSON.stringify(updated));
+    this.writeLocal(STORAGE_EOD_KEY, updated);
     return newItem;
   }
 
@@ -632,7 +646,7 @@ export class ApiService {
   public static async getApplicants(): Promise<ApplicantItem[]> {
     const remote = await this.requestBackend<{ status: string; applicants?: ApplicantItem[] }>('/api/applicants');
     if (remote?.status === 'success' && Array.isArray(remote.applicants)) {
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(remote.applicants));
+      this.writeLocal(STORAGE_APPS_KEY, remote.applicants);
       return remote.applicants;
     }
     return this.readLocal(STORAGE_APPS_KEY, DEFAULT_APPLICANTS);
@@ -648,7 +662,7 @@ export class ApiService {
     if (target) {
       target.decision = decision;
       target.feedback = feedback;
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_APPS_KEY, list);
       return true;
     }
     return false;
@@ -671,7 +685,7 @@ export class ApiService {
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
     };
-    localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify([newApp, ...list]));
+    this.writeLocal(STORAGE_APPS_KEY, [newApp, ...list]);
     return newApp;
   }
 
@@ -707,7 +721,7 @@ export class ApiService {
     const remote = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks');
     if (remote?.status === 'success' && Array.isArray(remote.tasks)) {
       const normalized = remote.tasks.map(t => this.normalizeTask(t));
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(normalized));
+      this.writeLocal(STORAGE_TASKS_KEY, normalized);
       return normalized;
     }
     return this.readLocal(STORAGE_TASKS_KEY, this.DEFAULT_TASKS).map(t => this.normalizeTask(t));
@@ -722,7 +736,7 @@ export class ApiService {
     const idx = list.findIndex(t => t.taskId === task.taskId);
     if (idx >= 0) list[idx] = task;
     else list.unshift(task);
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
   }
 
   public static async saveTasksBatch(newTasks: import('../types').TaskItem[]): Promise<void> {
@@ -736,7 +750,7 @@ export class ApiService {
       if (idx >= 0) list[idx] = task;
       else list.unshift(task);
     }
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
   }
 
   public static async updateTaskStatus(taskId: string, status: import('../types').TaskItem['status']): Promise<{
@@ -767,7 +781,7 @@ export class ApiService {
     } else if (status !== 'Done') {
       task.completedAt = undefined;
     }
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_TASKS_KEY, list);
 
     let xpDiff = 0;
     if (status === 'Done' && prevStatus !== 'Done') xpDiff = task.xpBounty;
@@ -783,7 +797,7 @@ export class ApiService {
         if (xpDiff > 0) member.tasksCompleted = (member.tasksCompleted || 0) + 1;
         else member.tasksCompleted = Math.max(0, (member.tasksCompleted || 0) - 1);
         member.level = Math.floor(Math.sqrt(member.totalXp / 50)) + 1;
-        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(team));
+        this.writeLocal(STORAGE_TEAM_KEY, team);
       }
     }
 
@@ -804,7 +818,7 @@ export class ApiService {
   public static async getLeaves(): Promise<import('../types').LeaveRequest[]> {
     const remote = await this.requestBackend<{ status: string; leaves?: import('../types').LeaveRequest[] }>('/api/leaves');
     if (remote?.status === 'success' && Array.isArray(remote.leaves)) {
-      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(remote.leaves));
+      this.writeLocal(STORAGE_LEAVES_KEY, remote.leaves);
       return remote.leaves;
     }
     return this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
@@ -817,7 +831,7 @@ export class ApiService {
     });
     const list = this.readLocal(STORAGE_LEAVES_KEY, this.DEFAULT_LEAVES);
     list.unshift(leave);
-    localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_LEAVES_KEY, list);
   }
 
   public static async updateLeaveStatus(leaveId: string, status: 'Approved' | 'Rejected', approverEmail: string): Promise<void> {
@@ -834,7 +848,7 @@ export class ApiService {
         item.tasksRescheduled = 2;
         item.approverEmail = approverEmail;
       }
-      localStorage.setItem(STORAGE_LEAVES_KEY, JSON.stringify(list));
+      this.writeLocal(STORAGE_LEAVES_KEY, list);
     }
   }
 
@@ -845,7 +859,7 @@ export class ApiService {
   public static async getMeetings(): Promise<import('../types').MeetingItem[]> {
     const remote = await this.requestBackend<{ status: string; meetings?: import('../types').MeetingItem[] }>('/api/meetings');
     if (remote?.status === 'success' && Array.isArray(remote.meetings)) {
-      localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(remote.meetings));
+      this.writeLocal(STORAGE_MEETINGS_KEY, remote.meetings);
       return remote.meetings;
     }
     return this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
@@ -933,7 +947,7 @@ export class ApiService {
 
     const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
     list.unshift(finalMeeting);
-    localStorage.setItem(STORAGE_MEETINGS_KEY, JSON.stringify(list));
+    this.writeLocal(STORAGE_MEETINGS_KEY, list);
     return finalMeeting;
   }
 
@@ -988,7 +1002,7 @@ export class ApiService {
         const idx = list.findIndex((m) => m.email.toLowerCase() === data.member.email.toLowerCase());
         if (idx >= 0) list[idx] = data.member;
         else list.push(data.member);
-        localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(list));
+        this.writeLocal(STORAGE_TEAM_KEY, list);
       }
       return data;
     } catch (err) {
@@ -1007,7 +1021,7 @@ export class ApiService {
   public static async getTeam(): Promise<import('../types').TeamMember[]> {
     const remote = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team');
     if (remote?.status === 'success' && Array.isArray(remote.team)) {
-      localStorage.setItem(STORAGE_TEAM_KEY, JSON.stringify(remote.team));
+      this.writeLocal(STORAGE_TEAM_KEY, remote.team);
       return remote.team;
     }
     return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
@@ -1018,7 +1032,7 @@ export class ApiService {
   public static async getOrganizations(): Promise<TenantOrgItem[]> {
     const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
     if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
-      localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(remote.orgs));
+      this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
       return remote.orgs;
     }
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
@@ -1046,7 +1060,7 @@ export class ApiService {
       region,
     };
     const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
-    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify([newOrg, ...list]));
+    this.writeLocal(STORAGE_ORGS_KEY, [newOrg, ...list]);
     return newOrg;
   }
 
@@ -1065,7 +1079,7 @@ export class ApiService {
     const updatedList = list.map((o) =>
       o.id === orgId ? { ...o, ...(remote?.org || patch) } : o
     );
-    localStorage.setItem(STORAGE_ORGS_KEY, JSON.stringify(updatedList));
+    this.writeLocal(STORAGE_ORGS_KEY, updatedList);
     return remote?.org || updatedList.find((o) => o.id === orgId) || null;
   }
 
@@ -1086,6 +1100,7 @@ export class ApiService {
         headers: { 'Content-Type': 'application/json' },
         body: payload,
         keepalive: true,
+        signal: AbortSignal.timeout(4000),
       });
     } catch {
       // Security telemetry must never block UI flows if offline
@@ -1376,13 +1391,13 @@ export class ApiService {
 
     if (target && updatedFeedback) {
       target.feedback = updatedFeedback;
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(apps));
+      this.writeLocal(STORAGE_APPS_KEY, apps);
     }
 
     if (remote?.trialTasks?.length) {
       const existingTasks = this.readLocal<TaskItem>(STORAGE_TASKS_KEY, []);
       const merged = [...remote.trialTasks, ...existingTasks.filter((t) => !remote.trialTasks!.some((rt) => rt.taskId === t.taskId))];
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(merged));
+      this.writeLocal(STORAGE_TASKS_KEY, merged);
     } else if (target) {
       const now = new Date();
       const createdAt = now.toISOString().replace('T', ' ').substring(0, 19);
@@ -1479,7 +1494,7 @@ export class ApiService {
       connectors: [
         { id: 'github', name: 'GitHub', category: 'Code & CI', mode: 'Webhook + ACP Tool', acpTool: 'github.fetch_pr_flow', webhookPath: '/api/webhooks/github', enabled: false, target: 'Atofinite5/QuestO', eventsIngested: 0, lastSyncAt: '', description: 'Auto-updates quests, XP & PR velocity from your real GitHub repositories.' },
         { id: 'slack', name: 'Slack', category: 'Messaging', mode: 'Webhook + ACP Tool', acpTool: 'slack.fetch_channel_signals', webhookPath: '/api/integrations/slack/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Pulls real standup messages & blocker alerts from your Slack workspace channels.' },
-        { id: 'mail', name: 'Gmail / Email', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Reads recent escalation & candidate threads from Gmail via Google OAuth.' },
+        { id: 'mail', name: 'Email (SMTP / Gmail)', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Dispatches workspace invites & meeting alerts via SMTP and reads Gmail threads.' },
         { id: 'calendar', name: 'Google Calendar', category: 'Scheduling', mode: 'ACP Pull + Webhook', acpTool: 'calendar.fetch_today_meetings', webhookPath: '/api/meetings', enabled: false, target: 'primary', eventsIngested: 0, lastSyncAt: '', description: 'Syncs upcoming Google Calendar meetings into QuestO schedule & focus load.' },
         { id: 'sheets', name: 'Google Sheets (GAS)', category: 'Spreadsheets', mode: 'ACP Pull + Webhook', acpTool: 'sheets.sync_status', webhookPath: '/api/gas/proxy', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Two-way sync with your live Google Apps Script spreadsheet ledger.' },
         { id: 'n8n', name: 'n8n Automation', category: 'Automation', mode: 'Webhook Dispatcher', acpTool: 'n8n.dispatch_automation', webhookPath: '/api/integrations/n8n/test', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Triggers live n8n workflows when P0 blockers or stale PRs occur.' },
@@ -1491,7 +1506,20 @@ export class ApiService {
 
   public static async connectIntegration(
     id: IntegrationProviderId,
-    payload: { enabled?: boolean; token?: string; target?: string }
+    payload: {
+      enabled?: boolean;
+      token?: string;
+      target?: string;
+      smtp?: {
+        host: string;
+        port: number;
+        secure: boolean;
+        user: string;
+        pass: string;
+        from?: string;
+        fromName?: string;
+      };
+    }
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/connect`, {
@@ -1575,6 +1603,24 @@ export class ApiService {
     return this.requestBackend('/api/slack/test', {
       method: 'POST',
       body: JSON.stringify({}),
+    });
+  }
+
+  public static async testSmtpMail(to?: string): Promise<{
+    status: string;
+    mail?: {
+      verified?: boolean;
+      sent?: boolean;
+      provider?: string;
+      host?: string;
+      port?: number;
+      from?: string;
+      reason?: string;
+    };
+  } | null> {
+    return this.requestBackend('/api/mail/test', {
+      method: 'POST',
+      body: JSON.stringify(to ? { to } : {}),
     });
   }
 

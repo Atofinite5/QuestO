@@ -328,7 +328,7 @@ export const store = {
     },
     {
       id: 'mail',
-      name: 'Gmail / Email',
+      name: 'Email (SMTP / Gmail)',
       category: 'Email',
       mode: 'ACP Pull + Webhook',
       acpTool: 'mail.fetch_digest_threads',
@@ -337,7 +337,7 @@ export const store = {
       target: '',
       eventsIngested: 0,
       lastSyncAt: '',
-      description: 'Reads recent escalation & candidate threads from Gmail via Google OAuth.',
+      description: 'Dispatches workspace invites & meeting alerts via SMTP and reads Gmail threads.',
     },
     {
       id: 'calendar',
@@ -382,7 +382,24 @@ export const store = {
   integrationSignals: [] as IntegrationSignalRecord[],
   workVerifications: {} as Record<string, WorkVerificationRecord>,
   developerGithubAuth: {} as Record<string, DeveloperGithubAuthRecord>,
-  integrationSecrets: {} as Partial<Record<IntegrationProviderId, { accessToken?: string; account?: string }>>,
+  integrationSecrets: {} as Partial<
+    Record<
+      IntegrationProviderId,
+      {
+        accessToken?: string;
+        account?: string;
+        smtp?: {
+          host: string;
+          port: number;
+          secure: boolean;
+          user: string;
+          pass: string;
+          from: string;
+          fromName?: string;
+        };
+      }
+    >
+  >,
   oauthApps: {} as Partial<Record<IntegrationProviderId, { clientId: string; clientSecret: string; appSlug?: string; webhookSecret?: string }>>,
   meetingPolicy: {
     allowMemberMeetings: false,

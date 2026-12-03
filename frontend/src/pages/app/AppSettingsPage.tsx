@@ -58,15 +58,15 @@ const PROVIDER_META: Record<
   },
   mail: {
     icon: <Mail className="w-5 h-5 text-rose-600 dark:text-rose-400" />,
-    subtitle: 'Reads real candidate threads & escalation alerts from Gmail.',
-    cta: 'Connect Gmail',
-    tokenLabel: 'Google OAuth Access Token',
-    tokenPlaceholder: 'ya29....',
+    subtitle: 'Dispatches workspace invites & meeting alerts via SMTP and reads Gmail threads.',
+    cta: 'Connect SMTP / Email',
+    tokenLabel: 'Google OAuth / Hostinger Token',
+    tokenPlaceholder: 'ya29.... or Hostinger API token',
     targetLabel: 'Inbox Label / Account (optional)',
     targetPlaceholder: 'me',
     oauthLabel: 'Continue with Google (Gmail)',
     oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
-    tokenHelp: 'Connect via 1-click Google OAuth or paste a Google OAuth token with gmail.readonly scope.',
+    tokenHelp: 'Configure SMTP above for outbound workspace invites, or connect via Google OAuth / Hostinger API.',
   },
   calendar: {
     icon: <Calendar className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />,
@@ -136,6 +136,12 @@ export const AppSettingsPage: React.FC = () => {
   const [showManualToken, setShowManualToken] = useState(false);
   const [oauthClientId, setOauthClientId] = useState('');
   const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [smtpHost, setSmtpHost] = useState('');
+  const [smtpPort, setSmtpPort] = useState('587');
+  const [smtpSecure, setSmtpSecure] = useState(false);
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
+  const [smtpFrom, setSmtpFrom] = useState('');
 
   const loadAll = async () => {
     const [h, ai, intg] = await Promise.all([
@@ -172,6 +178,50 @@ export const AppSettingsPage: React.FC = () => {
     setShowManualToken(c.id === 'sheets' || c.id === 'n8n');
     setOauthClientId('');
     setOauthClientSecret('');
+    const [existingHost, existingPort] = (c.id === 'mail' && c.target ? c.target : '').split(':');
+    setSmtpHost(existingHost && existingHost.includes('.') ? existingHost : '');
+    setSmtpPort(existingPort && /^\d+$/.test(existingPort) ? existingPort : '587');
+    setSmtpSecure(existingPort === '465');
+    setSmtpUser(c.id === 'mail' && c.connectedAccount ? c.connectedAccount : '');
+    setSmtpPass('');
+    setSmtpFrom(c.id === 'mail' && c.connectedAccount ? c.connectedAccount : '');
+  };
+
+  const handleConnectSmtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalConnector) return;
+    if (!smtpHost.trim()) {
+      setConnectError('SMTP host is required (e.g. smtp.hostinger.com or smtp.gmail.com).');
+      return;
+    }
+    setConnectBusy(true);
+    setConnectError(null);
+    const portNum = Number(smtpPort) || 587;
+    const res = await ApiService.connectIntegration('mail', {
+      enabled: true,
+      smtp: {
+        host: smtpHost.trim(),
+        port: portNum,
+        secure: smtpSecure || portNum === 465,
+        user: smtpUser.trim(),
+        pass: smtpPass,
+        from: (smtpFrom || smtpUser).trim(),
+        fromName: 'QuestO',
+      },
+    });
+    if (!res.success) {
+      setConnectError(res.message || 'SMTP verification failed.');
+      setConnectBusy(false);
+      return;
+    }
+    const pullRes = await ApiService.pullIntegrationTool('mail');
+    await loadAll();
+    setConnectBusy(false);
+    setModalConnector(null);
+    setStatusBanner({
+      ok: true,
+      text: pullRes.signal?.summary || 'SMTP email provider verified & connected!',
+    });
   };
 
   const handleDirectGitHubFlow = (c: IntegrationConnectorItem) => {
@@ -338,6 +388,20 @@ export const AppSettingsPage: React.FC = () => {
       message: res?.slack?.sent
         ? `Test Slack alert sent via ${res.slack.via || 'webhook'} ✓`
         : `Slack test failed: ${res?.slack?.reason || 'Set SLACK_WEBHOOK_URL in backend/.env'}`,
+    });
+  };
+
+  const handleTestSmtp = async () => {
+    setIsTesting(true);
+    setTestResult(null);
+    const res = await ApiService.testSmtpMail();
+    setIsTesting(false);
+    setTestResult({
+      success: Boolean(res?.mail?.verified || res?.mail?.sent),
+      message:
+        res?.mail?.verified || res?.mail?.sent
+          ? `SMTP verified (${res.mail.host}:${res.mail.port} · ${res.mail.from}) ✓`
+          : `SMTP check failed: ${res?.mail?.reason || 'Set SMTP_HOST, SMTP_USER, SMTP_PASS in backend/.env'}`,
     });
   };
 
@@ -515,7 +579,7 @@ export const AppSettingsPage: React.FC = () => {
               <div key={sig.id} className="py-3 flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
-                    {PROVIDER_META[sig.provider].icon}
+                    {PROVIDER_META[sig.provider]?.icon || <Workflow className="w-5 h-5 text-zinc-400" />}
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -597,6 +661,14 @@ export const AppSettingsPage: React.FC = () => {
               <div className="flex items-center gap-3">
                 <button
                   type="button"
+                  onClick={handleTestSmtp}
+                  disabled={isTesting}
+                  className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  Test SMTP
+                </button>
+                <button
+                  type="button"
                   onClick={handleTestSlack}
                   disabled={isTesting}
                   className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
@@ -634,6 +706,9 @@ export const AppSettingsPage: React.FC = () => {
                 </span>
                 <span className={`px-2 py-0.5 rounded-md ${health.integrations.slackConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
                   Slack Alerts: {health.integrations.slackConfigured ? 'Configured ✓' : 'Add SLACK_WEBHOOK_URL in backend/.env'}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md ${health.integrations.smtpConfigured || health.integrations.mailConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                  Email ({health.integrations.smtpConfigured ? 'SMTP' : health.integrations.mailProvider || 'SMTP'}): {health.integrations.smtpConfigured || health.integrations.mailConfigured ? `${health.integrations.mailFrom || 'Configured'} ✓` : 'Add SMTP_HOST/USER/PASS in backend/.env'}
                 </span>
               </div>
             )}
@@ -755,6 +830,78 @@ export const AppSettingsPage: React.FC = () => {
                 </button>
               </div>
 
+              {/* PRIMARY: SMTP Configuration for Mail Connector */}
+              {modalConnector.id === 'mail' && (
+                <form onSubmit={handleConnectSmtp} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-zinc-900 dark:text-white">SMTP Email Provider</span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                      Recommended
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={smtpHost}
+                      onChange={(e) => setSmtpHost(e.target.value)}
+                      placeholder="smtp.hostinger.com"
+                      className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <input
+                      type="number"
+                      value={smtpPort}
+                      onChange={(e) => {
+                        setSmtpPort(e.target.value);
+                        if (e.target.value === '465') setSmtpSecure(true);
+                        else if (e.target.value === '587') setSmtpSecure(false);
+                      }}
+                      placeholder="587"
+                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={smtpUser}
+                      onChange={(e) => setSmtpUser(e.target.value)}
+                      placeholder="SMTP username / email"
+                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <input
+                      type="password"
+                      value={smtpPass}
+                      onChange={(e) => setSmtpPass(e.target.value)}
+                      placeholder="SMTP password / app pass"
+                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <input
+                    type="email"
+                    value={smtpFrom}
+                    onChange={(e) => setSmtpFrom(e.target.value)}
+                    placeholder="From address (defaults to SMTP username)"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smtpSecure}
+                      onChange={(e) => setSmtpSecure(e.target.checked)}
+                      className="rounded border-zinc-300 dark:border-zinc-700"
+                    />
+                    <span>Use implicit TLS/SSL (usually port 465; leave unchecked for STARTTLS on 587)</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={connectBusy}
+                    className="w-full py-2.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {connectBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{connectBusy ? 'Verifying SMTP...' : 'Verify & Connect SMTP'}</span>
+                  </button>
+                </form>
+              )}
+
               {/* PRIMARY: Direct 1-Click OAuth Connect */}
               {modalConnector.id === 'github' ? (
                 <div className="space-y-3">
@@ -870,7 +1017,7 @@ export const AppSettingsPage: React.FC = () => {
                       <span>{meta.tokenLabel}</span>
                     </label>
                     <input
-                      type="password"
+                      type={modalConnector.id === 'sheets' || modalConnector.id === 'n8n' ? 'url' : 'password'}
                       value={tokenInput}
                       onChange={(e) => setTokenInput(e.target.value)}
                       placeholder={modalConnector.hasToken ? '•••••••• (stored — leave blank to keep)' : meta.tokenPlaceholder}

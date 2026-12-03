@@ -4,10 +4,24 @@ import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { callGasGateway } from '../services/gasGateway.js';
 import {
+  clearCachedMailbox,
+  getSmtpConfig,
   isHostingerMailConfigured,
+  isMailConfigured,
+  isSmtpConfigured,
   listHostingerInboxMessages,
   resolveHostingerMailbox,
+  SmtpConfig,
+  verifySmtpConnection,
 } from '../services/mailService.js';
+import {
+  assertSafeOutboundUrl,
+  assertSafeSmtpHost,
+  isValidGitHubRepoSlug,
+  sanitizeRelativeRedirect,
+  signOAuthState,
+  verifyOAuthState,
+} from '../utils/security.js';
 import {
   IntegrationProviderId,
   IntegrationSignalRecord,
@@ -58,25 +72,28 @@ function loadPersistedIntegrations(): void {
   }
 }
 
+let persistChain: Promise<void> = Promise.resolve();
+
 function savePersistedIntegrations(): void {
-  try {
-    const data: PersistedIntegrationsState = {
-      oauthApps: store.oauthApps,
-      integrationSecrets: store.integrationSecrets,
-      developerGithubAuth: store.developerGithubAuth,
-      connectors: store.integrations.map((c) => ({
-        id: c.id,
-        enabled: c.enabled,
-        target: c.target,
-        connectedAccount: c.connectedAccount,
-        eventsIngested: c.eventsIngested,
-        lastSyncAt: c.lastSyncAt,
-      })),
-    };
-    fs.writeFileSync(PERSIST_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
-  } catch (err) {
-    console.warn('[integrations] Could not save persisted state:', err);
-  }
+  const data: PersistedIntegrationsState = {
+    oauthApps: store.oauthApps,
+    integrationSecrets: store.integrationSecrets,
+    developerGithubAuth: store.developerGithubAuth,
+    connectors: store.integrations.map((c) => ({
+      id: c.id,
+      enabled: c.enabled,
+      target: c.target,
+      connectedAccount: c.connectedAccount,
+      eventsIngested: c.eventsIngested,
+      lastSyncAt: c.lastSyncAt,
+    })),
+  };
+  const json = JSON.stringify(data, null, 2);
+  persistChain = persistChain
+    .then(() => fs.promises.writeFile(PERSIST_PATH, json, { mode: 0o600 }))
+    .catch((err) => {
+      console.warn('[integrations] Could not save persisted state:', err);
+    });
 }
 
 loadPersistedIntegrations();
@@ -105,7 +122,7 @@ function getEffectiveToken(id: IntegrationProviderId): string {
   if (mem) return mem;
   if (id === 'github') return env.githubToken || '';
   if (id === 'slack') return env.slackBotToken || '';
-  if (id === 'mail') return env.hostingerMailToken || '';
+  if (id === 'mail') return isSmtpConfigured() ? 'smtp-configured' : env.hostingerMailToken || '';
   if (id === 'sheets') return env.gasWebAppUrl || '';
   if (id === 'n8n') return env.n8nWebhookUrl || '';
   return '';
@@ -113,8 +130,10 @@ function getEffectiveToken(id: IntegrationProviderId): string {
 
 function getOAuthCreds(id: string): { clientId: string; clientSecret: string; appSlug?: string } {
   if (id === 'google' || isGoogleProvider(id)) {
-    const dynGoogle = store.oauthApps.mail || store.oauthApps.calendar || store.oauthApps.sheets;
-    if (dynGoogle?.clientId && dynGoogle?.clientSecret) return dynGoogle;
+    const dynGoogle = [store.oauthApps.mail, store.oauthApps.calendar, store.oauthApps.sheets].find(
+      (c) => c?.clientId && c?.clientSecret
+    );
+    if (dynGoogle) return dynGoogle;
     return { clientId: env.googleClientId, clientSecret: env.googleClientSecret };
   }
   const key = id as IntegrationProviderId;
@@ -131,23 +150,36 @@ function isOAuthConfigured(id: IntegrationProviderId): boolean {
 }
 
 function getEnrichedConnectors() {
+  const smtpCfg = getSmtpConfig();
+  const smtpReady = isSmtpConfigured();
   return store.integrations.map((c) => {
     const token = getEffectiveToken(c.id);
-    const hasToken = Boolean(token || (c.id === 'sheets' && c.target) || (c.id === 'n8n' && c.target));
+    const hasToken = Boolean(
+      token ||
+        (c.id === 'mail' && isMailConfigured()) ||
+        (c.id === 'sheets' && c.target) ||
+        (c.id === 'n8n' && c.target)
+    );
     const enabled =
       c.enabled ||
       (c.id === 'github' && Boolean(env.githubToken)) ||
       (c.id === 'slack' && Boolean(env.slackBotToken)) ||
-      (c.id === 'mail' && isHostingerMailConfigured());
+      (c.id === 'mail' && isMailConfigured());
     return {
       ...c,
       enabled,
       connectedAccount:
         store.integrationSecrets[c.id]?.account ||
         c.connectedAccount ||
-        (c.id === 'mail' && isHostingerMailConfigured() ? env.hostingerMailFrom : undefined),
+        (c.id === 'mail' && smtpReady
+          ? smtpCfg.from
+          : c.id === 'mail' && isHostingerMailConfigured()
+          ? env.hostingerMailFrom
+          : undefined),
       target:
-        c.id === 'mail' && isHostingerMailConfigured() && !c.target
+        c.id === 'mail' && smtpReady && !c.target
+          ? `${smtpCfg.host}:${smtpCfg.port}`
+          : c.id === 'mail' && isHostingerMailConfigured() && !c.target
           ? env.hostingerMailFrom
           : c.id === 'slack' && !c.target
           ? env.slackChannel
@@ -217,6 +249,7 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
         Accept: 'application/vnd.github+json',
         'User-Agent': 'QuestO',
       },
+      signal: AbortSignal.timeout(10_000),
     });
     const conv = (await convRes.json()) as {
       client_id?: string;
@@ -247,18 +280,13 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
   }
 });
 
-function encodeOAuthState(payload: { email?: string; returnTo?: string }): string {
-  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+function encodeOAuthState(payload: { email?: string; returnTo?: string; provider?: string }, secret?: string): string {
+  return signOAuthState(payload, secret);
 }
 
-function decodeOAuthState(state: string): { email?: string; returnTo?: string } {
-  if (!state) return {};
-  try {
-    const parsed = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+function decodeOAuthState(state: string, secret?: string): { email?: string; returnTo?: string; provider?: string } | null {
+  if (!state) return null;
+  return verifyOAuthState<{ email?: string; returnTo?: string; provider?: string }>(state, secret);
 }
 
 /* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
@@ -320,16 +348,13 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'GitHub OAuth is not initialized yet. Use Connect GitHub Directly in Settings.' });
     }
     const email = String(req.query.email || '').trim().toLowerCase();
-    const returnTo = String(req.query.returnTo || '/app/settings').trim();
-    const safeReturnTo = returnTo.startsWith('/') ? returnTo : '/app/settings';
+    const safeReturnTo = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
     const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
     const url = new URL('https://github.com/login/oauth/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('scope', 'repo read:user read:org');
-    if (email || safeReturnTo !== '/app/settings') {
-      url.searchParams.set('state', encodeOAuthState({ email, returnTo: safeReturnTo }));
-    }
+    url.searchParams.set('state', encodeOAuthState({ email, returnTo: safeReturnTo, provider: 'github' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -342,6 +367,7 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('scope', 'channels:read,channels:history,users:read,chat:write');
+    url.searchParams.set('state', encodeOAuthState({ provider: 'slack' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -364,7 +390,7 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     url.searchParams.set('scope', scopes);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
-    url.searchParams.set('state', id === 'google' ? 'mail' : id);
+    url.searchParams.set('state', encodeOAuthState({ provider: id === 'google' ? 'mail' : id }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -384,6 +410,10 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
 
   try {
     if (id === 'github') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (state && !decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const connector = store.integrations.find((c) => c.id === 'github')!;
       const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
       const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
@@ -395,28 +425,27 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
           code,
           redirect_uri: redirectUri,
         }),
+        signal: AbortSignal.timeout(10_000),
       });
       const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'GitHub OAuth failed');
 
-      const userRes = await fetch('https://api.github.com/user', {
-        headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
-      });
+      const ghHeaders = { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' };
+      const [userRes, reposRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+        fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      ]);
       const userJson = (await userRes.json()) as { login?: string; email?: string; avatar_url?: string };
       const githubLogin = userJson.login || '';
       const account = githubLogin ? `@${githubLogin}` : 'GitHub Account';
 
-      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', {
-        headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
-      });
-      const reposJson = (await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>;
+      const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
       const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
       if (repoNames[0]) {
         connector.target = repoNames[0];
       }
 
-      const decodedState = decodeOAuthState(state);
-      const boundEmail = (decodedState.email || userJson.email || '').trim().toLowerCase();
+      const boundEmail = (decodedState?.email || userJson.email || '').trim().toLowerCase();
       if (boundEmail && githubLogin) {
         store.developerGithubAuth[boundEmail] = {
           email: boundEmail,
@@ -442,11 +471,15 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         author: account,
         severity: 'info',
       });
-      const returnPath = decodedState.returnTo && decodedState.returnTo.startsWith('/') ? decodedState.returnTo : '/app/settings';
+      const returnPath = sanitizeRelativeRedirect(decodedState?.returnTo, '/app/settings');
       return res.redirect(`${env.frontendUrl}${returnPath}?connected=github&githubLogin=${encodeURIComponent(githubLogin)}`);
     }
 
     if (id === 'slack') {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const connector = store.integrations.find((c) => c.id === 'slack')!;
       const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
       const form = new URLSearchParams({
@@ -459,6 +492,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
       const tokenJson = (await tokenRes.json()) as { ok: boolean; access_token?: string; team?: { name?: string }; error?: string };
       if (!tokenJson.ok || !tokenJson.access_token) throw new Error(tokenJson.error || 'Slack OAuth failed');
@@ -482,6 +516,10 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
     }
 
     if (id === 'google' || isGoogleProvider(id)) {
+      const decodedState = decodeOAuthState(state, creds.clientSecret);
+      if (!decodedState) {
+        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+      }
       const redirectUri =
         id === 'google'
           ? `${env.publicUrl}/api/integrations/google/oauth/callback`
@@ -497,12 +535,14 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
       const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Google OAuth failed');
 
       const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(10_000),
       });
       const userJson = (await userRes.json()) as { email?: string };
       const account = userJson.email || 'Google Account';
@@ -520,7 +560,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       }
       savePersistedIntegrations();
 
-      const primary = (isGoogleProvider(state) ? state : 'mail') as IntegrationProviderId;
+      const primary = (isGoogleProvider(decodedState.provider || '') ? decodedState.provider : 'mail') as IntegrationProviderId;
       pushSignal({
         provider: primary,
         kind: 'acp_pull',
@@ -553,6 +593,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
     connector.enabled = false;
     connector.connectedAccount = undefined;
     delete store.integrationSecrets[id];
+    if (id === 'mail') clearCachedMailbox();
     savePersistedIntegrations();
     return res.json({ status: 'success', connector });
   }
@@ -565,20 +606,25 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       if (!candidateToken) {
         return res.status(400).json({ status: 'error', message: 'GitHub token or OAuth connection is required.' });
       }
+      if (trimmedTarget && !isValidGitHubRepoSlug(trimmedTarget)) {
+        return res.status(400).json({ status: 'error', message: 'Invalid GitHub repository format. Expected owner/repo.' });
+      }
       const ghHeaders = { Authorization: `Bearer ${candidateToken}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' };
-      const uRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
+      const [uRes, rRes, reposRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+        trimmedTarget
+          ? fetch(`https://api.github.com/repos/${trimmedTarget}`, { headers: ghHeaders, signal: AbortSignal.timeout(10_000) })
+          : Promise.resolve(null),
+        fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      ]);
       const uJson = (await uRes.json()) as { login?: string; avatar_url?: string; message?: string };
       if (!uRes.ok || !uJson.login) {
         return res.status(401).json({ status: 'error', message: `GitHub verification failed: ${uJson.message || `HTTP ${uRes.status}`}` });
       }
-      if (trimmedTarget) {
-        const rRes = await fetch(`https://api.github.com/repos/${trimmedTarget}`, { headers: ghHeaders });
-        if (!rRes.ok) {
-          const rErr = (await rRes.json().catch(() => ({}))) as { message?: string };
-          return res.status(400).json({ status: 'error', message: `Repository "${trimmedTarget}" error: ${rErr.message || `HTTP ${rRes.status}`}` });
-        }
+      if (rRes && !rRes.ok) {
+        const rErr = (await rRes.json().catch(() => ({}))) as { message?: string };
+        return res.status(400).json({ status: 'error', message: `Repository "${trimmedTarget}" error: ${rErr.message || `HTTP ${rRes.status}`}` });
       }
-      const reposRes = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', { headers: ghHeaders }).catch(() => null);
       const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
       const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
       const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -603,6 +649,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       const sRes = await fetch('https://slack.com/api/auth.test', {
         method: 'POST',
         headers: { Authorization: `Bearer ${candidateToken}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(10_000),
       });
       const sJson = (await sRes.json()) as { ok: boolean; team?: string; user?: string; error?: string };
       if (!sJson.ok) {
@@ -614,30 +661,77 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       connector.target = trimmedTarget;
       connector.enabled = true;
     } else if (id === 'mail') {
-      if (!candidateToken) {
-        return res.status(400).json({ status: 'error', message: 'Hostinger Mail API token or Google OAuth sign-in is required.' });
-      }
-      if (!candidateToken.startsWith('ya29.')) {
-        const mb = await resolveHostingerMailbox(candidateToken);
-        if (!mb) {
-          return res.status(401).json({ status: 'error', message: 'Hostinger Mail verification failed: invalid token.' });
+      const smtpBody = req.body?.smtp as Partial<SmtpConfig> | undefined;
+      const explicitToken = typeof token === 'string' && token.trim() ? token.trim() : '';
+      if (smtpBody && typeof smtpBody === 'object') {
+        const currentSmtp = getSmtpConfig();
+        const rawHost = String(smtpBody.host ?? currentSmtp.host).trim();
+        await assertSafeSmtpHost(rawHost);
+        const parsedPort = Number(smtpBody.port ?? currentSmtp.port ?? 587);
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+          return res.status(400).json({ status: 'error', message: 'Invalid SMTP port (must be 1-65535).' });
         }
-        store.integrationSecrets.mail = { accessToken: candidateToken, account: mb.address };
-        connector.connectedAccount = mb.address;
-        connector.target = mb.address;
+        const mergedSmtp: SmtpConfig = {
+          host: rawHost,
+          port: parsedPort,
+          secure: typeof smtpBody.secure === 'boolean' ? smtpBody.secure : parsedPort === 465,
+          user: String(smtpBody.user ?? currentSmtp.user).trim(),
+          pass: typeof smtpBody.pass === 'string' && smtpBody.pass ? smtpBody.pass : currentSmtp.pass,
+          from: String(smtpBody.from || smtpBody.user || currentSmtp.from).trim(),
+          fromName: String(smtpBody.fromName || currentSmtp.fromName || 'QuestO').trim() || 'QuestO',
+        };
+        const check = await verifySmtpConnection(mergedSmtp);
+        if (!check.ok) {
+          return res.status(401).json({ status: 'error', message: `SMTP verification failed: ${check.error}` });
+        }
+        store.integrationSecrets.mail = {
+          accessToken: 'smtp-configured',
+          account: check.from,
+          smtp: mergedSmtp,
+        };
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
+        connector.enabled = true;
+      } else if (!explicitToken && isSmtpConfigured()) {
+        const check = await verifySmtpConnection();
+        if (!check.ok) {
+          return res.status(401).json({ status: 'error', message: `SMTP verification failed: ${check.error}` });
+        }
+        store.integrationSecrets.mail = {
+          ...(store.integrationSecrets.mail || {}),
+          accessToken: 'smtp-configured',
+          account: check.from,
+        };
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
         connector.enabled = true;
       } else {
-        const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${candidateToken}` },
-        });
-        const gJson = (await gRes.json()) as { email?: string; error_description?: string };
-        if (!gRes.ok || !gJson.email) {
-          return res.status(401).json({ status: 'error', message: `Google verification failed: ${gJson.error_description || `HTTP ${gRes.status}`}` });
+        if (!candidateToken) {
+          return res.status(400).json({ status: 'error', message: 'SMTP credentials, Hostinger Mail API token, or Google OAuth sign-in is required.' });
         }
-        store.integrationSecrets.mail = { accessToken: candidateToken, account: gJson.email };
-        connector.connectedAccount = gJson.email;
-        connector.target = trimmedTarget || gJson.email;
-        connector.enabled = true;
+        if (!candidateToken.startsWith('ya29.')) {
+          const mb = await resolveHostingerMailbox(candidateToken);
+          if (!mb) {
+            return res.status(401).json({ status: 'error', message: 'Hostinger Mail verification failed: invalid token.' });
+          }
+          store.integrationSecrets.mail = { accessToken: candidateToken, account: mb.address };
+          connector.connectedAccount = mb.address;
+          connector.target = mb.address;
+          connector.enabled = true;
+        } else {
+          const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${candidateToken}` },
+            signal: AbortSignal.timeout(10_000),
+          });
+          const gJson = (await gRes.json()) as { email?: string; error_description?: string };
+          if (!gRes.ok || !gJson.email) {
+            return res.status(401).json({ status: 'error', message: `Google verification failed: ${gJson.error_description || `HTTP ${gRes.status}`}` });
+          }
+          store.integrationSecrets.mail = { accessToken: candidateToken, account: gJson.email };
+          connector.connectedAccount = gJson.email;
+          connector.target = trimmedTarget || gJson.email;
+          connector.enabled = true;
+        }
       }
     } else if (id === 'calendar') {
       if (!candidateToken) {
@@ -645,6 +739,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       }
       const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${candidateToken}` },
+        signal: AbortSignal.timeout(10_000),
       });
       const gJson = (await gRes.json()) as { email?: string; error_description?: string };
       if (!gRes.ok || !gJson.email) {
@@ -669,10 +764,11 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       connector.enabled = true;
     } else if (id === 'n8n') {
       const webhookUrl = trimmedTarget || env.n8nWebhookUrl;
-      if (!webhookUrl || !/^https?:\/\//i.test(webhookUrl)) {
+      if (!webhookUrl) {
         return res.status(400).json({ status: 'error', message: 'A valid n8n webhook URL (https://...) is required.' });
       }
-      const nRes = await fetch(webhookUrl, {
+      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
+      const nRes = await fetch(parsedWebhook.toString(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event: 'questo.verify', timestamp: nowTimestamp() }),
@@ -681,9 +777,9 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       if (!nRes.ok) {
         return res.status(502).json({ status: 'error', message: `n8n webhook returned HTTP ${nRes.status}` });
       }
-      store.integrationSecrets.n8n = { accessToken: webhookUrl, account: new URL(webhookUrl).host };
-      connector.connectedAccount = new URL(webhookUrl).host;
-      connector.target = webhookUrl;
+      store.integrationSecrets.n8n = { accessToken: parsedWebhook.toString(), account: parsedWebhook.host };
+      connector.connectedAccount = parsedWebhook.host;
+      connector.target = parsedWebhook.toString();
       connector.enabled = true;
     }
 
@@ -728,8 +824,12 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
 
     if (id === 'github') {
       const repo = connector.target || 'Atofinite5/QuestO';
+      if (!isValidGitHubRepoSlug(repo)) {
+        return res.status(400).json({ status: 'error', message: 'Invalid GitHub repository format. Expected owner/repo.' });
+      }
       const prRes = await fetch(`https://api.github.com/repos/${repo}/pulls?state=all&per_page=10`, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'QuestO' },
+        signal: AbortSignal.timeout(10_000),
       });
       const prs = (await prRes.json()) as any[];
       if (!prRes.ok || !Array.isArray(prs)) {
@@ -738,6 +838,7 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
 
       for (const pr of prs) {
         const prId = `${repo}#${pr.number}`;
+        const existing = store.pullRequests.find((p) => p.id === prId);
         const createdAt = String(pr.created_at || new Date().toISOString());
         const mergedAt = pr.merged_at ? String(pr.merged_at) : undefined;
         const closedAt = pr.closed_at ? String(pr.closed_at) : undefined;
@@ -751,20 +852,23 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
           branch: String(pr.head?.ref || ''),
           url: String(pr.html_url || ''),
           authorLogin: String(pr.user?.login || 'unknown'),
-          linkedTaskId: match ? match[1].toUpperCase() : undefined,
+          linkedTaskId: existing?.linkedTaskId || (match ? match[1].toUpperCase() : undefined),
           state: mergedAt ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open',
-          additions: 0,
-          deletions: 0,
-          changedFiles: 0,
+          additions: existing?.additions ?? 0,
+          deletions: existing?.deletions ?? 0,
+          changedFiles: existing?.changedFiles ?? 0,
           createdAt,
           mergedAt,
           closedAt,
           cycleTimeHours: cycleMs && cycleMs > 0 ? Math.round((cycleMs / 3_600_000) * 100) / 100 : undefined,
-          reviewers: [],
+          reviewers: existing?.reviewers ?? [],
         };
         const idx = store.pullRequests.findIndex((p) => p.id === prId);
         if (idx >= 0) store.pullRequests[idx] = { ...store.pullRequests[idx], ...record };
-        else store.pullRequests.unshift(record);
+        else {
+          store.pullRequests.unshift(record);
+          if (store.pullRequests.length > 250) store.pullRequests.length = 250;
+        }
       }
 
       connector.enabled = true;
@@ -833,7 +937,26 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
         severity: blockerMsgs.length > 0 ? 'critical' : 'info',
       });
     } else if (id === 'mail') {
-      if (!token.startsWith('ya29.')) {
+      if (token === 'smtp-configured' || (!token.startsWith('ya29.') && isSmtpConfigured())) {
+        const check = await verifySmtpConnection();
+        if (!check.ok) {
+          return res.status(502).json({ status: 'error', message: `SMTP connection failed: ${check.error}` });
+        }
+        connector.enabled = true;
+        connector.connectedAccount = check.from;
+        connector.target = `${check.host}:${check.port}`;
+        connector.eventsIngested += 1;
+        connector.lastSyncAt = nowTimestamp();
+        savePersistedIntegrations();
+        signal = pushSignal({
+          provider: 'mail',
+          kind: 'acp_pull',
+          title: `SMTP Mail Verified (${check.from})`,
+          summary: `SMTP handshake succeeded against ${check.host}:${check.port} (sender: ${check.from}).`,
+          author: check.from,
+          severity: 'info',
+        });
+      } else if (!token.startsWith('ya29.')) {
         const inbox = await listHostingerInboxMessages(5);
         connector.enabled = true;
         connector.connectedAccount = inbox.address;
@@ -949,10 +1072,12 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
       }
     } else {
       const webhookUrl = token || connector.target;
-      const nRes = await fetch(webhookUrl, {
+      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
+      const nRes = await fetch(parsedWebhook.toString(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event: 'questo.sync_ping', timestamp: nowTimestamp() }),
+        signal: AbortSignal.timeout(8000),
       });
       if (!nRes.ok) {
         return res.status(502).json({ status: 'error', message: `n8n returned HTTP ${nRes.status}` });

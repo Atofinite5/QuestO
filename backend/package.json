@@ -16,12 +16,14 @@
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "mammoth": "^1.13.0",
+    "nodemailer": "^10.6.2",
     "unpdf": "^2.2.2"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "typescript": "^5.7.0"
   }
 }
