@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck, UserPlus, Search, X, Check, Copy, KeyRound, Mail,
   RefreshCw, PauseCircle, PlayCircle, Trash2, SlidersHorizontal,
-  AlertCircle, CheckCircle2, Lock, Users, Activity, Loader2, Eye, EyeOff, RotateCcw, ChevronDown
+  AlertCircle, CheckCircle2, Lock, Users, Activity, Loader2, Eye, EyeOff, RotateCcw, ChevronDown, Download
 } from 'lucide-react';
 import {
   ApiService,
@@ -35,6 +35,23 @@ const CATEGORIES: Array<'Administration' | 'Leadership & People' | 'Execution'> 
   'Execution',
 ];
 
+const AUDIT_ACTION_BADGE: Record<string, string> = {
+  USER_INVITED: 'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30',
+  USER_LOGIN: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30',
+  PASSWORD_ROTATED: 'bg-sky-50 text-sky-700 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30',
+  PERMISSIONS_UPDATED: 'bg-violet-50 text-violet-700 ring-violet-200/80 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30',
+  CREDENTIALS_RESET: 'bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30',
+  USER_SUSPENDED: 'bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30',
+  USER_REACTIVATED: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30',
+  USER_REMOVED: 'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30',
+};
+
+function sanitizeCsvCell(val: unknown): string {
+  const s = String(val ?? '');
+  const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${guarded.replace(/"/g, '""')}"`;
+}
+
 function computeOverridesFromEffective(
   role: UserRole,
   desired: Set<PermissionKey>
@@ -56,9 +73,19 @@ export const UserManagementPage: React.FC = () => {
   const { user, baseUser } = useAuth();
   const isRootAdmin = baseUser?.role === 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN';
 
-  const [activeTab, setActiveTab] = useState<'users' | 'matrix'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'matrix' | 'audit'>(() => {
+    if (typeof window !== 'undefined') {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t === 'audit' || t === 'matrix' || t === 'users') return t;
+    }
+    return 'users';
+  });
   const [users, setUsers] = useState<WorkspaceUserItem[]>([]);
   const [auditEvents, setAuditEvents] = useState<PlatformAuditEvent[]>([]);
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('ALL');
+  const [auditSeverityFilter, setAuditSeverityFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'CRITICAL'>('ALL');
+  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
@@ -142,6 +169,58 @@ export const UserManagementPage: React.FC = () => {
     for (const u of users) counts[u.role] = (counts[u.role] || 0) + 1;
     return counts;
   }, [users]);
+
+  const auditActions = useMemo(() => {
+    const set = new Set<string>();
+    for (const ev of auditEvents) {
+      if (ev.action) set.add(ev.action);
+    }
+    return Array.from(set);
+  }, [auditEvents]);
+
+  const filteredAuditEvents = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    return auditEvents.filter((ev) => {
+      const matchAction = auditActionFilter === 'ALL' || ev.action === auditActionFilter;
+      const matchSeverity = auditSeverityFilter === 'ALL' || ev.severity === auditSeverityFilter;
+      const matchQuery =
+        !q ||
+        ev.id.toLowerCase().includes(q) ||
+        ev.action.toLowerCase().includes(q) ||
+        (ev.actor || '').toLowerCase().includes(q) ||
+        (ev.target || '').toLowerCase().includes(q) ||
+        JSON.stringify(ev.metadata || {}).toLowerCase().includes(q);
+      return matchAction && matchSeverity && matchQuery;
+    });
+  }, [auditEvents, auditQuery, auditActionFilter, auditSeverityFilter]);
+
+  const handleExportAuditCsv = () => {
+    const headers = ['ID', 'Timestamp', 'Severity', 'Category', 'Action', 'Target', 'Actor', 'Outcome', 'Origin', 'Metadata'];
+    const rows = filteredAuditEvents.map((ev) =>
+      [
+        ev.id,
+        ev.timestamp,
+        ev.severity,
+        ev.category,
+        ev.action,
+        ev.target,
+        ev.actor,
+        ev.outcome,
+        ev.region,
+        JSON.stringify(ev.metadata || {}),
+      ]
+        .map(sanitizeCsvCell)
+        .join(',')
+    );
+    const csv = [headers.map(sanitizeCsvCell).join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `questo-iam-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSelectInviteRole = (nextRole: UserRole) => {
     setInviteRole(nextRole);
@@ -421,15 +500,16 @@ export const UserManagementPage: React.FC = () => {
           </div>
 
           {/* Segmented Tabs */}
-          <div className="inline-flex p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60">
+          <div className="inline-flex flex-wrap p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60">
             {[
-              { id: 'users', label: 'Users & Access', icon: <Users className="w-3.5 h-3.5" /> },
+              { id: 'users', label: 'Users & Access', icon: <Users className="w-3.5 h-3.5" />, badge: users.length },
               { id: 'matrix', label: 'RBAC Permission Matrix', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+              { id: 'audit', label: 'Audit Logs', icon: <Activity className="w-3.5 h-3.5" />, badge: auditEvents.length },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setActiveTab(t.id as any)}
+                onClick={() => setActiveTab(t.id as 'users' | 'matrix' | 'audit')}
                 className={`px-4 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-2 transition-all cursor-pointer ${
                   activeTab === t.id
                     ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
@@ -438,6 +518,17 @@ export const UserManagementPage: React.FC = () => {
               >
                 {t.icon}
                 <span>{t.label}</span>
+                {typeof t.badge === 'number' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
+                      activeTab === t.id
+                        ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                        : 'bg-zinc-200/70 dark:bg-zinc-700/70 text-zinc-600 dark:text-zinc-300'
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -792,45 +883,6 @@ export const UserManagementPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-
-              {/* Recent IAM Audit Stream */}
-              <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-indigo-500" />
-                    <h3 className="text-xs font-semibold text-zinc-950 dark:text-white">
-                      Identity &amp; Access Audit Trail
-                    </h3>
-                  </div>
-                  <span className="text-[11px] font-mono text-zinc-400">
-                    {auditEvents.length} recent events
-                  </span>
-                </div>
-
-                {auditEvents.length === 0 ? (
-                  <p className="text-xs text-zinc-400 py-4 text-center">
-                    User provisioning, role updates, credential resets, and removals will appear here.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80 max-h-56 overflow-y-auto">
-                    {auditEvents.slice(0, 15).map((ev) => (
-                      <div key={ev.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              ev.severity === 'WARN' || ev.severity === 'CRITICAL' ? 'bg-amber-500' : 'bg-emerald-500'
-                            }`}
-                          />
-                          <span className="text-zinc-400 shrink-0">[{ev.timestamp}]</span>
-                          <span className="font-semibold text-zinc-900 dark:text-zinc-100">{ev.action}</span>
-                          <span className="text-zinc-500 truncate">{ev.target}</span>
-                        </div>
-                        <span className="text-zinc-400 shrink-0">by {ev.actor}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
             </>
           )}
 
@@ -881,6 +933,258 @@ export const UserManagementPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {activeTab === 'audit' && (
+            <div className="space-y-4">
+              {/* Audit Filter Toolbar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative w-72 sm:w-80">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={auditQuery}
+                      onChange={(e) => setAuditQuery(e.target.value)}
+                      placeholder="Search actor, target email, action, ID..."
+                      className="w-full h-9 pl-9 pr-4 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <select
+                      value={auditActionFilter}
+                      onChange={(e) => setAuditActionFilter(e.target.value)}
+                      aria-label="Filter by audit action"
+                      className="h-9 pl-3.5 pr-9 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 outline-none appearance-none cursor-pointer"
+                    >
+                      <option value="ALL">All Events ({auditEvents.length})</option>
+                      {auditActions.map((act) => (
+                        <option key={act} value={act}>
+                          {act.replace(/_/g, ' ')}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="inline-flex p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
+                    {(['ALL', 'INFO', 'WARN', 'CRITICAL'] as const).map((sev) => (
+                      <button
+                        key={sev}
+                        type="button"
+                        onClick={() => setAuditSeverityFilter(sev)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                          auditSeverityFilter === sev
+                            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {sev === 'ALL' ? 'All Severities' : sev}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={filteredAuditEvents.length === 0}
+                    onClick={handleExportAuditCsv}
+                    className="h-9 px-3.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Enterprise IAM Audit Table */}
+              <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 overflow-x-auto">
+                <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                      <Activity className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                        Identity &amp; Access Audit Trail
+                      </h3>
+                      <p className="text-[11px] text-zinc-400">
+                        Immutable compliance stream of user provisioning, role &amp; permission changes, password rotations, and suspensions.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-mono text-zinc-400 shrink-0">
+                    Showing {filteredAuditEvents.length} of {auditEvents.length} events
+                  </span>
+                </div>
+
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-50/80 dark:bg-zinc-950/50 text-zinc-500 text-[10px] font-semibold uppercase tracking-wider border-b border-zinc-100 dark:border-zinc-800">
+                    <tr>
+                      <th className="px-5 py-3">Timestamp (UTC)</th>
+                      <th className="px-4 py-3">Event &amp; Severity</th>
+                      <th className="px-4 py-3">Target Identity</th>
+                      <th className="px-4 py-3">Performed By</th>
+                      <th className="px-4 py-3">Outcome</th>
+                      <th className="px-5 py-3 text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                    {loading && auditEvents.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-12 text-center text-zinc-400">
+                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-500" />
+                          Loading audit trail...
+                        </td>
+                      </tr>
+                    ) : filteredAuditEvents.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-12 text-center text-zinc-400">
+                          {auditEvents.length === 0
+                            ? 'No IAM audit events recorded yet. Invites, logins, password rotations, and permission edits will appear here.'
+                            : 'No audit events match your current filters.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAuditEvents.map((ev) => {
+                        const isExpanded = expandedAuditId === ev.id;
+                        const meta = (ev.metadata || {}) as Record<string, unknown>;
+                        const metaRole = typeof meta.role === 'string' ? meta.role : typeof meta.nextRole === 'string' ? meta.nextRole : '';
+                        const metaPos = typeof meta.position === 'string' ? meta.position : '';
+                        const emailSentFlag = typeof meta.emailSent === 'boolean' ? meta.emailSent : null;
+
+                        return (
+                          <React.Fragment key={ev.id}>
+                            <tr className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30 transition-colors">
+                              <td className="px-5 py-3.5 whitespace-nowrap">
+                                <p className="font-mono text-[11px] font-medium text-zinc-900 dark:text-zinc-100">
+                                  {ev.timestamp || '—'}
+                                </p>
+                                <p className="font-mono text-[10px] text-zinc-400 truncate max-w-[160px]">{ev.id}</p>
+                              </td>
+
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold ring-1 ring-inset ${
+                                      AUDIT_ACTION_BADGE[ev.action] ||
+                                      'bg-zinc-100 text-zinc-700 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'
+                                    }`}
+                                  >
+                                    {ev.action.replace(/_/g, ' ')}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold ${
+                                      ev.severity === 'CRITICAL'
+                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                        : ev.severity === 'WARN'
+                                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                                    }`}
+                                  >
+                                    {ev.severity}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td className="px-4 py-3.5">
+                                <p className="font-mono text-[11px] font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {ev.target || '—'}
+                                </p>
+                                {(metaRole || metaPos || emailSentFlag !== null) && (
+                                  <p className="text-[10px] text-zinc-400 mt-0.5">
+                                    {[
+                                      metaRole ? metaRole.replace('_', ' ') : '',
+                                      metaPos,
+                                      emailSentFlag === true
+                                        ? 'Credentials Emailed'
+                                        : emailSentFlag === false
+                                        ? 'Email Not Sent'
+                                        : '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </p>
+                                )}
+                              </td>
+
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <p className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                                  {ev.actor || 'system@questo.app'}
+                                </p>
+                                {typeof meta.actorRole === 'string' && meta.actorRole && (
+                                  <p className="text-[10px] text-zinc-400">{meta.actorRole.replace('_', ' ')}</p>
+                                )}
+                              </td>
+
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                    ev.outcome === 'BLOCKED'
+                                      ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                                      : ev.outcome === 'FLAGGED'
+                                      ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      ev.outcome === 'BLOCKED'
+                                        ? 'bg-rose-500'
+                                        : ev.outcome === 'FLAGGED'
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-500'
+                                    }`}
+                                  />
+                                  {ev.outcome || 'SUCCESS'}
+                                </span>
+                              </td>
+
+                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedAuditId(isExpanded ? null : ev.id)}
+                                  className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-[11px] font-medium cursor-pointer"
+                                >
+                                  {isExpanded ? 'Hide' : 'Inspect'}
+                                </button>
+                              </td>
+                            </tr>
+
+                            {isExpanded && (
+                              <tr className="bg-zinc-50/80 dark:bg-zinc-950/60">
+                                <td colSpan={6} className="px-5 py-3.5">
+                                  <div className="rounded-xl bg-zinc-950 text-zinc-100 p-3.5 font-mono text-[11px] overflow-x-auto border border-zinc-800">
+                                    <pre className="whitespace-pre-wrap break-all">
+                                      {JSON.stringify(
+                                        {
+                                          id: ev.id,
+                                          timestamp: ev.timestamp,
+                                          category: ev.category,
+                                          severity: ev.severity,
+                                          action: ev.action,
+                                          actor: ev.actor,
+                                          target: ev.target,
+                                          origin: ev.region,
+                                          metadata: ev.metadata || {},
+                                        },
+                                        null,
+                                        2
+                                      )}
+                                    </pre>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

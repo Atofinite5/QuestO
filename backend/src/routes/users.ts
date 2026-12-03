@@ -359,7 +359,7 @@ usersRouter.get('/users', async (req: Request, res: Response) => {
   const [users, teamMembers, securityEvents] = await Promise.all([
     DataService.getWorkspaceUsers(orgId || undefined),
     DataService.getTeam(orgId || undefined),
-    DataService.getSecurityEvents(120),
+    DataService.getSecurityEvents(250),
   ]);
 
   // Include legacy team_members who don't yet have a workspace_users row
@@ -386,15 +386,44 @@ usersRouter.get('/users', async (req: Request, res: Response) => {
     });
   }
 
+  const IAM_AUDIT_ACTIONS = new Set([
+    'USER_INVITED',
+    'CREDENTIALS_RESET',
+    'PERMISSIONS_UPDATED',
+    'USER_SUSPENDED',
+    'USER_REACTIVATED',
+    'USER_REMOVED',
+    'PASSWORD_ROTATED',
+    'USER_LOGIN',
+  ]);
+
   const scopedAudit = securityEvents
     .filter(
       (ev) =>
-        ['USER_INVITED', 'CREDENTIALS_RESET', 'PERMISSIONS_UPDATED', 'USER_SUSPENDED', 'USER_REACTIVATED', 'USER_REMOVED', 'PASSWORD_ROTATED', 'USER_LOGIN'].includes(
-          ev.action
-        ) &&
+        (IAM_AUDIT_ACTIONS.has(ev.action) || ev.route === '/app/users') &&
         (!orgId || ev.companyId === orgId || !ev.companyId)
     )
-    .slice(0, 40);
+    .slice(0, 200)
+    .map((ev) => ({
+      id: ev.id,
+      timestamp: ev.createdAt,
+      actor: ev.actorEmail || ev.actorName || 'system@questo.app',
+      category: ev.category,
+      severity: ev.severity,
+      action: ev.action,
+      target: String(ev.metadata?.targetEmail || ev.actorEmail || ev.route || orgId || 'workspace'),
+      region: ev.ipAddress || ev.companyId || 'server',
+      outcome: ev.severity === 'CRITICAL' ? 'BLOCKED' : ev.severity === 'WARN' ? 'FLAGGED' : 'SUCCESS',
+      metadata: {
+        actorRole: ev.actorRole,
+        actorName: ev.actorName,
+        companyId: ev.companyId,
+        route: ev.route,
+        method: ev.method,
+        ipAddress: ev.ipAddress,
+        ...(ev.metadata || {}),
+      },
+    }));
 
   return res.json({
     status: 'success',

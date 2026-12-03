@@ -79,9 +79,16 @@ export type ApplicantStage =
   | 'Application Reviewed'
   | 'Under Review'
   | 'Offer Extended'
+  | 'Rejected'
   | 'Archived';
 
-export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected';
+
+export interface CandidateLink {
+  url: string;
+  label: string;
+  description: string;
+}
 
 export interface ApplicantItem {
   appId: string;
@@ -90,6 +97,8 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
@@ -216,6 +225,8 @@ export interface ParsedResumeResult {
   phone: string;
   location: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   role: string;
   experienceYears: string;
   skills: string[];
@@ -228,6 +239,16 @@ export interface StandupTriageResult {
   draftedDirective: string;
   severity: 'P0' | 'P1' | 'Low';
   suggestedAction: string;
+}
+
+export interface StandupSynthesisResult {
+  provider?: string;
+  tasksCompleted: string;
+  tomorrowPlan: string;
+  blockers: string;
+  isHardBlocker: boolean;
+  sentiment: 'High Velocity' | 'On Track' | 'Blocked' | 'Overloaded';
+  sources: string[];
 }
 
 export interface CompetencyScore {
@@ -819,6 +840,8 @@ export class ApiService {
       role: app.role || 'Software Engineering Intern',
       skills: app.skills || '',
       resumeUrl: app.resumeUrl || '',
+      githubUrl: app.githubUrl || '',
+      otherLinks: Array.isArray(app.otherLinks) ? app.otherLinks : [],
       decision: app.decision || 'Application Received',
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -1886,6 +1909,25 @@ export class ApiService {
     );
     if (remote?.status === 'success') return remote;
     return { status: 'offline', count: 0, tasksCompletedDraft: '', pullRequests: [] };
+  }
+
+  public static async synthesizeStandupDraft(payload: {
+    noteText?: string;
+    githubSummary?: string;
+    authorName?: string;
+    authorEmail?: string;
+  }): Promise<StandupSynthesisResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/standup/synthesize`, {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Agent standup synthesis failed (HTTP ${res.status})`);
+    }
+    return data as StandupSynthesisResult;
   }
 
   public static async startCandidateTrial(

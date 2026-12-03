@@ -17,9 +17,11 @@ import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingPro
 import {
   getMailProviderName,
   getMailSenderAddress,
+  isHostingerMailConfigured,
   isMailConfigured,
   isSmtpConfigured,
   renderQuestOEmailTemplate,
+  resolveHostingerMailbox,
   sendEmail,
   verifySmtpConnection,
 } from './services/mailService.js';
@@ -414,12 +416,11 @@ const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string
   { name: 'Vikram Singhania', email: 'admin@questo.app', role: 'SUPER_ADMIN' },
 ];
 
-/**
- * Directory of people visible within a scope. `scopeId` is the tenant org id / workspace id
- * (they are the same identifier for workspace-created tenants); undefined = platform-wide.
- */
-async function getWorkspaceDirectory(scopeId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
-  const team = await DataService.getTeam(scopeId);
+async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
+  const [team, workspaceUsers] = await Promise.all([
+    DataService.getTeam(orgId),
+    DataService.getWorkspaceUsers(orgId),
+  ]);
   const byEmail = new Map<string, { name: string; email: string; role: string }>();
 
   for (const dev of DEV_WORKSPACE_DIRECTORY) {
@@ -442,6 +443,16 @@ async function getWorkspaceDirectory(scopeId?: string): Promise<Array<{ name: st
         role: String(member.role || 'DEVELOPER').toUpperCase(),
       });
     }
+  }
+  for (const u of workspaceUsers) {
+    if (u.status === 'Suspended') continue;
+    const email = String(u.email || '').trim();
+    if (!email) continue;
+    byEmail.set(email.toLowerCase(), {
+      name: u.name || email.split('@')[0],
+      email,
+      role: String(u.role || 'ENGINEER').toUpperCase(),
+    });
   }
   return Array.from(byEmail.values());
 }
@@ -979,6 +990,17 @@ app.post('/api/applicants', async (req, res) => {
   const initialDecision = VALID_APPLICANT_DECISIONS.includes(appItem.decision)
     ? appItem.decision
     : ('Application Received' as const);
+  const rawLinks = Array.isArray(appItem.otherLinks)
+    ? appItem.otherLinks
+        .filter((l: any) => l && typeof l.url === 'string' && l.url.trim())
+        .slice(0, 12)
+        .map((l: any) => ({
+          url: String(l.url).trim().slice(0, 500),
+          label: String(l.label || 'Link').trim().slice(0, 60),
+          description: String(l.description || 'External candidate resource').trim().slice(0, 220),
+        }))
+    : [];
+
   const newApp = {
     appId: appItem.appId ? String(appItem.appId).trim() : `APP-${randomIdSuffix(3)}`,
     orgId: orgId || '',
@@ -987,6 +1009,8 @@ app.post('/api/applicants', async (req, res) => {
     role: String(appItem.role || 'Software Engineering Intern').trim(),
     skills: String(appItem.skills || '').trim(),
     resumeUrl: String(appItem.resumeUrl || '').trim(),
+    githubUrl: String(appItem.githubUrl || '').trim(),
+    otherLinks: rawLinks,
     decision: initialDecision,
     feedback: String(appItem.feedback || '').trim(),
     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -1573,6 +1597,20 @@ app.post('/api/mail/test', async (req, res) => {
         to: result.to,
         messageId: result.messageId,
         reason: result.error,
+      },
+    });
+  }
+
+  if (!isSmtpConfigured() && isHostingerMailConfigured()) {
+    const mb = await resolveHostingerMailbox();
+    return res.status(mb ? 200 : 503).json({
+      status: mb ? 'success' : 'unconfigured',
+      mail: {
+        verified: Boolean(mb),
+        provider: 'hostinger',
+        host: 'api.mail.hostinger.com',
+        from: mb?.address || getMailSenderAddress(),
+        reason: mb ? undefined : 'Could not verify Hostinger Mail mailbox.',
       },
     });
   }

@@ -361,13 +361,22 @@ export async function sendHostingerEmail(params: {
       signal: AbortSignal.timeout(10000),
     });
 
-    const data = (await res.json().catch(() => ({}))) as { data?: { messageId?: string; id?: string }; message?: string };
+    const rawBody = await res.text().catch(() => '');
+    let data: { data?: { messageId?: string; id?: string }; message?: string } = {};
+    if (rawBody.trim()) {
+      try {
+        const parsed = JSON.parse(rawBody);
+        if (parsed && typeof parsed === 'object') data = parsed;
+      } catch {
+        data = {};
+      }
+    }
     if (!res.ok) {
       return {
         sent: false,
         from: mailbox.address,
         to: recipients,
-        error: data.message || `Hostinger send failed (HTTP ${res.status})`,
+        error: data?.message || `Hostinger send failed (HTTP ${res.status})`,
       };
     }
 
@@ -376,7 +385,7 @@ export async function sendHostingerEmail(params: {
       provider: 'hostinger',
       from: mailbox.address,
       to: recipients,
-      messageId: data.data?.messageId || data.data?.id || `hostinger-${Date.now()}`,
+      messageId: data?.data?.messageId || data?.data?.id || res.headers.get('x-correlation-id') || `hostinger-${Date.now()}`,
     };
   } catch (err) {
     return {
@@ -429,6 +438,49 @@ function safeCtaUrl(raw: string): string {
   return `${env.frontendUrl}/login`;
 }
 
+function renderUnblockedGridEmailHeader(badge: string): string {
+  const tileBase = 'width:8px;height:8px;line-height:8px;font-size:1px;';
+  return `<table width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="left" valign="middle">
+        <table cellpadding="0" cellspacing="0" border="0" style="display:inline-table;vertical-align:middle;">
+          <tr>
+            <td style="vertical-align:middle;">
+              <table cellpadding="0" cellspacing="0" border="0" role="img" aria-label="questo logo">
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:5px 2px 2px 2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px 5px 2px 2px;">&nbsp;</div></td>
+                </tr>
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                </tr>
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px 2px 2px 5px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;">
+                    <div style="width:8px;height:8px;background:#e0e7ff;border-radius:2px 2px 4px 2px;">
+                      <div style="${tileBase}background:#4f46e5;border-radius:2px 2px 5px 2px;margin:2px -2px -2px 2px;transform:rotate(10deg);">&nbsp;</div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+            <td style="padding-left:10px;vertical-align:middle;">
+              <span style="font-size:21px;font-weight:800;letter-spacing:-0.04em;line-height:1;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">questo</span>
+            </td>
+          </tr>
+        </table>
+      </td>
+      <td align="right" valign="middle">
+        <span style="display:inline-block;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;">${escapeHtml(badge)}</span>
+      </td>
+    </tr>
+  </table>`;
+}
+
 function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLabel: string, ctaUrl: string): string {
   const cleanUrl = safeCtaUrl(ctaUrl);
   return `<!doctype html>
@@ -439,9 +491,8 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
         <td align="center">
           <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:20px;border:1px solid #e4e4e7;overflow:hidden;">
             <tr>
-              <td style="padding:28px 32px 20px;border-bottom:1px solid #f4f4f5;">
-                <span style="display:inline-block;font-size:20px;font-weight:900;letter-spacing:-0.03em;color:#09090b;">Quest<span style="color:#4f46e5;">O</span></span>
-                <span style="float:right;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;">${escapeHtml(badge)}</span>
+              <td style="padding:26px 32px 20px;border-bottom:1px solid #f4f4f5;">
+                ${renderUnblockedGridEmailHeader(badge)}
               </td>
             </tr>
             <tr>
@@ -459,7 +510,7 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
             </tr>
             <tr>
               <td style="padding:16px 32px;background:#fafafa;border-top:1px solid #f4f4f5;font-size:11px;color:#71717a;">
-                Sent via QuestO · Reply directly to ${escapeHtml(getMailSenderAddress())}
+                Sent via questo · Reply directly to ${escapeHtml(getMailSenderAddress())}
               </td>
             </tr>
           </table>
