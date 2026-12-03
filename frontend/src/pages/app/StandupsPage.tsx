@@ -11,11 +11,11 @@ import {
   FileText, Sparkles, Copy, Check,
   AlertTriangle, ShieldCheck, Zap, RefreshCw,
   TrendingUp, BellRing, Mic, Square, Upload, X,
-  Activity, Bot, RotateCcw, GitPullRequest, Loader2
+  Activity, RotateCcw, GitPullRequest, Loader2, ExternalLink, Plus
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
-import { ApiService, GitHubDeveloperStatus, InternEodItem, WorkVerificationReport } from '../../services/api';
+import { ApiService, GitHubDeveloperStatus, GitHubPrItem, InternEodItem, WorkVerificationReport } from '../../services/api';
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { TaskItem, TeamMember } from '../../types';
 import { StandupsSkeleton } from '../../components/ui/Loading';
@@ -296,8 +296,8 @@ export const StandupsPage: React.FC = () => {
   const [isAutoFilled, setIsAutoFilled] = useState(false);
   const [agentPrompt, setAgentPrompt] = useState('');
   const [isSynthesizing, setIsSynthesizing] = useState(false);
-  const [agentMeta, setAgentMeta] = useState<{ provider?: string; sources: string[] } | null>(null);
   const [composerError, setComposerError] = useState<string | null>(null);
+  const [trackedPrs, setTrackedPrs] = useState<GitHubPrItem[]>([]);
   const [preAutoFill, setPreAutoFill] = useState<{
     tasks: string;
     tomorrow: string;
@@ -351,14 +351,16 @@ export const StandupsPage: React.FC = () => {
 
   const loadData = async () => {
     setIsLoading(true);
-    const [eods, t, tm, verifications, ghStatus] = await Promise.all([
+    const [eods, t, tm, verifications, ghStatus, ghMetrics] = await Promise.all([
       ApiService.getRecentEods(),
       ApiService.getTasks(),
       ApiService.getTeam(),
       ApiService.getWorkVerifications(),
       ApiService.getGitHubDeveloperStatus(user?.email),
+      ApiService.getGitHubMetrics().catch(() => null),
     ]);
     setGithubStatus(ghStatus);
+    setTrackedPrs(Array.isArray(ghMetrics?.pullRequests) ? ghMetrics.pullRequests : []);
     const standupVerifications: Record<string, WorkVerificationReport> = {};
     for (const [k, v] of Object.entries(verifications || {})) {
       if (k.startsWith('standup:')) {
@@ -423,7 +425,6 @@ export const StandupsPage: React.FC = () => {
         isHardBlocker: Boolean(result.isHardBlocker),
         sentiment: result.sentiment || (result.isHardBlocker ? 'Blocked' : 'High Velocity'),
       }));
-      setAgentMeta({ provider: result.provider, sources: result.sources || [] });
       setIsAutoFilled(true);
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Unable to synthesize standup draft.');
@@ -518,12 +519,23 @@ export const StandupsPage: React.FC = () => {
         sentiment: preAutoFill?.sentiment ?? 'High Velocity',
       }));
       setPreAutoFill(null);
-      setAgentMeta(null);
       setIsAutoFilled(false);
       return;
     }
 
     await runAgentSynthesis();
+  };
+
+  const applyTrackedSuggestion = (line: string, target: 'tasks' | 'tomorrow') => {
+    setComposerError(null);
+    setForm((f) => {
+      const existing = f[target].trim();
+      if (existing.includes(line.trim())) return f;
+      return {
+        ...f,
+        [target]: existing ? `${existing}\n${line}` : line,
+      };
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -577,7 +589,6 @@ export const StandupsPage: React.FC = () => {
         isHardBlocker: false,
       }));
       setAgentPrompt('');
-      setAgentMeta(null);
       setComposerError(null);
       setIsAutoFilled(false);
       setPreAutoFill(null);
@@ -1066,45 +1077,34 @@ export const StandupsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Right 5 Columns: Agent-Driven EOD Standup Copilot */}
+            {/* Right 5 Columns: Daily EOD Standup & GitHub PR Work Tracker */}
             <div className="lg:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4 lg:sticky lg:top-6">
-              {/* Copilot Header & Telemetry Sources */}
-              <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-zinc-100 dark:border-zinc-800">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0 shadow-xs">
-                    <Bot className="w-4 h-4 text-indigo-400 dark:text-indigo-600" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-[14px] font-semibold tracking-tight text-zinc-950 dark:text-white">
-                        EOD Standup Copilot
-                      </h2>
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold ${
-                          isSynthesizing || isTranscribingAudio
-                            ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                            : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isSynthesizing || isTranscribingAudio
-                              ? 'bg-indigo-500 animate-ping'
-                              : 'bg-emerald-500'
-                          }`}
-                        />
-                        {isTranscribingAudio
-                          ? 'Listening'
-                          : isSynthesizing
-                          ? 'Drafting'
-                          : 'Agent Ready'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">
-                      Autonomously compiles standups from GitHub PRs, Quests &amp; voice notes.
-                    </p>
-                  </div>
+              {/* Header & Live Tracker Sources */}
+              <div className="pb-3.5 border-b border-zinc-100 dark:border-zinc-800">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Daily EOD Standup
+                  </h2>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold ${
+                      isSynthesizing || isTranscribingAudio
+                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isSynthesizing || isTranscribingAudio
+                          ? 'bg-indigo-500 animate-ping'
+                          : 'bg-emerald-500'
+                      }`}
+                    />
+                    {isTranscribingAudio ? 'Listening' : isSynthesizing ? 'Drafting' : 'PR Tracker Live'}
+                  </span>
                 </div>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Trace GitHub PRs, branch commits &amp; sprint quests straight into your daily EOD update.
+                </p>
               </div>
 
               {/* Connected Telemetry Pills */}
@@ -1131,17 +1131,17 @@ export const StandupsPage: React.FC = () => {
                 )}
 
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium">
-                  <Zap className="w-2.5 h-2.5 text-amber-500" />
-                  <span>{tasks.length} Quests Linked</span>
+                  <GitPullRequest className="w-2.5 h-2.5 text-indigo-500" />
+                  <span>{trackedPrs.length} Tracked PRs</span>
                 </span>
 
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium">
-                  <ShieldCheck className="w-2.5 h-2.5 text-indigo-500" />
-                  <span>Sentinel Verify</span>
+                  <Zap className="w-2.5 h-2.5 text-amber-500" />
+                  <span>{tasks.length} Quests</span>
                 </span>
               </div>
 
-              {/* Agent Capture Bar (Prompt / Voice / Telemetry Auto-Draft) */}
+              {/* Quick Input & Voice / PR Auto-Draft Bar */}
               <div className="rounded-2xl bg-zinc-50/90 dark:bg-zinc-950/75 border border-zinc-200/80 dark:border-zinc-800 p-3 space-y-2.5">
                 <input
                   ref={audioInputRef}
@@ -1154,7 +1154,7 @@ export const StandupsPage: React.FC = () => {
                   rows={2}
                   value={agentPrompt}
                   onChange={(e) => setAgentPrompt(e.target.value)}
-                  placeholder="Optional: type 1 quick line or record voice (or click Draft with Agent to sync PRs & Quests automatically)..."
+                  placeholder="Optional: drop a quick note or record voice, or auto-draft from tracked PRs & tasks..."
                   className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none resize-none leading-relaxed"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/80">
@@ -1208,26 +1208,176 @@ export const StandupsPage: React.FC = () => {
                       ) : (
                         <Sparkles className="w-3 h-3" />
                       )}
-                      <span>{isSynthesizing ? 'Synthesizing...' : isAutoFilled ? 'Re-Sync Agent' : 'Draft with Agent'}</span>
+                      <span>{isSynthesizing ? 'Syncing...' : isAutoFilled ? 'Re-Sync PRs & Tasks' : 'Auto-Draft from Tracker'}</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-              {agentMeta && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-500/25 text-[10.5px] text-indigo-800 dark:text-indigo-200">
-                  <span className="font-medium flex items-center gap-1.5">
-                    <Sparkles className="w-3 h-3 text-indigo-500 shrink-0" />
-                    Agent compiled from:{' '}
-                    <strong>{agentMeta.sources.length ? agentMeta.sources.join(' · ') : 'Telemetry'}</strong>
-                  </span>
-                  {agentMeta.provider && (
-                    <span className="font-mono text-[9.5px] uppercase px-1.5 py-0.5 rounded bg-white/80 dark:bg-zinc-900/80 text-indigo-600 dark:text-indigo-300">
-                      {agentMeta.provider}
-                    </span>
-                  )}
-                </div>
-              )}
+              {/* Live GitHub PR & Work Tracker Suggestions */}
+              {(() => {
+                const loginLower = (githubStatus?.githubLogin || '').toLowerCase();
+                const userEmailLower = (user?.email || '').toLowerCase();
+                const userFirst = (user?.name || '').split(' ')[0]?.toLowerCase() || '';
+
+                const myTasks = tasks.filter(
+                  (t) =>
+                    (userEmailLower && (t.assigneeEmail || '').toLowerCase() === userEmailLower) ||
+                    (userFirst && (t.assignee || '').toLowerCase().includes(userFirst))
+                );
+                const scopedTasks = (myTasks.length > 0 ? myTasks : tasks).slice(0, 4);
+
+                const matchedPrs = trackedPrs.filter(
+                  (pr) =>
+                    (loginLower && pr.authorLogin.toLowerCase() === loginLower) ||
+                    (userFirst && pr.authorLogin.toLowerCase().includes(userFirst)) ||
+                    scopedTasks.some((t) => pr.linkedTaskId && t.taskId === pr.linkedTaskId)
+                );
+                const visiblePrs = (matchedPrs.length > 0 ? matchedPrs : trackedPrs).slice(0, 4);
+
+                if (visiblePrs.length === 0 && scopedTasks.length === 0) return null;
+
+                return (
+                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/50 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                        <GitPullRequest className="w-3 h-3 text-indigo-500" />
+                        <span>Tracked PR &amp; Work Suggestions</span>
+                      </span>
+                      <span className="text-[10px] text-zinc-400">
+                        Click to add
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                      {visiblePrs.map((pr) => {
+                        const prLine = `• ${pr.state === 'merged' ? 'Merged' : `[${pr.state}]`} PR #${pr.prNumber}: ${pr.title}${pr.linkedTaskId ? ` (${pr.linkedTaskId})` : ''}`;
+                        const targetBucket: 'tasks' | 'tomorrow' =
+                          pr.state === 'merged' || pr.state === 'approved' ? 'tasks' : 'tasks';
+                        return (
+                          <div
+                            key={pr.id}
+                            className="p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/75 dark:border-zinc-800 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase ${
+                                    pr.state === 'merged'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : pr.state === 'in_review' || pr.state === 'approved'
+                                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                  }`}
+                                >
+                                  PR #{pr.prNumber} · {pr.state}
+                                </span>
+                                {pr.linkedTaskId && (
+                                  <span className="font-mono text-[9.5px] text-zinc-400">{pr.linkedTaskId}</span>
+                                )}
+                              </div>
+                              <p className="font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+                                {pr.title}
+                              </p>
+                              <p className="text-[10px] font-mono text-zinc-400 truncate">
+                                {pr.repo} · {pr.branch}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {pr.url && (
+                                <a
+                                  href={pr.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open PR on GitHub"
+                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => applyTrackedSuggestion(prLine, targetBucket)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/20 text-zinc-700 hover:text-indigo-700 dark:text-zinc-200 text-[10px] font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                <span>Shipped</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {scopedTasks.map((task) => {
+                        const linkedPr = trackedPrs.find(
+                          (p) =>
+                            (p.linkedTaskId && p.linkedTaskId === task.taskId) ||
+                            (task.repo && p.repo.toLowerCase() === task.repo.toLowerCase())
+                        );
+                        const prTag = linkedPr ? ` [PR #${linkedPr.prNumber}]` : task.repo ? ` [${task.repo}]` : '';
+                        const line = `• ${task.title} (${task.taskId})${prTag}`;
+                        const isDone = task.status === 'Done' || task.status === 'In Review';
+                        const externalHref =
+                          linkedPr?.url || (task.repo && /^[\w.-]+\/[\w.-]+$/.test(task.repo) ? `https://github.com/${task.repo}` : '');
+                        return (
+                          <div
+                            key={task.taskId}
+                            className="p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/75 dark:border-zinc-800 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[9.5px] font-semibold text-indigo-600 dark:text-indigo-400">
+                                  {task.taskId}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                    task.status === 'Done'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : task.status === 'In Review'
+                                      ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {task.status}
+                                </span>
+                                {linkedPr && (
+                                  <span className="font-mono text-[9.5px] text-zinc-400">
+                                    PR #{linkedPr.prNumber} ({linkedPr.state})
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+                                {task.title}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {externalHref && (
+                                <a
+                                  href={externalHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={linkedPr ? 'Open linked PR on GitHub' : 'Open task repository on GitHub'}
+                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => applyTrackedSuggestion(line, isDone ? 'tasks' : 'tomorrow')}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-zinc-100 hover:bg-indigo-50 dark:bg-zinc-800 dark:hover:bg-indigo-500/20 text-zinc-700 hover:text-indigo-700 dark:text-zinc-200 text-[10px] font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                <span>{isDone ? 'Shipped' : 'Focus'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {(audioError || composerError) && (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
@@ -1242,7 +1392,7 @@ export const StandupsPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Structured Editable Agent Output Cards */}
+              {/* Structured Editable Standup Cards */}
               <form noValidate onSubmit={handleSubmit} className="space-y-3">
                 <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 p-3 space-y-1.5 focus-within:border-indigo-400 transition-colors">
                   <div className="flex items-center justify-between">
@@ -1251,7 +1401,7 @@ export const StandupsPage: React.FC = () => {
                     </label>
                     {isAutoFilled && form.tasks && (
                       <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-                        Agent Draft
+                        Tracked Draft
                       </span>
                     )}
                   </div>
@@ -1262,7 +1412,7 @@ export const StandupsPage: React.FC = () => {
                       if (composerError) setComposerError(null);
                       setForm(f => ({ ...f, tasks: e.target.value }));
                     }}
-                    placeholder="Agent will list merged PRs & closed quests here, or type directly..."
+                    placeholder="Merged PRs, branches & closed quests appear here..."
                     className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 leading-relaxed outline-none placeholder:text-zinc-400 resize-none"
                   />
                 </div>
@@ -1282,7 +1432,7 @@ export const StandupsPage: React.FC = () => {
                     rows={2}
                     value={form.tomorrow}
                     onChange={e => setForm(f => ({ ...f, tomorrow: e.target.value }))}
-                    placeholder="Top priorities inferred from active sprint queue..."
+                    placeholder="Top priorities & upcoming PRs..."
                     className="w-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 leading-relaxed outline-none placeholder:text-zinc-400 resize-none"
                   />
                 </div>
@@ -1320,7 +1470,7 @@ export const StandupsPage: React.FC = () => {
                   />
                 </div>
 
-                {/* Agent-Inferred Velocity Pulse */}
+                {/* Auto-Inferred Velocity Pulse */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -1328,7 +1478,7 @@ export const StandupsPage: React.FC = () => {
                     </label>
                     {isAutoFilled && (
                       <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium">
-                        Inferred by Copilot
+                        Auto-inferred
                       </span>
                     )}
                   </div>
