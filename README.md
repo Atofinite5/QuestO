@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/public/logo.svg" alt="QuestO logo" width="84" />
+<img src="frontend/public/logo-white.svg" alt="QuestO logo" width="84" />
 
 # QuestO
 
