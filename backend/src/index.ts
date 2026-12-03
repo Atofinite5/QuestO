@@ -415,7 +415,10 @@ const DEV_WORKSPACE_DIRECTORY: Array<{ name: string; email: string; role: string
 ];
 
 async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: string; email: string; role: string }>> {
-  const team = await DataService.getTeam(orgId);
+  const [team, workspaceUsers] = await Promise.all([
+    DataService.getTeam(orgId),
+    DataService.getWorkspaceUsers(orgId),
+  ]);
   const byEmail = new Map<string, { name: string; email: string; role: string }>();
 
   for (const dev of DEV_WORKSPACE_DIRECTORY) {
@@ -428,6 +431,16 @@ async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: stri
       name: member.name || email.split('@')[0],
       email,
       role: String(member.role || 'ENGINEER').toUpperCase(),
+    });
+  }
+  for (const u of workspaceUsers) {
+    if (u.status === 'Suspended') continue;
+    const email = String(u.email || '').trim();
+    if (!email) continue;
+    byEmail.set(email.toLowerCase(), {
+      name: u.name || email.split('@')[0],
+      email,
+      role: String(u.role || 'ENGINEER').toUpperCase(),
     });
   }
   return Array.from(byEmail.values());
