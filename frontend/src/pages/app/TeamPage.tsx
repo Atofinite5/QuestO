@@ -920,8 +920,7 @@ export const TeamPage: React.FC = () => {
                                     const basePerms = DEFAULT_ROLE_PERMISSIONS[member.role] || [];
                                     const accessDelta = activePerms.length - basePerms.length;
                                     const roleBadgeCls =
-                                      ROLE_BADGE_TONE[member.role] ||
-                                      'bg-zinc-100 text-zinc-700 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700';
+                                      'bg-zinc-100 text-zinc-700 ring-zinc-200/80 dark:bg-zinc-800/80 dark:text-zinc-200 dark:ring-zinc-700';
 
                                     return (
                                       <div className="flex flex-col gap-1.5">
@@ -937,10 +936,10 @@ export const TeamPage: React.FC = () => {
                                             className="group/role inline-flex items-center gap-1.5 w-fit cursor-pointer disabled:opacity-50"
                                           >
                                             <span
-                                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ring-1 ring-inset transition-all group-hover/role:ring-2 ${roleBadgeCls}`}
+                                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ring-1 ring-inset transition-all group-hover/role:bg-zinc-200/70 dark:group-hover/role:bg-zinc-700/80 ${roleBadgeCls}`}
                                             >
                                               <span>{member.role.replace(/_/g, ' ')}</span>
-                                              <span className="opacity-65 font-mono normal-case">
+                                              <span className="text-zinc-400 dark:text-zinc-400 font-mono normal-case whitespace-nowrap">
                                                 · {activePerms.length}/{PERMISSION_CATALOG.length}
                                               </span>
                                               {accessDelta !== 0 && (
@@ -954,12 +953,12 @@ export const TeamPage: React.FC = () => {
                                                   {accessDelta > 0 ? `+${accessDelta}` : accessDelta}
                                                 </span>
                                               )}
-                                              <SlidersHorizontal className="w-2.5 h-2.5 opacity-60 group-hover/role:opacity-100" />
+                                              <SlidersHorizontal className="w-2.5 h-2.5 text-zinc-400 group-hover/role:text-zinc-700 dark:group-hover/role:text-zinc-200 shrink-0" />
                                             </span>
                                           </button>
                                         ) : (
                                           <span
-                                            className={`inline-flex items-center w-fit px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ring-1 ring-inset ${roleBadgeCls}`}
+                                            className={`inline-flex items-center w-fit px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ring-1 ring-inset ${roleBadgeCls}`}
                                           >
                                             {member.role.replace(/_/g, ' ')}
                                           </span>
