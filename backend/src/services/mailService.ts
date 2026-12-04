@@ -779,16 +779,6 @@ export function renderQuestOEmailTemplate(
     const orgLabel = data.companyName || 'QuestO Workspace';
     const roleLabel = String(data.role || 'ENGINEER').replace(/_/g, ' ');
     const positionLabel = data.position || roleLabel;
-    const permList = (data.permissions || []).slice(0, 12);
-    const permsHtml = permList.length
-      ? `<div style="margin:14px 0;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#71717a;margin-bottom:6px;">Granted Access &amp; Capabilities</div><div>${permList
-          .map(
-            (p) =>
-              `<span style="display:inline-block;margin:2px 4px 2px 0;padding:3px 8px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;font-size:11px;color:#27272a;">${escapeHtml(p)}</span>`
-          )
-          .join('')}</div></div>`
-      : `<p style="font-size:12px;color:#71717a;">Assigned standard contributor access (0 elevated permissions until delegated by your Creator or Admin).</p>`;
-
     const ctaUrl = data.inviteLink || loginUrl;
     const inviteCodeBlock = data.inviteCode
       ? `<div style="margin-top:6px;"><strong>Workspace Code:</strong> <code style="background:#ffffff;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;color:#4f46e5;letter-spacing:0.06em;">${escapeHtml(data.inviteCode)}</code></div>`
@@ -817,7 +807,6 @@ export function renderQuestOEmailTemplate(
            ${inviteCodeBlock}
          </div>
        </div>
-       ${permsHtml}
        ${data.customNote ? `<p style="padding:12px 14px;border-radius:12px;background:#eef2ff;color:#312e81;">${escapeHtml(data.customNote)}</p>` : ''}
        <p style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
          <strong>Sign-In Options:</strong> Sign in directly with your Email + Temporary Password (you'll be prompted to set a new password right away), or click <strong>Continue with Google</strong> with <strong>${escapeHtml(data.email || '')}</strong>.
@@ -835,7 +824,6 @@ export function renderQuestOEmailTemplate(
       '',
       `Position: ${positionLabel}${data.department ? ` (${data.department})` : ''}`,
       `Assigned Role: ${roleLabel}`,
-      permList.length ? `Permissions: ${permList.join(', ')}` : 'Permissions: Standard contributor access (0 elevated permissions)',
       '',
       `Login Portal: ${ctaUrl}`,
       `Email: ${data.email || ''}`,
