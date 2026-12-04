@@ -108,6 +108,7 @@ export interface RoadmapMilestone {
   week: number;
   title: string;
   deliverables: string[];
+  deliverableDetails?: Array<{ title: string; detail: string }>;
   xpBounty: number;
   tasks: Array<{
     id: string;
@@ -866,8 +867,15 @@ export class ApiService {
   public static async deconstructRoadmapVision(
     workDetails: string,
     internName: string,
-    weeksCount = 4
-  ): Promise<{ ok: boolean; milestones: RoadmapMilestone[]; message?: string }> {
+    weeksCount = 4,
+    clarifications?: Array<{ question: string; answer: string }>
+  ): Promise<{
+    ok: boolean;
+    needsClarification?: boolean;
+    followUpQuestions?: string[];
+    milestones: RoadmapMilestone[];
+    message?: string;
+  }> {
     try {
       const headers = new Headers({ 'Content-Type': 'application/json' });
       const activeOrgId = this.getActiveOrgId();
@@ -878,14 +886,24 @@ export class ApiService {
       const res = await fetch(`${this.API_BASE_URL}/api/ai/roadmap/deconstruct`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ visionText: workDetails, internName, weeksCount }),
+        body: JSON.stringify({ visionText: workDetails, internName, weeksCount, clarifications }),
         signal: AbortSignal.timeout(35000),
       });
       const json = (await res.json().catch(() => ({}))) as {
         status?: string;
+        followUpQuestions?: string[];
         milestones?: RoadmapMilestone[];
         message?: string;
       };
+      if (res.ok && json.status === 'needs_clarification' && Array.isArray(json.followUpQuestions)) {
+        return {
+          ok: false,
+          needsClarification: true,
+          followUpQuestions: json.followUpQuestions,
+          milestones: [],
+          message: json.message || 'Please answer a few follow-up questions so tasks are unambiguous.',
+        };
+      }
       if (!res.ok || json.status !== 'success' || !Array.isArray(json.milestones)) {
         return {
           ok: false,

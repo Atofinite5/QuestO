@@ -73,6 +73,9 @@ export const RoadmapsPage: React.FC = () => {
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [provisionedCount, setProvisionedCount] = useState(0);
   const [generatedRoadmap, setGeneratedRoadmap] = useState<RoadmapMilestone[] | null>(null);
+  const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
+  const [clarificationAnswers, setClarificationAnswers] = useState<Record<number, string>>({});
+  const [clarificationPrompt, setClarificationPrompt] = useState<string | null>(null);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -137,22 +140,31 @@ export const RoadmapsPage: React.FC = () => {
     return totalDeliverables > 0 ? Math.round((completedDeliverables / totalDeliverables) * 100) : 0;
   };
 
-  const handleGenerate = async (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent, withClarifications = false) => {
     e.preventDefault();
     const cleaned = visionText.trim();
     const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
-    const looksInvalid =
-      cleaned.length < 20 ||
-      words.length < 5 ||
+    const looksGibberish =
+      cleaned.length < 12 ||
+      words.length < 3 ||
       words.some((w) => /[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w) || (w.length >= 10 && ((w.match(/[aeiouy]/gi) || []).length / w.length) < 0.2));
 
-    if (looksInvalid) {
-      setGoalError(
-        words.length < 5 || cleaned.length < 20
-          ? 'Goal is too brief or ambiguous. Please provide at least 5 words explaining what to build, target scope, or outcome.'
-          : 'Please enter a clear, meaningful strategic goal without random characters.'
-      );
+    if (looksGibberish) {
+      setGoalError('Please enter a clearer strategic goal (at least 12 characters and 3 meaningful words without random characters).');
+      setFollowUpQuestions([]);
+      setClarificationPrompt(null);
       setGeneratedRoadmap(null);
+      return;
+    }
+
+    const clarificationsPayload = withClarifications
+      ? followUpQuestions
+          .map((q, idx) => ({ question: q, answer: (clarificationAnswers[idx] || '').trim() }))
+          .filter((item) => item.answer.length > 0)
+      : undefined;
+
+    if (withClarifications && (!clarificationsPayload || clarificationsPayload.length === 0)) {
+      setGoalError('Please answer at least one follow-up question so we can generate concrete, unambiguous deliverables.');
       return;
     }
 
@@ -162,11 +174,23 @@ export const RoadmapsPage: React.FC = () => {
     setProvisionedCount(0);
 
     try {
-      const result = await ApiService.deconstructRoadmapVision(cleaned, internName, weeksCount);
-      if (!result.ok) {
+      const result = await ApiService.deconstructRoadmapVision(
+        cleaned,
+        internName,
+        weeksCount,
+        clarificationsPayload
+      );
+      if (result.needsClarification && result.followUpQuestions?.length) {
+        setFollowUpQuestions(result.followUpQuestions);
+        setClarificationAnswers({});
+        setClarificationPrompt(result.message || 'Please answer these follow-up questions before generating tasks.');
+        setGeneratedRoadmap(null);
+      } else if (!result.ok) {
         setGoalError(result.message || 'Unable to deconstruct goal. Please provide a clearer objective.');
         setGeneratedRoadmap(null);
       } else {
+        setFollowUpQuestions([]);
+        setClarificationPrompt(null);
         setGeneratedRoadmap(result.milestones);
       }
     } catch (err) {
@@ -658,6 +682,73 @@ export const RoadmapsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+
+            {followUpQuestions.length > 0 && (
+              <form
+                onSubmit={(e) => void handleGenerate(e, true)}
+                className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                      Follow-up Clarification Needed
+                    </h3>
+                    <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
+                      {clarificationPrompt}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpQuestions([]);
+                      setClarificationPrompt(null);
+                    }}
+                    className="p-1 text-indigo-500 hover:text-indigo-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {followUpQuestions.map((q, idx) => (
+                    <div key={idx}>
+                      <label className="block text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 mb-1">
+                        {idx + 1}. {q}
+                      </label>
+                      <input
+                        type="text"
+                        value={clarificationAnswers[idx] || ''}
+                        onChange={(e) =>
+                          setClarificationAnswers((prev) => ({ ...prev, [idx]: e.target.value }))
+                        }
+                        placeholder="Add specific scope, service, or acceptance requirement..."
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200/80 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <AppleSpinner size="sm" tone="white" />
+                        <span>Generating Detailed Plan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Generate Detailed Plan with Answers</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           {/* Generated Roadmap Review & Provisioning */}
@@ -726,13 +817,39 @@ export const RoadmapsPage: React.FC = () => {
                       {milestone.title}
                     </h4>
 
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-semibold uppercase text-zinc-400">Deliverables:</span>
-                      <ul className="list-disc pl-4 text-xs text-zinc-600 dark:text-zinc-300 space-y-1">
-                        {milestone.deliverables.map((d, i) => (
-                          <li key={i}>{d}</li>
-                        ))}
-                      </ul>
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-semibold uppercase text-zinc-400">Deliverables &amp; Implementation Specs:</span>
+                      <div className="space-y-2">
+                        {milestone.deliverables.map((d, i) => {
+                          const detail =
+                            milestone.deliverableDetails?.[i]?.detail ||
+                            milestone.tasks?.[i]?.description ||
+                            '';
+                          const taskXp = milestone.tasks?.[i]?.xp;
+                          return (
+                            <div
+                              key={i}
+                              className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 space-y-1"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
+                                  • {d}
+                                </span>
+                                {taskXp && (
+                                  <span className="text-[10px] font-mono font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                                    +{taskXp} XP
+                                  </span>
+                                )}
+                              </div>
+                              {detail && (
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed pl-3">
+                                  {detail}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 ))}
