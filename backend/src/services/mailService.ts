@@ -538,6 +538,8 @@ export function renderQuestOEmailTemplate(
     scheduledAt?: string;
     duration?: number;
     meetLink?: string;
+    calendarEventUrl?: string;
+    icsUrl?: string;
     agenda?: string[];
     organizerName?: string;
     organizerEmail?: string;
@@ -583,6 +585,27 @@ export function renderQuestOEmailTemplate(
           .join('')}</ul></div>`
       : '';
     const joinUrl = data.meetLink || `${env.frontendUrl}/app/meetings`;
+    let googleCalUrl = data.calendarEventUrl || '';
+    if (!googleCalUrl) {
+      const normalized = (data.scheduledAt || '').includes('T')
+        ? data.scheduledAt || ''
+        : (data.scheduledAt || '').replace(' ', 'T');
+      const startDt = new Date(normalized);
+      const safeStart = Number.isNaN(startDt.getTime()) ? new Date(Date.now() + 3_600_000) : startDt;
+      const safeEnd = new Date(safeStart.getTime() + (data.duration || 30) * 60_000);
+      const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+      const cal = new URL('https://calendar.google.com/calendar/render');
+      cal.searchParams.set('action', 'TEMPLATE');
+      cal.searchParams.set('text', data.meetingTitle || 'Questo Sync');
+      cal.searchParams.set('dates', `${fmt(safeStart)}/${fmt(safeEnd)}`);
+      cal.searchParams.set('location', joinUrl);
+      cal.searchParams.set('details', `Join Video Call: ${joinUrl}\n\n${(data.agenda || []).join('\n')}`);
+      googleCalUrl = cal.toString();
+    }
+    const calendarButtonsHtml = `<div style="margin:14px 0 4px;">
+      <a href="${escapeHtml(googleCalUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#4338ca;text-decoration:none;font-size:12px;font-weight:600;">Add to Google Calendar</a>
+      ${data.icsUrl ? `<a href="${escapeHtml(data.icsUrl)}" style="display:inline-block;margin:0 0 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;color:#18181b;text-decoration:none;font-size:12px;font-weight:600;">Download .ics (Apple / Outlook)</a>` : ''}
+    </div>`;
     const organizerLine = data.isExecutiveOrganizer
       ? `Leadership Invite (${escapeHtml(getMailSenderAddress())})`
       : `${escapeHtml(data.organizerName || 'Team Member')} (${escapeHtml(data.organizerEmail || '')})`;
@@ -594,12 +617,14 @@ export function renderQuestOEmailTemplate(
       `<p>You are invited to a live Questo session.</p>
        <p><strong>Organizer:</strong> ${organizerLine}${teamRow}${providerRow}<br/>
        <strong>When:</strong> ${escapeHtml(data.scheduledAt || 'Scheduled')}<br/>
-       <strong>Duration:</strong> ${data.duration || 30} minutes</p>
-       ${agendaHtml}`,
+       <strong>Duration:</strong> ${data.duration || 30} minutes<br/>
+       <strong>Joining Link:</strong> <a href="${escapeHtml(joinUrl)}" style="color:#4f46e5;">${escapeHtml(joinUrl)}</a></p>
+       ${agendaHtml}
+       ${calendarButtonsHtml}`,
       'Join Video Call',
       joinUrl
     );
-    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
+    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\nAdd to Google Calendar: ${googleCalUrl}${data.icsUrl ? `\nDownload .ics: ${data.icsUrl}` : ''}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
     return { subject, text, html };
   }
 
