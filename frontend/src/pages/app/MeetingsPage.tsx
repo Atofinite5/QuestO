@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search
+  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
-import { ApiService, GitHubPrItem, InternEodItem } from '../../services/api';
+import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeHttpUrl } from '../../lib/url';
