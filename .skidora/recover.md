@@ -27,3 +27,4 @@
 - [2026-12-03] Added Parent Org all-roles RBAC clearance switcher (`AuthContext`/`DashboardLayout`), auto-purge of stale removed `dev-*` sessions, and Tenant Admin manual member add/role-change/remove CRUD (`/api/team`, `TeamPage.tsx`).
 - [2026-12-04] Built enterprise User Management & IAM (`/app/users`, `workspace_users` SQL + `userAuthService` scrypt/CSPRNG/HMAC, `routes/users.ts`, credential invite emails, first-login password rotation, fine-grained grants/revokes); verified E2E + push.
 - [2026-12-04] Added Hostinger Mail API (`204 No Content` fix), User Management Audit Logs tab + CSV export, TeamPage inline `Lvl` & Role/Access confirmation modal, Talent GitHub URL + Other Links + Rejected column, and Agent-Driven EOD Standup Copilot (`/api/ai/standup/synthesize`).
+- [2026-12-04] Promoted `dev` to feat/dev-integrations-disconnect -> develop -> main; fixed backend TS2304 (scopeId->orgId) in getWorkspaceDirectory; frontend+backend tsc clean.

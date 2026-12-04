@@ -41,6 +41,7 @@ interface PersistedIntegrationsState {
   integrationSecrets?: typeof store.integrationSecrets;
   developerGithubAuth?: typeof store.developerGithubAuth;
   workspaceSlackAuth?: typeof store.workspaceSlackAuth;
+  manuallyDisconnected?: Partial<Record<string, boolean>>;
   connectors?: Array<{
     id: IntegrationProviderId;
     enabled: boolean;
@@ -51,6 +52,8 @@ interface PersistedIntegrationsState {
   }>;
 }
 
+const manuallyDisconnected: Partial<Record<string, boolean>> = {};
+
 function loadPersistedIntegrations(): void {
   try {
     if (!fs.existsSync(PERSIST_PATH)) return;
@@ -59,6 +62,7 @@ function loadPersistedIntegrations(): void {
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
     if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
     if (raw.workspaceSlackAuth) Object.assign(store.workspaceSlackAuth, raw.workspaceSlackAuth);
+    if (raw.manuallyDisconnected) Object.assign(manuallyDisconnected, raw.manuallyDisconnected);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
         const target = store.integrations.find((c) => c.id === saved.id);
@@ -84,6 +88,7 @@ function savePersistedIntegrations(): void {
     integrationSecrets: store.integrationSecrets,
     developerGithubAuth: store.developerGithubAuth,
     workspaceSlackAuth: store.workspaceSlackAuth,
+    manuallyDisconnected,
     connectors: store.integrations.map((c) => ({
       id: c.id,
       enabled: c.enabled,
@@ -166,11 +171,13 @@ function getEnrichedConnectors() {
         (c.id === 'sheets' && c.target) ||
         (c.id === 'n8n' && c.target)
     );
+    const isDisconnected = Boolean(manuallyDisconnected[c.id]);
     const enabled =
-      c.enabled ||
-      (c.id === 'github' && Boolean(env.githubToken)) ||
-      (c.id === 'slack' && Boolean(env.slackBotToken)) ||
-      (c.id === 'mail' && isMailConfigured());
+      !isDisconnected &&
+      (c.enabled ||
+        (c.id === 'github' && Boolean(env.githubToken)) ||
+        (c.id === 'slack' && Boolean(env.slackBotToken)) ||
+        (c.id === 'mail' && isMailConfigured()));
     return {
       ...c,
       enabled,
@@ -378,7 +385,9 @@ integrationsRouter.get('/slack/status', (req: Request, res: Response) => {
   res.json({
     status: 'success',
     oauthReady: isOAuthConfigured('slack'),
-    connected: Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
+    connected:
+      !manuallyDisconnected.slack &&
+      Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
     teamId: wsAuth?.teamId || '',
     teamName: wsAuth?.teamName || globalSecret?.account || connector?.connectedAccount || '',
     workspaceUrl: wsAuth?.workspaceUrl || '',
@@ -786,6 +795,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         connectedAt: nowTimestamp(),
       };
 
+      delete manuallyDisconnected.slack;
       store.integrationSecrets.slack = { accessToken: botToken, account: teamName };
       connector.enabled = true;
       connector.connectedAccount = teamName;
@@ -936,13 +946,20 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
   const { enabled, token, target, email } = req.body || {};
 
   if (enabled === false) {
+    manuallyDisconnected[id] = true;
     connector.enabled = false;
     connector.connectedAccount = undefined;
     delete store.integrationSecrets[id];
+    if (id === 'slack') {
+      for (const k of Object.keys(store.workspaceSlackAuth)) {
+        delete store.workspaceSlackAuth[k];
+      }
+    }
     if (id === 'mail') clearCachedMailbox();
     savePersistedIntegrations();
     return res.json({ status: 'success', connector });
   }
+  delete manuallyDisconnected[id];
 
   const trimmedTarget = typeof target === 'string' ? target.trim() : connector.target;
   const candidateToken = typeof token === 'string' && token.trim() ? token.trim() : getEffectiveToken(id);
