@@ -649,15 +649,6 @@ export function renderQuestOEmailTemplate(
     const orgLabel = data.companyName || 'QuestO Workspace';
     const roleLabel = String(data.role || 'ENGINEER').replace(/_/g, ' ');
     const positionLabel = data.position || roleLabel;
-    const permList = (data.permissions || []).slice(0, 12);
-    const permsHtml = permList.length
-      ? `<div style="margin:14px 0;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#71717a;margin-bottom:6px;">Granted Access &amp; Capabilities</div><div>${permList
-          .map(
-            (p) =>
-              `<span style="display:inline-block;margin:2px 4px 2px 0;padding:3px 8px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;font-size:11px;color:#27272a;">${escapeHtml(p)}</span>`
-          )
-          .join('')}</div></div>`
-      : `<p style="font-size:12px;color:#71717a;">Assigned standard workspace contributor access.</p>`;
 
     const subject = isReset
       ? `[${orgLabel}] Your QuestO login credentials have been reset`
@@ -699,7 +690,6 @@ export function renderQuestOEmailTemplate(
       '',
       `Position: ${positionLabel}${data.department ? ` (${data.department})` : ''}`,
       `Assigned Role: ${roleLabel}`,
-      permList.length ? `Permissions: ${permList.join(', ')}` : 'Permissions: Standard workspace execution access',
       '',
       `Login Portal: ${loginUrl}`,
       `Email: ${data.email || ''}`,
