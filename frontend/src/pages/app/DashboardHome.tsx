@@ -15,6 +15,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, InternEodItem, ApplicantItem } from '../../services/api';
 import { TaskItem, TeamMember, LeaveRequest, MeetingItem } from '../../types';
 import { DashboardSkeleton } from '../../components/ui/Loading';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 import { PERMISSIONS } from '../../lib/permissions';
 
 const PRIORITY_RANK: Record<string, number> = {
@@ -954,9 +955,18 @@ export const DashboardHome: React.FC = () => {
                 </p>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-                  Leadership Unblocking Directive
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Leadership Unblocking Directive
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="CTO or executive unblocking directive for an engineering blocker."
+                    onTranscript={(t) =>
+                      setCtoReply((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
                 <textarea
                   value={ctoReply}
                   onChange={(e) => setCtoReply(e.target.value)}

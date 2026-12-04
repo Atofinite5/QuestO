@@ -633,12 +633,72 @@ aiRouter.post('/standup/synthesize', async (req, res) => {
   });
 });
 
+function validateStrategicGoal(rawText: string): string | null {
+  const cleaned = rawText.trim();
+  if (cleaned.length < 12) {
+    return 'Please enter a clearer strategic goal (at least 12 characters and 3 meaningful words).';
+  }
+  const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
+  if (words.length < 3) {
+    return 'Please describe your goal in at least 3 meaningful words so we can understand or ask follow-up questions.';
+  }
+  const hasKeyboardMash = words.some((w) => {
+    if (/[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w)) return true;
+    if (w.length >= 10) {
+      const vowels = (w.match(/[aeiouy]/gi) || []).length;
+      if (vowels / w.length < 0.2) return true;
+    }
+    return false;
+  });
+  if (hasKeyboardMash) {
+    return 'Your goal appears to contain gibberish or random characters. Please enter a real engineering or business objective.';
+  }
+  return null;
+}
+
+function buildFallbackFollowUpQuestions(visionText: string): string[] {
+  const lower = visionText.toLowerCase();
+  if (/\b(aws|cloud|infra|replica|deploy|vpc|ec2|s3|rds|kubernetes|docker)\b/.test(lower)) {
+    return [
+      'Which specific services or data stores are in scope (e.g. RDS Postgres, S3 buckets, EC2/ECS)?',
+      'What are the target regions, failover/RPO requirements, and IaC tooling (Terraform, CDK, CloudFormation)?',
+      'What security, IAM least-privilege, or budget guardrails must be enforced?',
+    ];
+  }
+  if (/\b(auth|login|oauth|sso|rbac|security|permission|user)\b/.test(lower)) {
+    return [
+      'Which authentication providers or protocols are required (e.g. OAuth2, OIDC, SAML, scrypt password)?',
+      'What roles, tenant isolation boundaries, and session/token expiry rules apply?',
+      'Are audit logs, MFA, or first-login password rotation required?',
+    ];
+  }
+  return [
+    'What specific system, API, or user-facing workflow should this deliver?',
+    'What technical stack, integrations, or constraints must the engineer follow?',
+    'How will completion be verified (benchmarks, tests, or acceptance criteria)?',
+  ];
+}
+
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const visionText = String(req.body?.visionText || 'Build core platform milestone');
+  const visionText = String(req.body?.visionText || '').trim();
+  const validationError = validateStrategicGoal(visionText);
+  if (validationError) {
+    return res.status(400).json({ status: 'error', message: validationError });
+  }
   const internName = String(req.body?.internName || 'Team Member');
   const weeksCount = Math.min(6, Math.max(2, Number(req.body?.weeksCount || 4)));
+  const rawClarifications = Array.isArray(req.body?.clarifications) ? req.body.clarifications : [];
+  const clarifications: Array<{ question: string; answer: string }> = rawClarifications
+    .filter((c: any) => c && String(c.answer || '').trim().length > 0)
+    .map((c: any) => ({
+      question: String(c.question || '').trim(),
+      answer: String(c.answer || '').trim(),
+    }));
+
+  const wordCount = (visionText.match(/[a-zA-Z0-9_-]{2,}/g) || []).length;
+  const needsClarificationCheck = clarifications.length === 0 && wordCount < 14;
 
   const leavesList = await DataService.getLeaves(orgId);
   const leaveNote = leavesList
@@ -646,34 +706,82 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
     .map((l) => `${l.employeeName}: ${l.daysCount}d (${l.startDate})`)
     .join('; ');
 
+  const clarificationBlock =
+    clarifications.length > 0
+      ? `\nFollow-up Clarifications:\n${clarifications.map((c, i) => `${i + 1}. Q: ${c.question}\n   A: ${c.answer}`).join('\n')}`
+      : '';
+
   const live = await AiService.generateJson<{
-    milestones: Array<{
+    invalid?: boolean;
+    needsClarification?: boolean;
+    reason?: string;
+    followUpQuestions?: string[];
+    milestones?: Array<{
       week: number;
       title: string;
       deliverables: string[];
+      deliverableDetails?: Array<{ title: string; detail: string }>;
       xpBounty: number;
       tasks: Array<{ id: string; title: string; description: string; xp: number }>;
     }>;
   }>(
-    `Goal: ${visionText}\nAssignee: ${internName}\nHorizon: ${weeksCount} weeks\nUpcoming Leaves: ${leaveNote || 'None'}`,
-    `Decompose this engineering goal into exactly ${weeksCount} sequential weekly milestones. Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
+    `Goal: ${visionText}${clarificationBlock}\nAssignee: ${internName}\nHorizon: ${weeksCount} weeks\nUpcoming Leaves: ${leaveNote || 'None'}`,
+    `Evaluate the Goal${clarifications.length > 0 ? ' and Follow-up Clarifications' : ''}:
+1) If the Goal is gibberish or not an actionable objective, return { "invalid": true, "reason": "Please enter a clear, actionable strategic goal." }.
+2) ${needsClarificationCheck ? 'If the Goal is brief or underspecified (missing target services, stack, constraints, or acceptance criteria) and no Follow-up Clarifications were provided yet, return { "needsClarification": true, "reason": "A few details are needed to create concrete, unambiguous tasks.", "followUpQuestions": ["question 1", "question 2", "question 3"] } with 3 crisp technical follow-up questions.' : 'You have enough detail — do NOT ask for clarification.'}
+3) Otherwise decompose into exactly ${weeksCount} sequential weekly milestones where EVERY deliverable and EVERY task has concrete, unambiguous implementation details (specific files/components/configs, measurable acceptance criteria). Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "deliverableDetails": [{ "title": string, "detail": string }], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
   );
+
+  if (live?.data?.invalid) {
+    return res.status(400).json({
+      status: 'error',
+      message: live.data.reason || 'Please enter a clear, actionable strategic goal.',
+    });
+  }
+
+  if (needsClarificationCheck && (live?.data?.needsClarification || !live)) {
+    const questions =
+      Array.isArray(live?.data?.followUpQuestions) && live.data.followUpQuestions.length > 0
+        ? live.data.followUpQuestions.slice(0, 4).map((q) => String(q))
+        : buildFallbackFollowUpQuestions(visionText);
+    return res.json({
+      status: 'needs_clarification',
+      message:
+        live?.data?.reason ||
+        'Your goal is brief. Answer these quick follow-up questions so every deliverable and task is concrete and unambiguous.',
+      followUpQuestions: questions,
+    });
+  }
 
   if (live && Array.isArray(live.data?.milestones) && live.data.milestones.length > 0) {
     const normalizedMilestones = live.data.milestones.slice(0, weeksCount).map((m, idx) => {
       const normalizedTasks = (Array.isArray(m?.tasks) ? m.tasks : []).map((t, tIdx) => ({
         id: String(t?.id || `T-${idx + 1}0${tIdx + 1}`),
         title: String(t?.title || `Week ${idx + 1} Deliverable ${tIdx + 1}`),
-        description: String(t?.description || 'Execute engineering milestone deliverable'),
+        description: String(t?.description || 'Execute engineering milestone deliverable with tests and acceptance verification'),
         xp: Math.max(10, Number(t?.xp) || 50),
       }));
+      const rawDeliverables = Array.isArray(m?.deliverables)
+        ? m.deliverables.map((d) => String(d))
+        : normalizedTasks.map((t) => t.title);
+      const deliverableDetails = rawDeliverables.map((title, dIdx) => {
+        const llmDetail = Array.isArray(m?.deliverableDetails) ? m.deliverableDetails[dIdx] : undefined;
+        const fallbackTask = normalizedTasks[dIdx];
+        return {
+          title: String(llmDetail?.title || title),
+          detail: String(
+            llmDetail?.detail ||
+              fallbackTask?.description ||
+              `Implement ${title} with automated validation and documented acceptance criteria.`
+          ),
+        };
+      });
       const computedXp = normalizedTasks.reduce((sum, t) => sum + t.xp, 0);
       return {
         week: Number(m?.week) || idx + 1,
         title: String(m?.title || `Week ${idx + 1} Execution`),
-        deliverables: Array.isArray(m?.deliverables)
-          ? m.deliverables.map((d) => String(d))
-          : normalizedTasks.map((t) => t.title),
+        deliverables: rawDeliverables,
+        deliverableDetails,
         xpBounty: Number(m?.xpBounty) || computedXp || 150,
         tasks: normalizedTasks,
       };
@@ -772,6 +880,10 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const milestones = baseTemplates.slice(0, weeksCount).map((tpl, idx) => ({
     week: idx + 1,
     ...tpl,
+    deliverableDetails: tpl.deliverables.map((title, dIdx) => ({
+      title,
+      detail: tpl.tasks[dIdx]?.description || `Implement and verify ${title}`,
+    })),
   }));
 
   res.json({ status: 'success', provider: 'local-fallback', milestones });

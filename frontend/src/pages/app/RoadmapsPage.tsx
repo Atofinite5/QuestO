@@ -10,14 +10,15 @@ import confetti from 'canvas-confetti';
 import {
   Sparkles, Map, Check, RotateCcw, X, Layers,
   ArrowRight, Award, Calendar, CheckCircle2, Circle,
-  Clock, TrendingUp, ChevronRight, User, Plus, Filter,
-  FileText, ExternalLink, Flag, Target, Zap, ShieldCheck
+  Clock, TrendingUp, ChevronRight, ChevronDown, User, Plus, Filter,
+  FileText, ExternalLink, Flag, Target, Zap, ShieldCheck, AlertCircle
 } from 'lucide-react';
 import { ApiService, RoadmapMilestone } from '../../services/api';
 import { TaskItem } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 interface ActiveInitiative {
   id: string;
@@ -65,14 +66,44 @@ export const RoadmapsPage: React.FC = () => {
 
   // Deconstructor Form State
   const [visionText, setVisionText] = useState('');
-  const [internName, setInternName] = useState(user?.name || '');
-  const [internEmail, setInternEmail] = useState(user?.email || '');
+  const [internName, setInternName] = useState('');
+  const [internEmail, setInternEmail] = useState('');
+  const [teamMembers, setTeamMembers] = useState<Array<{ name: string; email: string; role: string }>>([]);
   const [weeksCount, setWeeksCount] = useState(4);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [provisionedCount, setProvisionedCount] = useState(0);
   const [generatedRoadmap, setGeneratedRoadmap] = useState<RoadmapMilestone[] | null>(null);
+  const [followUpQuestions, setFollowUpQuestions] = useState<string[]>([]);
+  const [clarificationAnswers, setClarificationAnswers] = useState<Record<number, string>>({});
+  const [clarificationPrompt, setClarificationPrompt] = useState<string | null>(null);
+  const [goalError, setGoalError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const rankMap: Record<string, number> = {
+      SUPER_ADMIN: 100, CEO: 90, CTO: 80, CMO: 75, CBO: 75, HR: 70,
+      TEAM_LEAD: 60, ENGINEER: 40, DEVELOPER: 40, MARKETER: 40, OTHER: 35, INTERN: 20, TRIAL_CANDIDATE: 10,
+    };
+    const executionRoles = new Set(['DEVELOPER', 'ENGINEER', 'TEAM_LEAD', 'INTERN', 'TRIAL_CANDIDATE', 'OTHER']);
+    const myRank = rankMap[String(user?.role || '').toUpperCase()] ?? 40;
+    void ApiService.getTeam().then((tm) => {
+      const eligible = tm
+        .filter((m) => {
+          const r = String(m.role || '').toUpperCase();
+          return executionRoles.has(r) && (rankMap[r] ?? 40) < myRank;
+        })
+        .map((m) => ({ name: m.name, email: m.email, role: m.role }));
+      setTeamMembers(eligible);
+      if (eligible[0]) {
+        setInternName(eligible[0].name);
+        setInternEmail(eligible[0].email);
+      } else {
+        setInternName('');
+        setInternEmail('');
+      }
+    });
+  }, [user?.role]);
 
   const handleToggleDeliverable = (mIdx: number, dIdx: number) => {
     if (!selectedInitiative) return;
@@ -110,18 +141,62 @@ export const RoadmapsPage: React.FC = () => {
     return totalDeliverables > 0 ? Math.round((completedDeliverables / totalDeliverables) * 100) : 0;
   };
 
-  const handleGenerate = async (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent, withClarifications = false) => {
     e.preventDefault();
-    if (!visionText) return;
+    const cleaned = visionText.trim();
+    const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
+    const looksGibberish =
+      cleaned.length < 12 ||
+      words.length < 3 ||
+      words.some((w) => /[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w) || (w.length >= 10 && ((w.match(/[aeiouy]/gi) || []).length / w.length) < 0.2));
+
+    if (looksGibberish) {
+      setGoalError('Please enter a clearer strategic goal (at least 12 characters and 3 meaningful words without random characters).');
+      setFollowUpQuestions([]);
+      setClarificationPrompt(null);
+      setGeneratedRoadmap(null);
+      return;
+    }
+
+    const clarificationsPayload = withClarifications
+      ? followUpQuestions
+          .map((q, idx) => ({ question: q, answer: (clarificationAnswers[idx] || '').trim() }))
+          .filter((item) => item.answer.length > 0)
+      : undefined;
+
+    if (withClarifications && (!clarificationsPayload || clarificationsPayload.length === 0)) {
+      setGoalError('Please answer at least one follow-up question so we can generate concrete, unambiguous deliverables.');
+      return;
+    }
+
     setIsGenerating(true);
+    setGoalError(null);
     setStatusMessage(null);
     setProvisionedCount(0);
 
     try {
-      const result = await ApiService.generateRoadmap(visionText, internName, weeksCount);
-      setGeneratedRoadmap(result);
+      const result = await ApiService.deconstructRoadmapVision(
+        cleaned,
+        internName,
+        weeksCount,
+        clarificationsPayload
+      );
+      if (result.needsClarification && result.followUpQuestions?.length) {
+        setFollowUpQuestions(result.followUpQuestions);
+        setClarificationAnswers({});
+        setClarificationPrompt(result.message || 'Please answer these follow-up questions before generating tasks.');
+        setGeneratedRoadmap(null);
+      } else if (!result.ok) {
+        setGoalError(result.message || 'Unable to deconstruct goal. Please provide a clearer objective.');
+        setGeneratedRoadmap(null);
+      } else {
+        setFollowUpQuestions([]);
+        setClarificationPrompt(null);
+        setGeneratedRoadmap(result.milestones);
+      }
     } catch (err) {
       console.error(err);
+      setGoalError('Failed to reach roadmap agent.');
     } finally {
       setIsGenerating(false);
     }
@@ -482,16 +557,35 @@ export const RoadmapsPage: React.FC = () => {
 
             <form onSubmit={handleGenerate} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
-                  Raw Strategic Goal / Vision Statement
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold uppercase text-zinc-400">
+                    Raw Strategic Goal / Vision Statement
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Engineering strategic goal or product roadmap objective."
+                    onTranscript={(t) => {
+                      setVisionText((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t));
+                      if (goalError) setGoalError(null);
+                    }}
+                  />
+                </div>
                 <textarea
                   rows={3}
                   value={visionText}
-                  onChange={e => setVisionText(e.target.value)}
+                  onChange={e => {
+                    setVisionText(e.target.value);
+                    if (goalError) setGoalError(null);
+                  }}
                   placeholder="e.g. Build an end-to-end evaluation harness for our LLM crawler with automated Google Meet 1-on-1 scheduling on P0 blocker alerts..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none font-sans"
                 />
+                {goalError && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{goalError}</span>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -499,12 +593,34 @@ export const RoadmapsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
                     Assignee Engineer
                   </label>
-                  <input
-                    type="text"
-                    value={internName}
-                    onChange={e => setInternName(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  {teamMembers.length > 0 ? (
+                    <div className="relative">
+                      <select
+                        value={internName}
+                        onChange={(e) => {
+                          const picked = teamMembers.find((m) => m.name === e.target.value);
+                          setInternName(e.target.value);
+                          if (picked) setInternEmail(picked.email);
+                        }}
+                        className="w-full appearance-none px-3.5 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        {teamMembers.map((m) => (
+                          <option key={m.email} value={m.name}>
+                            {m.name} ({m.role.replace(/_/g, ' ')})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={internName}
+                      placeholder="Lower-stature assignee name"
+                      onChange={e => setInternName(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  )}
                 </div>
 
                 <div>
@@ -514,6 +630,7 @@ export const RoadmapsPage: React.FC = () => {
                   <input
                     type="email"
                     value={internEmail}
+                    placeholder="engineer@company.com"
                     onChange={e => setInternEmail(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -523,15 +640,18 @@ export const RoadmapsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
                     Sprint Horizon
                   </label>
-                  <select
-                    value={weeksCount}
-                    onChange={e => setWeeksCount(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value={2}>2 Weeks Sprint</option>
-                    <option value={4}>4 Weeks Milestone</option>
-                    <option value={6}>6 Weeks Initiative</option>
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={weeksCount}
+                      onChange={e => setWeeksCount(Number(e.target.value))}
+                      className="w-full appearance-none px-3.5 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      <option value={2}>2 Weeks Sprint</option>
+                      <option value={4}>4 Weeks Milestone</option>
+                      <option value={6}>6 Weeks Initiative</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
               </div>
 
@@ -573,6 +693,84 @@ export const RoadmapsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+
+            {followUpQuestions.length > 0 && (
+              <form
+                onSubmit={(e) => void handleGenerate(e, true)}
+                className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                      Follow-up Clarification Needed
+                    </h3>
+                    <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
+                      {clarificationPrompt}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpQuestions([]);
+                      setClarificationPrompt(null);
+                    }}
+                    className="p-1 text-indigo-500 hover:text-indigo-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {followUpQuestions.map((q, idx) => (
+                    <div key={idx}>
+                      <label className="block text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 mb-1">
+                        {idx + 1}. {q}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={clarificationAnswers[idx] || ''}
+                          onChange={(e) =>
+                            setClarificationAnswers((prev) => ({ ...prev, [idx]: e.target.value }))
+                          }
+                          placeholder="Add specific scope, service, or acceptance requirement..."
+                          className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200/80 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                        <VoiceMicButton
+                          promptHint={q}
+                          onTranscript={(t) =>
+                            setClarificationAnswers((prev) => ({
+                              ...prev,
+                              [idx]: prev[idx]?.trim() ? `${prev[idx].trim()} ${t}` : t,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <AppleSpinner size="sm" tone="white" />
+                        <span>Generating Detailed Plan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Generate Detailed Plan with Answers</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           {/* Generated Roadmap Review & Provisioning */}
@@ -641,13 +839,39 @@ export const RoadmapsPage: React.FC = () => {
                       {milestone.title}
                     </h4>
 
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-semibold uppercase text-zinc-400">Deliverables:</span>
-                      <ul className="list-disc pl-4 text-xs text-zinc-600 dark:text-zinc-300 space-y-1">
-                        {milestone.deliverables.map((d, i) => (
-                          <li key={i}>{d}</li>
-                        ))}
-                      </ul>
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-semibold uppercase text-zinc-400">Deliverables &amp; Implementation Specs:</span>
+                      <div className="space-y-2">
+                        {milestone.deliverables.map((d, i) => {
+                          const detail =
+                            milestone.deliverableDetails?.[i]?.detail ||
+                            milestone.tasks?.[i]?.description ||
+                            '';
+                          const taskXp = milestone.tasks?.[i]?.xp;
+                          return (
+                            <div
+                              key={i}
+                              className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 space-y-1"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
+                                  • {d}
+                                </span>
+                                {taskXp && (
+                                  <span className="text-[10px] font-mono font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                                    +{taskXp} XP
+                                  </span>
+                                )}
+                              </div>
+                              {detail && (
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed pl-3">
+                                  {detail}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 ))}

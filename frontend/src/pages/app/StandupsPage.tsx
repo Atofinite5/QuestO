@@ -19,6 +19,7 @@ import { ApiService, GitHubDeveloperStatus, GitHubPrItem, InternEodItem, WorkVer
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { TaskItem, TeamMember } from '../../types';
 import { StandupsSkeleton } from '../../components/ui/Loading';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 const AVATAR_TONES = [
   'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
@@ -1395,15 +1396,24 @@ export const StandupsPage: React.FC = () => {
               {/* Structured Editable Standup Cards */}
               <form noValidate onSubmit={handleSubmit} className="space-y-3">
                 <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 p-3 space-y-1.5 focus-within:border-indigo-400 transition-colors">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       01 · Shipped Today
                     </label>
-                    {isAutoFilled && form.tasks && (
-                      <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-                        Tracked Draft
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {isAutoFilled && form.tasks && (
+                        <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                          Tracked Draft
+                        </span>
+                      )}
+                      <VoiceMicButton
+                        promptHint="Engineering tasks and PRs shipped today."
+                        onTranscript={(t) => {
+                          if (composerError) setComposerError(null);
+                          setForm((f) => ({ ...f, tasks: f.tasks.trim() ? `${f.tasks.trim()}\n${t}` : t }));
+                        }}
+                      />
+                    </div>
                   </div>
                   <textarea
                     rows={3}
@@ -1418,15 +1428,23 @@ export const StandupsPage: React.FC = () => {
                 </div>
 
                 <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 p-3 space-y-1.5 focus-within:border-indigo-400 transition-colors">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       02 · Next Execution Focus
                     </label>
-                    {isAutoFilled && form.tomorrow && (
-                      <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-                        Queue Synced
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {isAutoFilled && form.tomorrow && (
+                        <span className="text-[9.5px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                          Queue Synced
+                        </span>
+                      )}
+                      <VoiceMicButton
+                        promptHint="Engineering priorities planned for tomorrow."
+                        onTranscript={(t) =>
+                          setForm((f) => ({ ...f, tomorrow: f.tomorrow.trim() ? `${f.tomorrow.trim()}\n${t}` : t }))
+                        }
+                      />
+                    </div>
                   </div>
                   <textarea
                     rows={2}
@@ -1448,9 +1466,16 @@ export const StandupsPage: React.FC = () => {
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       03 · Blocker &amp; Risk Radar
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => setForm(f => ({ ...f, isHardBlocker: !f.isHardBlocker }))}
+                    <div className="flex items-center gap-1.5">
+                      <VoiceMicButton
+                        promptHint="Engineering blockers or dependencies requiring CTO unblocking."
+                        onTranscript={(t) =>
+                          setForm((f) => ({ ...f, blockers: f.blockers.trim() ? `${f.blockers.trim()}\n${t}` : t }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setForm(f => ({ ...f, isHardBlocker: !f.isHardBlocker }))}
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
                         form.isHardBlocker
                           ? 'bg-rose-600 text-white'
@@ -1460,6 +1485,7 @@ export const StandupsPage: React.FC = () => {
                       <AlertTriangle className="w-2.5 h-2.5" />
                       <span>{form.isHardBlocker ? 'P0 Escalation Active' : 'Flag P0 Blocker'}</span>
                     </button>
+                    </div>
                   </div>
                   <textarea
                     rows={2}

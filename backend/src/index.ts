@@ -639,6 +639,8 @@ app.post('/api/meetings', async (req, res) => {
       scheduledAt: savedMeeting.scheduledAt,
       duration: savedMeeting.duration,
       meetLink: savedMeeting.meetLink,
+      calendarEventUrl: provisioned.calendarEventUrl,
+      icsUrl: `${env.publicUrl}/api/meetings/${encodeURIComponent(savedMeeting.meetingId)}/ics`,
       agenda: savedMeeting.agenda,
       organizerName: organizer.name,
       organizerEmail: organizer.email,
@@ -646,8 +648,9 @@ app.post('/api/meetings', async (req, res) => {
       teamLabel,
       providerLabel,
     });
+    const allParticipants = Array.from(new Set([...canonicalAttendees, organizer.email]));
     const sent = await sendEmail({
-      to: canonicalAttendees,
+      to: allParticipants,
       replyTo: isExecutive ? undefined : organizer.email,
       subject: rendered.subject,
       text: rendered.text,

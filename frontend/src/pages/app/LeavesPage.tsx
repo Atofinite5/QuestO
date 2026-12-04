@@ -11,6 +11,7 @@ import { ApiService, LeaveImpactResult } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeAttachmentUrl } from '../../lib/url';
 
@@ -1122,6 +1123,15 @@ export const LeavesPage: React.FC = () => {
                         + {preset}
                       </button>
                     ))}
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <VoiceMicButton
+                      label="Dictate Reason"
+                      promptHint="Employee leave or PTO request reason and handoff notes."
+                      onTranscript={(t) =>
+                        setReason((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                      }
+                    />
                   </div>
                   <textarea
                     required

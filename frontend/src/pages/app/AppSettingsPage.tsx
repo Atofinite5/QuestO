@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import {
   Database, RefreshCw, CheckCircle2, AlertCircle, LogOut, Shield,
   Sparkles, GitPullRequest, MessageSquare, Mail, Calendar, FileSpreadsheet,
-  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound
+  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound,
+  Kanban, Layers, FileText, Palette
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -17,6 +18,50 @@ import {
 } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
+
+const UPCOMING_INTEGRATIONS: Array<{
+  id: string;
+  name: string;
+  subtitle: string;
+  category: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    id: 'jira',
+    name: 'Jira',
+    subtitle: 'Syncs Jira issues, epics & sprint velocity directly into QuestO quests.',
+    category: 'Issue Tracking',
+    icon: <Kanban className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
+  },
+  {
+    id: 'linear',
+    name: 'Linear',
+    subtitle: 'Auto-links Linear cycles, issue states & engineering triage queues.',
+    category: 'Issue Tracking',
+    icon: <Layers className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />,
+  },
+  {
+    id: 'notion',
+    name: 'Notion',
+    subtitle: 'Imports engineering RFCs, standup notes & roadmap specs.',
+    category: 'Knowledge Base',
+    icon: <FileText className="w-5 h-5 text-zinc-700 dark:text-zinc-300" />,
+  },
+  {
+    id: 'figma',
+    name: 'Figma',
+    subtitle: 'Connects design review threads & component handoff status.',
+    category: 'Design Ops',
+    icon: <Palette className="w-5 h-5 text-pink-600 dark:text-pink-400" />,
+  },
+  {
+    id: 'google-auth',
+    name: 'Google Auth (SSO)',
+    subtitle: 'Workspace single sign-on & organization directory sync via Google OAuth.',
+    category: 'Authentication',
+    icon: <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+  },
+];
 
 const PROVIDER_META: Record<
   IntegrationProviderId,
@@ -525,7 +570,10 @@ export const AppSettingsPage: React.FC = () => {
         </div>
       )}
 
-      {activeTab === 'integrations' && (
+      {activeTab === 'integrations' && (() => {
+        const visibleConnectors = connectors.filter((c) => c.id !== 'mail' && c.id !== 'n8n');
+        const visibleConnectedCount = visibleConnectors.filter((c) => c.enabled).length;
+        return (
         <div className="space-y-8">
       {/* Real Direct Integrations Grid */}
       <div className="space-y-4">
@@ -535,7 +583,7 @@ export const AppSettingsPage: React.FC = () => {
               Apps & Tools
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              {connectedCount} of {connectors.length || 6} connected · Verified against live external APIs
+              {visibleConnectedCount} of {visibleConnectors.length || 5} connected · Verified against live external APIs
             </p>
           </div>
           <button
@@ -549,8 +597,8 @@ export const AppSettingsPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {connectors.map((c) => {
-            const meta = PROVIDER_META[c.id];
+          {visibleConnectors.map((c) => {
+              const meta = PROVIDER_META[c.id];
             const isBusy = syncBusyId === c.id;
 
             return (
@@ -626,6 +674,55 @@ export const AppSettingsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Upcoming & Other Integrations */}
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+            Other Integrations &amp; Auth
+          </h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            Upcoming connectors in development — Jira, Linear, Notion, Figma &amp; Google Auth
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {UPCOMING_INTEGRATIONS.map((item) => (
+            <div
+              key={item.id}
+              className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3.5 opacity-90"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                  {item.icon}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{item.name}</h4>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold shrink-0">
+                      Coming Soon
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                    {item.subtitle}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                <span className="text-[11px] text-zinc-400 truncate">{item.category}</span>
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-xs font-semibold cursor-not-allowed"
+                >
+                  Coming Soon
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* Live Synced Activity */}
       <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
         <div className="flex items-center justify-between">
@@ -674,7 +771,8 @@ export const AppSettingsPage: React.FC = () => {
         )}
       </div>
         </div>
-      )}
+        );
+      })()}
 
       {activeTab === 'account' && (
         <div className="space-y-6">

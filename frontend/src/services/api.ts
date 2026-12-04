@@ -6,7 +6,7 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
-import type { PermissionKey, TaskItem, User, UserRole } from '../types';
+import type { PermissionKey, TaskItem, User, UserRole, WorkspaceSummary } from '../types';
 
 export interface WorkspaceUserItem {
   email: string;
@@ -108,6 +108,7 @@ export interface RoadmapMilestone {
   week: number;
   title: string;
   deliverables: string[];
+  deliverableDetails?: Array<{ title: string; detail: string }>;
   xpBounty: number;
   tasks: Array<{
     id: string;
@@ -861,6 +862,59 @@ export class ApiService {
       return remote.milestones;
     }
     return [];
+  }
+
+  public static async deconstructRoadmapVision(
+    workDetails: string,
+    internName: string,
+    weeksCount = 4,
+    clarifications?: Array<{ question: string; answer: string }>
+  ): Promise<{
+    ok: boolean;
+    needsClarification?: boolean;
+    followUpQuestions?: string[];
+    milestones: RoadmapMilestone[];
+    message?: string;
+  }> {
+    try {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const activeOrgId = this.getActiveOrgId();
+      if (activeOrgId) headers.set('x-questo-org', activeOrgId);
+      if (this.authToken) headers.set('Authorization', `Bearer ${this.authToken}`);
+      if (this.actorRole) headers.set('x-questo-role', this.actorRole);
+      if (this.actorEmail) headers.set('x-questo-actor', this.actorEmail);
+      const res = await fetch(`${this.API_BASE_URL}/api/ai/roadmap/deconstruct`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ visionText: workDetails, internName, weeksCount, clarifications }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        followUpQuestions?: string[];
+        milestones?: RoadmapMilestone[];
+        message?: string;
+      };
+      if (res.ok && json.status === 'needs_clarification' && Array.isArray(json.followUpQuestions)) {
+        return {
+          ok: false,
+          needsClarification: true,
+          followUpQuestions: json.followUpQuestions,
+          milestones: [],
+          message: json.message || 'Please answer a few follow-up questions so tasks are unambiguous.',
+        };
+      }
+      if (!res.ok || json.status !== 'success' || !Array.isArray(json.milestones)) {
+        return {
+          ok: false,
+          milestones: [],
+          message: json.message || 'Unable to deconstruct goal. Please provide a clear strategic objective.',
+        };
+      }
+      return { ok: true, milestones: json.milestones };
+    } catch {
+      return { ok: false, milestones: [], message: 'Could not reach backend to deconstruct vision.' };
+    }
   }
 
   // ── Tasks ─────────────────────────────────────────────────────────────────
@@ -2246,6 +2300,46 @@ export class ApiService {
     if (email) qs.set('email', email);
     if (returnTo) qs.set('returnTo', returnTo);
     return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static getSlackJoinOAuthUrl(role?: string): string {
+    const qs = new URLSearchParams({ mode: 'user_join', returnTo: '/login' });
+    if (role) qs.set('role', role);
+    return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static async exchangeSlackJoinCode(code: string): Promise<{
+    ok: boolean;
+    message?: string;
+    user?: User;
+    workspace?: WorkspaceSummary | null;
+    token?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/slack/oauth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        user?: User;
+        workspace?: WorkspaceSummary | null;
+        token?: string;
+      };
+      if (!res.ok || json.status !== 'success' || !json.user) {
+        return { ok: false, message: json.message || 'Slack sign-in exchange failed.' };
+      }
+      return {
+        ok: true,
+        user: json.user,
+        workspace: json.workspace ?? null,
+        token: json.token || '',
+      };
+    } catch {
+      return { ok: false, message: 'Could not reach backend to complete Slack sign-in.' };
+    }
   }
 
   public static async getSlackStatus(companyId?: string): Promise<SlackWorkspaceStatus> {

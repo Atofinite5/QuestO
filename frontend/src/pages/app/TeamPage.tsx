@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
   Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2,
-  SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle
+  SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle,
+  KeyRound, Copy, Link2
 } from 'lucide-react';
-import { PermissionKey, TeamMember, UserRole } from '../../types';
+import { FunctionalRole, PermissionKey, TeamMember, UserRole } from '../../types';
 import { ApiService, WorkspaceUserItem } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -45,19 +46,38 @@ const getRoleGroup = (role: string): 'Leadership' | 'Developers' | 'Marketing' |
 const ROLE_TIER_ORDER: UserRole[] = [
   'TRIAL_CANDIDATE',
   'INTERN',
+  'OTHER',
+  'MARKETER',
+  'DEVELOPER',
   'ENGINEER',
   'TEAM_LEAD',
+  'HR',
+  'CBO',
+  'CMO',
   'CTO',
   'CEO',
   'SUPER_ADMIN',
+];
+
+const ROLE_UI_GROUPS: Array<{ label: string; roles: UserRole[] }> = [
+  { label: 'Executive & Governing', roles: ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO'] },
+  { label: 'Management & Ops', roles: ['HR', 'TEAM_LEAD'] },
+  { label: 'Contributors', roles: ['DEVELOPER', 'ENGINEER', 'MARKETER', 'OTHER'] },
+  { label: 'Onboarding', roles: ['INTERN', 'TRIAL_CANDIDATE'] },
 ];
 
 const ROLE_BADGE_TONE: Record<string, string> = {
   SUPER_ADMIN: 'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30',
   CEO: 'bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30',
   CTO: 'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30',
+  CMO: 'bg-pink-50 text-pink-700 ring-pink-200/80 dark:bg-pink-500/15 dark:text-pink-300 dark:ring-pink-500/30',
+  CBO: 'bg-teal-50 text-teal-700 ring-teal-200/80 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30',
+  HR: 'bg-cyan-50 text-cyan-700 ring-cyan-200/80 dark:bg-cyan-500/15 dark:text-cyan-300 dark:ring-cyan-500/30',
   TEAM_LEAD: 'bg-sky-50 text-sky-700 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30',
+  DEVELOPER: 'bg-violet-50 text-violet-700 ring-violet-200/80 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30',
   ENGINEER: 'bg-purple-50 text-purple-700 ring-purple-200/80 dark:bg-purple-500/15 dark:text-purple-300 dark:ring-purple-500/30',
+  MARKETER: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200/80 dark:bg-fuchsia-500/15 dark:text-fuchsia-300 dark:ring-fuchsia-500/30',
+  OTHER: 'bg-zinc-100 text-zinc-700 ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700',
   INTERN: 'bg-blue-50 text-blue-700 ring-blue-200/80 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-500/30',
   TRIAL_CANDIDATE: 'bg-orange-50 text-orange-700 ring-orange-200/80 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30',
 };
@@ -82,13 +102,14 @@ function computeRolePermissionDiff(role: UserRole, desired: Set<PermissionKey>) 
 }
 
 export const TeamPage: React.FC = () => {
-  const { user, baseUser } = useAuth();
+  const { user, baseUser, workspace, switchFunctionalRole, refreshWorkspace } = useAuth();
   const canManageTeam = PERMISSIONS.canManageTeamMembers(user);
   const canManageAccess = PERMISSIONS.canManageUsers(user);
+  const canInvite = PERMISSIONS.canManageWorkspaceInvites(user);
   const isRootAdmin = baseUser?.role === 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN';
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [iamUsersByEmail, setIamUsersByEmail] = useState<Record<string, WorkspaceUserItem>>({});
-  const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
+  const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Developers' | 'Marketing' | 'Other'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'xp' | 'reliability' | 'streak'>('xp');
 
@@ -132,6 +153,19 @@ export const TeamPage: React.FC = () => {
   useEffect(() => {
     void loadTeam();
   }, [canManageAccess]);
+
+  useEffect(() => {
+    if (!managingMember) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingAccess) {
+        setManagingMember(null);
+        setConfirmingRoleChange(false);
+        setAccessError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [managingMember, savingAccess]);
 
   const roleOptions = useMemo(
     () => (isRootAdmin ? ROLE_CATALOG : TENANT_ROLE_OPTIONS),
@@ -189,7 +223,9 @@ export const TeamPage: React.FC = () => {
     setInviteBanner(null);
     setAccessError(null);
 
-    const isRoleChanged = draftRole !== managingMember.role;
+    const iamRecord = iamUsersByEmail[managingMember.email.toLowerCase()];
+    const currentRole = (iamRecord?.role || managingMember.role) as UserRole;
+    const isRoleChanged = draftRole !== currentRole;
     const overrides = computeRolePermissionDiff(draftRole, draftPerms);
 
     try {
@@ -884,8 +920,7 @@ export const TeamPage: React.FC = () => {
                                     const basePerms = DEFAULT_ROLE_PERMISSIONS[member.role] || [];
                                     const accessDelta = activePerms.length - basePerms.length;
                                     const roleBadgeCls =
-                                      ROLE_BADGE_TONE[member.role] ||
-                                      'bg-zinc-100 text-zinc-700 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700';
+                                      'bg-zinc-100 text-zinc-700 ring-zinc-200/80 dark:bg-zinc-800/80 dark:text-zinc-200 dark:ring-zinc-700';
 
                                     return (
                                       <div className="flex flex-col gap-1.5">
@@ -901,10 +936,10 @@ export const TeamPage: React.FC = () => {
                                             className="group/role inline-flex items-center gap-1.5 w-fit cursor-pointer disabled:opacity-50"
                                           >
                                             <span
-                                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ring-1 ring-inset transition-all group-hover/role:ring-2 ${roleBadgeCls}`}
+                                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ring-1 ring-inset transition-all group-hover/role:bg-zinc-200/70 dark:group-hover/role:bg-zinc-700/80 ${roleBadgeCls}`}
                                             >
                                               <span>{member.role.replace(/_/g, ' ')}</span>
-                                              <span className="opacity-65 font-mono normal-case">
+                                              <span className="text-zinc-400 dark:text-zinc-400 font-mono normal-case whitespace-nowrap">
                                                 · {activePerms.length}/{PERMISSION_CATALOG.length}
                                               </span>
                                               {accessDelta !== 0 && (
@@ -918,12 +953,12 @@ export const TeamPage: React.FC = () => {
                                                   {accessDelta > 0 ? `+${accessDelta}` : accessDelta}
                                                 </span>
                                               )}
-                                              <SlidersHorizontal className="w-2.5 h-2.5 opacity-60 group-hover/role:opacity-100" />
+                                              <SlidersHorizontal className="w-2.5 h-2.5 text-zinc-400 group-hover/role:text-zinc-700 dark:group-hover/role:text-zinc-200 shrink-0" />
                                             </span>
                                           </button>
                                         ) : (
                                           <span
-                                            className={`inline-flex items-center w-fit px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ring-1 ring-inset ${roleBadgeCls}`}
+                                            className={`inline-flex items-center w-fit px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ring-1 ring-inset ${roleBadgeCls}`}
                                           >
                                             {member.role.replace(/_/g, ' ')}
                                           </span>
@@ -1066,18 +1101,25 @@ export const TeamPage: React.FC = () => {
         const currentTierIdx = allowedRoles.indexOf(draftRole);
         const canStepDown = currentTierIdx > 0;
         const canStepUp = currentTierIdx >= 0 && currentTierIdx < allowedRoles.length - 1;
+        const prevStepRole = canStepDown ? allowedRoles[currentTierIdx - 1] : null;
+        const nextStepRole = canStepUp ? allowedRoles[currentTierIdx + 1] : null;
         const currentOrigTier = allowedRoles.indexOf(currentRole);
         const isPromotion = currentTierIdx > currentOrigTier;
+        const draftRoleSpec = roleOptions.find((o) => o.role === draftRole);
 
         const gainedPerms = PERMISSION_CATALOG.filter((p) => !currentPerms.has(p.key) && draftPerms.has(p.key));
         const removedPerms = PERMISSION_CATALOG.filter((p) => currentPerms.has(p.key) && !draftPerms.has(p.key));
+        const hasPermissionChanges = gainedPerms.length > 0 || removedPerms.length > 0;
         const overrideDelta = computeRolePermissionDiff(draftRole, draftPerms);
+        const isDefaultPreset = overrideDelta.permissionGrants.length === 0 && overrideDelta.permissionRevokes.length === 0;
+        const isMinimalPreset = draftPerms.size === 0;
+        const isFullPreset = draftPerms.size === PERMISSION_CATALOG.length;
         const accessStatusLabel =
           draftPerms.size > roleDefaults.size
             ? `Elevated (+${draftPerms.size - roleDefaults.size} above ${draftRole.replace(/_/g, ' ')})`
             : draftPerms.size < roleDefaults.size
             ? `Restricted (-${roleDefaults.size - draftPerms.size} below ${draftRole.replace(/_/g, ' ')})`
-            : overrideDelta.permissionGrants.length === 0 && overrideDelta.permissionRevokes.length === 0
+            : isDefaultPreset
             ? `Standard ${draftRole.replace(/_/g, ' ')} Access`
             : 'Custom Access Profile';
 
@@ -1087,11 +1129,11 @@ export const TeamPage: React.FC = () => {
             onClick={closeRoleAccessModal}
           >
             <div
-              className="w-full max-w-xl bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+              className="w-full max-w-2xl bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-start justify-between gap-3 shrink-0">
+              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-start justify-between gap-3 shrink-0 bg-zinc-50/40 dark:bg-zinc-950/30">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
                     className={`w-10 h-10 rounded-full ring-1 flex items-center justify-center font-semibold text-xs shrink-0 ${getAvatarTone(
@@ -1112,6 +1154,7 @@ export const TeamPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={closeRoleAccessModal}
+                  aria-label="Close modal"
                   className="p-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -1129,16 +1172,23 @@ export const TeamPage: React.FC = () => {
                 <>
                   <div className="px-6 py-5 space-y-5 overflow-y-auto flex-1">
                     {/* Role Selection & Tier Stepper */}
-                    <div className="rounded-2xl bg-zinc-50/80 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
-                            Assigned Workspace Role
-                          </span>
-                          <div className="flex items-center gap-2 mt-1">
+                    <div className="rounded-2xl bg-zinc-50/80 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                              Assigned Workspace Role
+                            </span>
+                            {currentTierIdx >= 0 && (
+                              <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
+                                Tier {currentTierIdx + 1} / {allowedRoles.length}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ring-1 ring-inset ${
-                                ROLE_BADGE_TONE[draftRole] || 'bg-zinc-100 text-zinc-700'
+                                ROLE_BADGE_TONE[draftRole] || 'bg-zinc-100 text-zinc-700 ring-zinc-200'
                               }`}
                             >
                               {draftRole.replace(/_/g, ' ')}
@@ -1149,48 +1199,86 @@ export const TeamPage: React.FC = () => {
                               </span>
                             )}
                           </div>
+                          {draftRoleSpec?.summary && (
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed pt-0.5">
+                              {draftRoleSpec.summary}
+                            </p>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             disabled={!canStepDown}
                             onClick={() => stepModalRoleTier(-1)}
-                            title="Decrease role tier"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={prevStepRole ? `Decrease to ${prevStepRole.replace(/_/g, ' ')}` : 'Lowest tier'}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <ArrowDown className="w-3 h-3 text-rose-500" />
-                            <span>Decrease Role</span>
+                            <span>Decrease</span>
                           </button>
                           <button
                             type="button"
                             disabled={!canStepUp}
                             onClick={() => stepModalRoleTier(1)}
-                            title="Increase role tier"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={nextStepRole ? `Increase to ${nextStepRole.replace(/_/g, ' ')}` : 'Highest tier'}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <ArrowUp className="w-3 h-3 text-emerald-500" />
-                            <span>Increase Role</span>
+                            <span>Increase</span>
                           </button>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {roleOptions.map((opt) => {
-                          const selected = opt.role === draftRole;
-                          return (
+                      {/* Visual Clearance Tier Meter */}
+                      {currentTierIdx >= 0 && (
+                        <div className="flex items-center gap-1" aria-hidden="true">
+                          {allowedRoles.map((r, i) => (
                             <button
-                              key={opt.role}
+                              key={r}
                               type="button"
-                              onClick={() => selectModalRole(opt.role)}
-                              className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-                                selected
-                                  ? 'bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 border-zinc-950 dark:border-white font-semibold'
-                                  : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-zinc-400'
+                              onClick={() => selectModalRole(r)}
+                              title={r.replace(/_/g, ' ')}
+                              className={`h-1.5 flex-1 rounded-full transition-all cursor-pointer ${
+                                i <= currentTierIdx
+                                  ? 'bg-indigo-600 dark:bg-indigo-400'
+                                  : 'bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700'
                               }`}
-                            >
-                              {opt.role.replace(/_/g, ' ')}
-                            </button>
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Grouped Role Selector */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        {ROLE_UI_GROUPS.map((grp) => {
+                          const grpRoles = grp.roles.filter((r) => roleOptions.some((o) => o.role === r));
+                          if (grpRoles.length === 0) return null;
+                          return (
+                            <div key={grp.label} className="space-y-1.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
+                                {grp.label}
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {grpRoles.map((roleKey) => {
+                                  const selected = roleKey === draftRole;
+                                  return (
+                                    <button
+                                      key={roleKey}
+                                      type="button"
+                                      onClick={() => selectModalRole(roleKey)}
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all cursor-pointer ${
+                                        selected
+                                          ? 'bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 border-zinc-950 dark:border-white font-semibold shadow-2xs'
+                                          : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-zinc-400 dark:hover:border-zinc-500'
+                                      }`}
+                                    >
+                                      {roleKey.replace(/_/g, ' ')}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
@@ -1212,18 +1300,26 @@ export const TeamPage: React.FC = () => {
                         </div>
 
                         {canManageAccess && draftRole !== 'SUPER_ADMIN' && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="inline-flex p-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80">
                             <button
                               type="button"
                               onClick={() => setDraftPerms(new Set())}
-                              className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-rose-50 dark:bg-zinc-800 dark:hover:bg-rose-500/15 text-[11px] font-medium text-zinc-600 hover:text-rose-700 dark:text-zinc-300 cursor-pointer"
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                                isMinimalPreset
+                                  ? 'bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 font-semibold shadow-2xs'
+                                  : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+                              }`}
                             >
                               Minimal
                             </button>
                             <button
                               type="button"
                               onClick={() => setDraftPerms(new Set(DEFAULT_ROLE_PERMISSIONS[draftRole] || []))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                                isDefaultPreset
+                                  ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white font-semibold shadow-2xs'
+                                  : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+                              }`}
                             >
                               <RotateCcw className="w-3 h-3" />
                               <span>Default</span>
@@ -1231,7 +1327,11 @@ export const TeamPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setDraftPerms(new Set(PERMISSION_CATALOG.map((p) => p.key)))}
-                              className="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                                isFullPreset
+                                  ? 'bg-indigo-600 text-white font-semibold shadow-2xs'
+                                  : 'text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200'
+                              }`}
                             >
                               Full Access
                             </button>
@@ -1247,12 +1347,18 @@ export const TeamPage: React.FC = () => {
                         <div className="space-y-4">
                           {ACCESS_CATEGORIES.map((cat) => {
                             const catPerms = PERMISSION_CATALOG.filter((p) => p.category === cat);
+                            const catActiveCount = catPerms.filter((p) => draftPerms.has(p.key)).length;
                             return (
                               <div key={cat} className="space-y-2">
-                                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                                  {cat}
-                                </span>
-                                <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                                    {cat}
+                                  </span>
+                                  <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
+                                    {catActiveCount}/{catPerms.length}
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   {catPerms.map((spec) => {
                                     const enabled = draftPerms.has(spec.key);
                                     const isDefault = roleDefaults.has(spec.key);
@@ -1264,7 +1370,7 @@ export const TeamPage: React.FC = () => {
                                         type="button"
                                         disabled={draftRole === 'SUPER_ADMIN'}
                                         onClick={() => toggleDraftPerm(spec.key)}
-                                        className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed ${
+                                        className={`w-full flex items-start justify-between gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed ${
                                           enabled
                                             ? 'bg-white dark:bg-zinc-900 border-indigo-200/80 dark:border-indigo-500/30 shadow-2xs'
                                             : 'bg-zinc-50/70 dark:bg-zinc-950/60 border-zinc-200/70 dark:border-zinc-800 opacity-75 hover:opacity-100'
@@ -1272,7 +1378,7 @@ export const TeamPage: React.FC = () => {
                                       >
                                         <div className="min-w-0">
                                           <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="text-xs font-semibold text-zinc-950 dark:text-white">
+                                            <span className="text-xs font-semibold text-zinc-950 dark:text-white leading-snug">
                                               {spec.label}
                                             </span>
                                             {isCustomGrant && (
@@ -1285,22 +1391,17 @@ export const TeamPage: React.FC = () => {
                                                 - Restricted
                                               </span>
                                             )}
-                                            {!isCustomGrant && !isRevoked && isDefault && (
-                                              <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500 text-[9px] font-medium uppercase">
-                                                Role Default
-                                              </span>
-                                            )}
                                           </div>
-                                          <p className="text-[11px] text-zinc-400 mt-0.5">{spec.description}</p>
+                                          <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{spec.description}</p>
                                         </div>
                                         <span
-                                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                                          className={`mt-0.5 w-8 h-4.5 rounded-full p-0.5 flex items-center shrink-0 transition-colors ${
                                             enabled
-                                              ? 'bg-indigo-600 text-white'
-                                              : 'bg-zinc-200 dark:bg-zinc-800 text-transparent'
+                                              ? 'bg-indigo-600 justify-end'
+                                              : 'bg-zinc-200 dark:bg-zinc-700 justify-start'
                                           }`}
                                         >
-                                          <Check className="w-3.5 h-3.5" />
+                                          <span className="w-3.5 h-3.5 rounded-full bg-white shadow-2xs" />
                                         </span>
                                       </button>
                                     );
@@ -1315,11 +1416,13 @@ export const TeamPage: React.FC = () => {
                   </div>
 
                   {/* Step 1 Footer */}
-                  <div className="px-6 py-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-2 shrink-0 bg-zinc-50/50 dark:bg-zinc-950/40">
+                  <div className="px-6 py-4 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-zinc-50/50 dark:bg-zinc-950/40">
                     <span className="text-[11px] text-zinc-400">
                       {isRoleChanged
-                        ? 'Changing role entirely requires confirmation on next step.'
-                        : 'Adjust permissions directly or switch role above.'}
+                        ? 'Full role change requires confirmation on next step.'
+                        : hasPermissionChanges
+                        ? `${gainedPerms.length > 0 ? `+${gainedPerms.length} granted` : ''}${gainedPerms.length > 0 && removedPerms.length > 0 ? ', ' : ''}${removedPerms.length > 0 ? `-${removedPerms.length} revoked` : ''}`
+                        : 'No unsaved changes yet.'}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -1341,9 +1444,9 @@ export const TeamPage: React.FC = () => {
                       ) : (
                         <button
                           type="button"
-                          disabled={savingAccess || (!canManageAccess && !isRoleChanged)}
+                          disabled={savingAccess || !canManageAccess || !hasPermissionChanges}
                           onClick={() => void applyRoleAndAccessChanges()}
-                          className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
                           {savingAccess && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           <span>Save Access Changes</span>

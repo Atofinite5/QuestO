@@ -1,15 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search
+  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
-import { ApiService, GitHubPrItem, InternEodItem } from '../../services/api';
+import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeHttpUrl } from '../../lib/url';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 function buildGoogleCalendarUrl(m: MeetingItem): string {
   const safeCalUrl = sanitizeHttpUrl(m.calendarEventUrl);
@@ -839,9 +840,18 @@ export const MeetingsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">
-                  Agenda &amp; Linked PR / Quest Notes (Optional)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold uppercase text-zinc-500">
+                    Agenda &amp; Linked PR / Quest Notes (Optional)
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Meeting agenda and PR or quest discussion notes."
+                    onTranscript={(t) =>
+                      setAgendaNotes((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
                 <textarea
                   rows={2}
                   value={agendaNotes}
