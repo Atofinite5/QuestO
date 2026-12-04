@@ -2,9 +2,9 @@ name: Questo CI & Quality Gate
 
 on:
   push:
-    branches: [ main, staging, develop ]
+    branches: [ main, staging, develop, dev ]
   pull_request:
-    branches: [ main, staging, develop ]
+    branches: [ main, staging, develop, dev ]
 
 jobs:
   validate:
@@ -51,6 +51,14 @@ jobs:
         uses: pnpm/action-setup@v3
         with:
           version: 10
+
+      - name: Build & Validate Backend TypeScript
+        run: |
+          echo "Validating backend TypeScript compilation..."
+          cd backend
+          npm ci --no-audit --no-fund
+          npm run build
+          echo "✓ Backend TypeScript compiled cleanly."
 
       - name: Build & Validate React SWC Frontend
         run: |
