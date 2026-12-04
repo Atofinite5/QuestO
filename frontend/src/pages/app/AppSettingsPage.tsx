@@ -549,8 +549,10 @@ export const AppSettingsPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {connectors.map((c) => {
-            const meta = PROVIDER_META[c.id];
+          {connectors
+            .filter((c) => c.id !== 'mail')
+            .map((c) => {
+              const meta = PROVIDER_META[c.id];
             const isBusy = syncBusyId === c.id;
 
             return (
