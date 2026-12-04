@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus
+  Video, Calendar, Users, Copy, Check, Sparkles, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus, Pencil, X
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
 import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
@@ -46,19 +46,31 @@ export const MeetingsPage: React.FC = () => {
   const [workspaceDomain, setWorkspaceDomain] = useState('questo.sbs');
   const [workspaceTeams, setWorkspaceTeams] = useState<WorkspaceTeamGroup[]>([]);
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
+  const [activeTeamId, setActiveTeamId] = useState<string>('ALL');
+  const [inviteMode, setInviteMode] = useState<'team' | 'guest'>('team');
+  const [guestEmails, setGuestEmails] = useState<string[]>([]);
+  const [guestInput, setGuestInput] = useState('');
+  const [addToOrganizerCalendar, setAddToOrganizerCalendar] = useState(false);
   const [preferredProvider, setPreferredProvider] = useState<'questo' | 'msteams' | 'google-meet'>('questo');
   const [customMeetLink, setCustomMeetLink] = useState('');
   const [showNewTeamForm, setShowNewTeamForm] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
 
-  // Per-card direct email invite state
+  // Inline topic rename state
+  const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+
+  // Per-card direct email invite state (internal member or external guest)
   const [inviteTargetByMeeting, setInviteTargetByMeeting] = useState<Record<string, string>>({});
+  const [cardGuestMode, setCardGuestMode] = useState<Record<string, boolean>>({});
+  const [cardGuestEmail, setCardGuestEmail] = useState<Record<string, string>>({});
   const [sendingCardInvite, setSendingCardInvite] = useState<string | null>(null);
   const [cardInviteNotice, setCardInviteNotice] = useState<Record<string, string>>({});
 
   // Form state
-  const [title, setTitle] = useState('1-on-1 Blocker Resolution & Mentorship');
+  const [title, setTitle] = useState('1-on-1 Sync & Blocker Resolution');
   const [agendaNotes, setAgendaNotes] = useState('');
   const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
   const [memberSearch, setMemberSearch] = useState('');
@@ -69,16 +81,17 @@ export const MeetingsPage: React.FC = () => {
   const [duration, setDuration] = useState(30);
   const [isScheduling, setIsScheduling] = useState(false);
   const [lastScheduled, setLastScheduled] = useState<
-    (MeetingItem & { emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string } }) | null
+    (MeetingItem & { emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string }; guestEmails?: string[] }) | null
   >(null);
 
   const loadAll = async () => {
-    const [mtgs, policyData, tsks, eods, ghMetrics] = await Promise.all([
+    const [mtgs, policyData, tsks, eods, ghMetrics, teamData] = await Promise.all([
       ApiService.getMeetings(),
       ApiService.getMeetingPolicy(),
       ApiService.getTasks(),
       ApiService.getRecentEods(),
       ApiService.getGitHubMetrics().catch(() => null),
+      ApiService.getWorkspaceTeams(user?.companyId).catch(() => ({ domain: 'questo.sbs', teams: [] })),
     ]);
     setMeetings(mtgs);
     setAllowMemberMeetings(policyData.policy.allowMemberMeetings);
@@ -86,6 +99,8 @@ export const MeetingsPage: React.FC = () => {
     setTrackedTasks(tsks);
     setRecentEods(eods);
     setTrackedPrs(Array.isArray(ghMetrics?.pullRequests) ? ghMetrics.pullRequests : []);
+    setWorkspaceTeams(teamData.teams);
+    if (teamData.domain) setWorkspaceDomain(teamData.domain);
   };
 
   useEffect(() => {
@@ -112,16 +127,24 @@ export const MeetingsPage: React.FC = () => {
     });
   }, [directory, isExecutive, user?.email]);
 
+  const activeTeamMembers = useMemo(() => {
+    if (activeTeamId === 'ALL') return eligibleInvitees;
+    const team = workspaceTeams.find((t) => t.teamId === activeTeamId);
+    if (!team) return eligibleInvitees;
+    const teamEmailSet = new Set(team.memberEmails.map((e) => e.toLowerCase()));
+    return eligibleInvitees.filter((m) => teamEmailSet.has(m.email.toLowerCase()));
+  }, [activeTeamId, workspaceTeams, eligibleInvitees]);
+
   const filteredInvitees = useMemo(() => {
     const q = debouncedMemberSearch.trim().toLowerCase();
-    if (!q) return eligibleInvitees;
-    return eligibleInvitees.filter(
+    if (!q) return activeTeamMembers;
+    return activeTeamMembers.filter(
       (m) =>
         m.name.toLowerCase().includes(q) ||
         m.email.toLowerCase().includes(q) ||
         m.role.toLowerCase().includes(q)
     );
-  }, [eligibleInvitees, debouncedMemberSearch]);
+  }, [activeTeamMembers, debouncedMemberSearch]);
 
   const toggleRecipient = (email: string) => {
     setSelectedEmails((prev) =>
@@ -129,7 +152,23 @@ export const MeetingsPage: React.FC = () => {
     );
   };
 
-  const toggleTeamSelection = (team: WorkspaceTeamGroup) => {
+  const addGuestEmail = () => {
+    const clean = guestInput.trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setErrorBanner('Enter a valid email address for the guest invite.');
+      return;
+    }
+    if (user?.email && clean === user.email.toLowerCase()) {
+      setErrorBanner('You are already the meeting organizer.');
+      return;
+    }
+    setErrorBanner(null);
+    setGuestEmails((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setGuestInput('');
+  };
+
+  const handleSelectTeam = (team: WorkspaceTeamGroup) => {
+    setActiveTeamId(team.teamId);
     const myEmail = (user?.email || '').toLowerCase();
     const eligibleSet = new Set(eligibleInvitees.map((m) => m.email.toLowerCase()));
     const teamEmails = team.memberEmails.filter((e) => {
@@ -272,8 +311,8 @@ export const MeetingsPage: React.FC = () => {
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorBanner(null);
-    if (!title || (selectedEmails.length === 0 && selectedTeamIds.length === 0)) {
-      setErrorBanner('Select at least one team or platform member to invite.');
+    if (!title.trim() || (selectedEmails.length === 0 && selectedTeamIds.length === 0 && guestEmails.length === 0)) {
+      setErrorBanner('Enter a meeting topic and select at least one team member or guest email.');
       return;
     }
     setIsScheduling(true);
@@ -284,10 +323,12 @@ export const MeetingsPage: React.FC = () => {
         .map((line) => line.trim())
         .filter(Boolean);
 
+      const combinedSummary = [...selectedEmails, ...guestEmails];
       const draftMeeting: MeetingItem = {
         meetingId: 'MTG-' + Math.floor(1003 + Math.random() * 8000),
-        title,
+        title: title.trim(),
         attendees: selectedEmails,
+        guests: guestEmails,
         meetLink: '',
         scheduledAt: `${meetingDate} ${meetingTime}:00`,
         duration: Number(duration),
@@ -296,7 +337,7 @@ export const MeetingsPage: React.FC = () => {
           parsedAgenda.length > 0
             ? parsedAgenda
             : [
-                `1. Sync & dependency check with ${selectedEmails.join(', ')}`,
+                `1. Sync & dependency check with ${combinedSummary.join(', ')}`,
                 '2. Review active PRs, quests & blockers',
                 '3. Align next milestone deliverables',
               ],
@@ -308,12 +349,16 @@ export const MeetingsPage: React.FC = () => {
         ...draftMeeting,
         workspaceId: user?.companyId,
         targetTeams: selectedTeamIds,
+        guestEmails,
+        addToOrganizerCalendar,
         preferredProvider,
         customMeetLink: customMeetLink.trim() || undefined,
       });
       await loadAll();
       setLastScheduled(saved);
       setSelectedEmails([]);
+      setSelectedTeamIds([]);
+      setGuestEmails([]);
       setAgendaNotes('');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Could not schedule meeting.');
@@ -322,18 +367,43 @@ export const MeetingsPage: React.FC = () => {
     }
   };
 
+  const handleRenameSubmit = async (meetingId: string) => {
+    if (!editingTitle.trim() || !user?.email || savingRename) return;
+    setSavingRename(true);
+    setErrorBanner(null);
+    try {
+      await ApiService.updateMeeting(meetingId, {
+        title: editingTitle.trim(),
+        actorEmail: user.email,
+        workspaceId: user.companyId,
+      });
+      setEditingMeetingId(null);
+      await loadAll();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not rename topic.');
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
   const handleDirectCardInvite = async (meetingId: string) => {
-    const recipientEmail = inviteTargetByMeeting[meetingId] || eligibleInvitees[0]?.email;
+    const isGuestTarget = Boolean(cardGuestMode[meetingId]);
+    const recipientEmail = isGuestTarget
+      ? (cardGuestEmail[meetingId] || '').trim().toLowerCase()
+      : inviteTargetByMeeting[meetingId] || eligibleInvitees[0]?.email;
     if (!recipientEmail || !user?.email) return;
     setSendingCardInvite(meetingId);
     setErrorBanner(null);
     try {
-      const result = await ApiService.sendMeetingInvite(meetingId, recipientEmail, user.email);
+      const result = await ApiService.sendMeetingInvite(meetingId, recipientEmail, user.email, user.companyId);
+      if (isGuestTarget) {
+        setCardGuestEmail((prev) => ({ ...prev, [meetingId]: '' }));
+      }
       await loadAll();
       setCardInviteNotice((prev) => ({
         ...prev,
         [meetingId]: result.emailInvites?.sent
-          ? `Sent to ${recipientEmail} (${result.emailInvites.from})`
+          ? `${result.isGuest ? 'Guest invite' : 'Invite'} + calendar attached sent to ${recipientEmail} (from ${result.emailInvites.from || 'team@questo.sbs'})`
           : result.emailInvites?.error || 'Added to meeting; email could not dispatch.',
       }));
     } catch (err) {
@@ -460,8 +530,50 @@ export const MeetingsPage: React.FC = () => {
                 className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-5  space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-zinc-950 dark:text-white">{m.title}</h4>
+                  <div className="min-w-0 flex-1">
+                    {editingMeetingId === m.meetingId ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          className="h-8 px-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-indigo-400 text-xs font-semibold text-zinc-950 dark:text-white flex-1 outline-none"
+                          placeholder="Enter meeting topic..."
+                        />
+                        <button
+                          type="button"
+                          disabled={savingRename || !editingTitle.trim()}
+                          onClick={() => void handleRenameSubmit(m.meetingId)}
+                          className="h-8 px-2.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {savingRename ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingMeetingId(null)}
+                          className="h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 text-[11px] text-zinc-500 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{m.title}</h4>
+                        {(isExecutive || m.createdBy.toLowerCase() === (user?.email || '').toLowerCase()) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMeetingId(m.meetingId);
+                              setEditingTitle(m.title);
+                            }}
+                            title="Rename meeting topic"
+                            className="p-1 rounded-md text-zinc-400 hover:text-indigo-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <span className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
                       {m.scheduledAt} · {m.duration} mins · Host: {m.createdBy}
                     </span>
@@ -488,31 +600,62 @@ export const MeetingsPage: React.FC = () => {
                   </ul>
                 </div>
 
-                {/* Direct platform-only email invite row */}
-                {canCreateMeeting && eligibleInvitees.length > 0 && (
+                {/* Direct member OR external guest email invite row */}
+                {canCreateMeeting && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <select
-                      value={inviteTargetByMeeting[m.meetingId] || eligibleInvitees[0]?.email || ''}
-                      onChange={(e) =>
-                        setInviteTargetByMeeting((prev) => ({ ...prev, [m.meetingId]: e.target.value }))
-                      }
-                      className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                    >
-                      {eligibleInvitees.map((emp) => (
-                        <option key={emp.email} value={emp.email}>
-                          {emp.name} ({emp.role}) — {emp.email}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={sendingCardInvite === m.meetingId}
-                      onClick={() => handleDirectCardInvite(m.meetingId)}
-                      className="px-3 py-1.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-                    >
-                      <Mail className="w-3.5 h-3.5" />
-                      <span>{sendingCardInvite === m.meetingId ? 'Sending...' : 'Email Invite'}</span>
-                    </button>
+                    {isExecutive && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCardGuestMode((prev) => ({ ...prev, [m.meetingId]: !prev[m.meetingId] }))
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                          cardGuestMode[m.meetingId]
+                            ? 'bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-500/15 dark:border-indigo-500/40 dark:text-indigo-300'
+                            : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        {cardGuestMode[m.meetingId] ? 'Guest Email' : 'Team User'}
+                      </button>
+                    )}
+
+                    {cardGuestMode[m.meetingId] && isExecutive ? (
+                      <input
+                        type="email"
+                        value={cardGuestEmail[m.meetingId] || ''}
+                        onChange={(e) =>
+                          setCardGuestEmail((prev) => ({ ...prev, [m.meetingId]: e.target.value }))
+                        }
+                        placeholder="Enter guest email (e.g. client@gmail.com)"
+                        className="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                      />
+                    ) : eligibleInvitees.length > 0 ? (
+                      <select
+                        value={inviteTargetByMeeting[m.meetingId] || eligibleInvitees[0]?.email || ''}
+                        onChange={(e) =>
+                          setInviteTargetByMeeting((prev) => ({ ...prev, [m.meetingId]: e.target.value }))
+                        }
+                        className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                      >
+                        {eligibleInvitees.map((emp) => (
+                          <option key={emp.email} value={emp.email}>
+                            {emp.name} ({emp.role}) — {emp.email}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+
+                    {(cardGuestMode[m.meetingId] || eligibleInvitees.length > 0) && (
+                      <button
+                        type="button"
+                        disabled={sendingCardInvite === m.meetingId}
+                        onClick={() => handleDirectCardInvite(m.meetingId)}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{sendingCardInvite === m.meetingId ? 'Sending...' : 'Send Invite Mail'}</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -523,7 +666,7 @@ export const MeetingsPage: React.FC = () => {
                 )}
 
                 <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-zinc-500">
+                  <div className="flex items-center gap-2 text-zinc-500 min-w-0">
                     <Users className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{(m.attendees || []).join(', ')}</span>
                   </div>
@@ -533,18 +676,11 @@ export const MeetingsPage: React.FC = () => {
                       href={buildGoogleCalendarUrl(m)}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1"
+                      title="Add this call to your Google Calendar"
+                      className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1"
                     >
-                      <Calendar className="w-3.5 h-3.5 text-cyan-500" />
-                      <span>Calendar</span>
-                    </a>
-
-                    <a
-                      href={`${ApiService.API_BASE_URL}/api/meetings/${encodeURIComponent(m.meetingId)}/ics`}
-                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>.ics</span>
+                      <Calendar className="w-3 h-3 text-cyan-500" />
+                      <span>Add to Calendar</span>
                     </a>
 
                     <button
@@ -652,23 +788,26 @@ export const MeetingsPage: React.FC = () => {
               )}
 
               <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Title</label>
+                <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">
+                  Meeting Topic / Title
+                </label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. 1-on-1 Sprint Sync, Architecture Review"
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
 
               <div>
                 <label className="block text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA] mb-1.5">
-                  Meeting Room / Provider
+                  Video Call Provider (Open-Source Ready)
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {[
-                    { id: 'questo' as const, label: 'Questo Video' },
+                    { id: 'questo' as const, label: 'Open Video Call' },
                     { id: 'msteams' as const, label: 'MS Teams' },
                     { id: 'google-meet' as const, label: 'Google Meet' },
                   ].map((opt) => (
@@ -697,90 +836,181 @@ export const MeetingsPage: React.FC = () => {
                 )}
               </div>
 
-              {workspaceTeams.length > 0 && (
-                <div>
-                  <label className="block text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA] mb-1.5">
-                    Invite Team-by-Team (@{workspaceDomain})
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {workspaceTeams.map((team) => {
-                      const active = selectedTeamIds.includes(team.teamId);
-                      return (
-                        <button
-                          key={team.teamId}
-                          type="button"
-                          onClick={() => toggleTeamSelection(team)}
-                          className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-ui cursor-pointer ${
-                            active
-                              ? 'bg-[#4F46E5] dark:bg-[#818CF8] border-[#4F46E5] dark:border-[#818CF8] text-white dark:text-[#09090B]'
-                              : 'bg-[#FAFAFA] dark:bg-[#09090B] border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#4F46E5]'
-                          }`}
-                        >
-                          {team.name} ({team.memberEmails.length})
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold uppercase text-zinc-500">
-                    Invite Platform Members ({selectedEmails.length} selected)
-                  </label>
-                  <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
-                </div>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={memberSearch}
-                    onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Search workspace members..."
-                    className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
-                  />
-                  {isSearchingMembers && (
-                    <Loader2 className="w-3.5 h-3.5 text-indigo-500 animate-spin pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
-                  )}
-                </div>
-                {!isSearchingMembers && (filteredInvitees.length > 0 || debouncedMemberSearch.trim().length > 0) && (
-                  <div className="mt-2 max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
-                    {filteredInvitees.length === 0 ? (
-                      <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
-                    ) : (
-                      filteredInvitees.map((member) => {
-                        const checked = selectedEmails.includes(member.email);
-                        return (
-                          <label
-                            key={member.email}
-                            className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleRecipient(member.email)}
-                                className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-                              />
-                              <div className="truncate">
-                                <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
-                                <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
-                              </div>
-                            </div>
-                            <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
-                              {member.role}
-                            </span>
-                          </label>
-                        );
-                      })
+              {/* 2-Option Invitee Selector: Option 1 (Team + Team Members) | Option 2 (Guest / Another User) */}
+              <div className="space-y-2.5 p-3 rounded-2xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Invitees ({selectedEmails.length} team · {guestEmails.length} guest)
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setInviteMode('team')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        inviteMode === 'team'
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      Team Members ({selectedEmails.length})
+                    </button>
+                    {isExecutive && (
+                      <button
+                        type="button"
+                        onClick={() => setInviteMode('guest')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          inviteMode === 'guest'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        Guest / Email ({guestEmails.length})
+                      </button>
                     )}
                   </div>
-                )}
-                {!isExecutive && (
-                  <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                    CTO / Executive leadership accounts are hidden from member invites.
-                  </p>
+                </div>
+
+                {inviteMode === 'team' ? (
+                  <div className="space-y-2">
+                    {workspaceTeams.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTeamId('ALL')}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
+                            activeTeamId === 'ALL'
+                              ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 border-zinc-900 dark:border-white'
+                              : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
+                          }`}
+                        >
+                          All Workspace ({eligibleInvitees.length})
+                        </button>
+                        {workspaceTeams.map((team) => {
+                          const isViewing = activeTeamId === team.teamId;
+                          const isCheckedTeam = selectedTeamIds.includes(team.teamId);
+                          return (
+                            <button
+                              key={team.teamId}
+                              type="button"
+                              onClick={() => handleSelectTeam(team)}
+                              className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
+                                isViewing || isCheckedTeam
+                                  ? 'bg-[#4F46E5] dark:bg-[#818CF8] border-[#4F46E5] dark:border-[#818CF8] text-white dark:text-[#09090B]'
+                                  : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-[#4F46E5]'
+                              }`}
+                            >
+                              {team.name} ({team.memberEmails.length})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={memberSearch}
+                        onChange={(e) => setMemberSearch(e.target.value)}
+                        placeholder="Search member name or email..."
+                        className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                      {isSearchingMembers && (
+                        <Loader2 className="w-3.5 h-3.5 text-indigo-500 animate-spin pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                      )}
+                    </div>
+
+                    {!isSearchingMembers && (
+                      <div className="max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-white dark:bg-zinc-900">
+                        {filteredInvitees.length === 0 ? (
+                          <p className="p-3 text-xs text-zinc-400">
+                            No members in this team yet. Switch to &quot;Guest / Email&quot; to invite anyone by email.
+                          </p>
+                        ) : (
+                          filteredInvitees.map((member) => {
+                            const checked = selectedEmails.includes(member.email);
+                            return (
+                              <label
+                                key={member.email}
+                                className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleRecipient(member.email)}
+                                    className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                                  />
+                                  <div className="truncate">
+                                    <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
+                                    <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
+                                  </div>
+                                </div>
+                                <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+                                  {member.role}
+                                </span>
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                    {!isExecutive && (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        Executive hierarchy accounts are restricted for contributor calls.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="email"
+                        value={guestInput}
+                        onChange={(e) => setGuestInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addGuestEmail();
+                          }
+                        }}
+                        placeholder="Enter user or external guest email (e.g. name@gmail.com)"
+                        className="flex-1 h-9 px-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={addGuestEmail}
+                        className="h-9 px-3 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Add Guest</span>
+                      </button>
+                    </div>
+                    {guestEmails.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {guestEmails.map((ge) => (
+                          <span
+                            key={ge}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[11px] font-mono text-indigo-700 dark:text-indigo-300"
+                          >
+                            <span>{ge}</span>
+                            <button
+                              type="button"
+                              onClick={() => setGuestEmails((prev) => prev.filter((x) => x !== ge))}
+                              className="hover:text-rose-600 cursor-pointer"
+                              aria-label={`Remove guest ${ge}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-zinc-400">
+                        External guests receive the call link + calendar invite (.ics) from <span className="font-mono">team@questo.sbs</span> so they can join with 1 click.
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -861,13 +1091,25 @@ export const MeetingsPage: React.FC = () => {
                 />
               </div>
 
+              {isExecutive && (
+                <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={addToOrganizerCalendar}
+                    onChange={(e) => setAddToOrganizerCalendar(e.target.checked)}
+                    className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Also mark on my Google Calendar (recipients always get email + calendar invite from team@questo.sbs)</span>
+                </label>
+              )}
+
               <button
                 type="submit"
-                disabled={isScheduling || (selectedEmails.length === 0 && selectedTeamIds.length === 0)}
+                disabled={isScheduling || (selectedEmails.length === 0 && selectedTeamIds.length === 0 && guestEmails.length === 0)}
                 className="w-full h-9 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] font-semibold text-xs disabled:opacity-50 transition-ui flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Video className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>{isScheduling ? 'Provisioning & Sending...' : 'Create Meeting & Send Team Mail'}</span>
+                <span>{isScheduling ? 'Provisioning & Sending via team@questo.sbs...' : 'Create Call & Mail Calendar Invite'}</span>
               </button>
             </form>
           )}
@@ -886,7 +1128,7 @@ export const MeetingsPage: React.FC = () => {
               {lastScheduled.emailInvites && (
                 <p className={`text-[11px] font-medium ${lastScheduled.emailInvites.sent ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
                   {lastScheduled.emailInvites.sent
-                    ? `Direct email invite dispatched to ${lastScheduled.emailInvites.to?.join(', ')} (${lastScheduled.emailInvites.from})`
+                    ? `Emailed join link & invite.ics calendar file to ${lastScheduled.emailInvites.to?.join(', ')} from ${lastScheduled.emailInvites.from || 'team@questo.sbs'}`
                     : `Email notice: ${lastScheduled.emailInvites.error || 'Could not dispatch'}`}
                 </p>
               )}
@@ -918,15 +1160,10 @@ export const MeetingsPage: React.FC = () => {
                   href={buildGoogleCalendarUrl(lastScheduled)}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200"
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1"
                 >
-                  + Google Calendar
-                </a>
-                <a
-                  href={`${ApiService.API_BASE_URL}/api/meetings/${encodeURIComponent(lastScheduled.meetingId)}/ics`}
-                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200"
-                >
-                  .ics
+                  <Calendar className="w-3 h-3 text-cyan-500" />
+                  <span>Add to Calendar</span>
                 </a>
               </div>
             </div>

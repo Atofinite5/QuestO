@@ -29,45 +29,114 @@ const FUNCTIONAL_OPTIONS: Array<{ value: FunctionalRole; label: string; desc: st
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const inviteParam = (searchParams.get('invite') || '').trim();
+  const inviteParam = (searchParams.get('invite') || '').trim().toUpperCase();
+  const emailParam = (searchParams.get('email') || '').trim().toLowerCase();
   const slackCodeParam = (searchParams.get('slack_code') || '').trim();
+  const googleCodeParam = (searchParams.get('google_code') || '').trim();
+  const googleOnboardingParam = (searchParams.get('google_onboarding') || '').trim();
   const oauthErrorParam = (searchParams.get('oauth_error') || '').trim();
   const oauthSetupParam = (searchParams.get('oauth_setup') || '').trim();
+  const sessionExpiredParam = searchParams.get('session_expired') === '1';
 
-  const { login, createWorkspace, joinWorkspace, completeSlackJoin } = useAuth();
+  const {
+    login,
+    createWorkspace,
+    joinWorkspace,
+    completeSlackJoin,
+    completeGoogleCode,
+    createWorkspaceWithGoogle,
+    joinWorkspaceWithGoogle,
+  } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
 
-  const [tab, setTab] = useState<AuthTab>(inviteParam ? 'join' : 'create');
+  const [tab, setTab] = useState<AuthTab>(
+    inviteParam ? (emailParam ? 'signin' : 'join') : 'create'
+  );
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(emailParam);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [leaderRole, setLeaderRole] = useState<'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR'>('CTO');
   const [inviteCode, setInviteCode] = useState(inviteParam);
   const [functionalRole, setFunctionalRole] = useState<FunctionalRole>('DEVELOPER');
+  const [googleOnboardMode, setGoogleOnboardMode] = useState<'join' | 'create'>(
+    inviteParam ? 'join' : 'create'
+  );
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    if (inviteParam) {
-      setTab('join');
-      setInviteCode(inviteParam);
+  const googleProfile = React.useMemo(() => {
+    if (!googleOnboardingParam) return null;
+    try {
+      const b64 = googleOnboardingParam.split('.')[0]?.replace(/-/g, '+').replace(/_/g, '/');
+      if (!b64) return null;
+      const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+      const parsed = JSON.parse(atob(padded)) as { email?: string; name?: string };
+      if (!parsed?.email) return null;
+      return { email: parsed.email, name: parsed.name || parsed.email.split('@')[0] };
+    } catch {
+      return null;
     }
-  }, [inviteParam]);
+  }, [googleOnboardingParam]);
 
   useEffect(() => {
+    if (emailParam) setEmail(emailParam);
+    if (inviteParam) {
+      setInviteCode(inviteParam);
+      setGoogleOnboardMode('join');
+      setTab(emailParam ? 'signin' : 'join');
+    }
+  }, [inviteParam, emailParam]);
+
+  useEffect(() => {
+    if (sessionExpiredParam) {
+      setTab('signin');
+      setErrorMessage(
+        'Your previous session expired or was reset after a server update. Sign in again with your email or click Continue with Google.'
+      );
+      return;
+    }
     if (oauthErrorParam) {
-      setTab('join');
+      setTab('signin');
       setErrorMessage(oauthErrorParam);
       return;
     }
     if (oauthSetupParam === 'slack') {
       setTab('join');
       setErrorMessage(
-        'Slack OAuth is not configured yet. Ask your workspace admin to add SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in Settings → Integrations.'
+        'Slack OAuth needs SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in backend/.env. Use your Workspace Code or Email Sign-In meanwhile.'
       );
       return;
+    }
+    if (oauthSetupParam === 'google') {
+      setTab('signin');
+      setErrorMessage(
+        'Google OAuth needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend/.env. You can still sign in using your email and temporary password.'
+      );
+      return;
+    }
+    if (googleCodeParam) {
+      let active = true;
+      setIsLoading(true);
+      setErrorMessage('');
+      void completeGoogleCode(googleCodeParam).then((res) => {
+        if (!active) return;
+        setIsLoading(false);
+        if (res.success) {
+          navigate('/app');
+        } else {
+          setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('google_code');
+            return next;
+          });
+          setErrorMessage(res.message);
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
     if (!slackCodeParam) return;
     let active = true;
@@ -91,7 +160,7 @@ export const LoginPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [slackCodeParam, oauthErrorParam, oauthSetupParam, completeSlackJoin, navigate, setSearchParams]);
+  }, [slackCodeParam, googleCodeParam, oauthErrorParam, oauthSetupParam, sessionExpiredParam, completeSlackJoin, completeGoogleCode, navigate, setSearchParams]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,6 +308,200 @@ export const LoginPage: React.FC = () => {
               </div>
             </div>
 
+            {googleOnboardingParam ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate">
+                      Verified Google Account: {googleProfile?.name || 'Google User'}
+                    </p>
+                    <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 truncate">
+                      {googleProfile?.email || 'Authenticated via Google OAuth'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchParams((prev) => {
+                        const next = new URLSearchParams(prev);
+                        next.delete('google_onboarding');
+                        return next;
+                      });
+                    }}
+                    className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Switch account
+                  </button>
+                </div>
+
+                <div className="inline-flex p-1 rounded-lg bg-[#F4F4F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleOnboardMode('join');
+                      setErrorMessage('');
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                      googleOnboardMode === 'join'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                        : 'text-zinc-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    Join Workspace with Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleOnboardMode('create');
+                      setErrorMessage('');
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                      googleOnboardMode === 'create'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                        : 'text-zinc-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    Create Workspace (First Creator)
+                  </button>
+                </div>
+
+                {errorMessage && (
+                  <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                {googleOnboardMode === 'join' ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setErrorMessage('');
+                      if (!inviteCode.trim()) {
+                        setErrorMessage('Enter the Workspace Code shared by your CEO or CTO.');
+                        return;
+                      }
+                      setIsLoading(true);
+                      const res = await joinWorkspaceWithGoogle({
+                        onboardingToken: googleOnboardingParam,
+                        inviteCode: inviteCode.trim().toUpperCase(),
+                        role: functionalRole,
+                      });
+                      setIsLoading(false);
+                      if (res.success) navigate('/app');
+                      else setErrorMessage(res.message);
+                    }}
+                    className="space-y-3.5"
+                  >
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Workspace Code
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={inviteCode}
+                        onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                        placeholder="e.g. QST-9A4B21"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono tracking-wider uppercase focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Functional Track
+                      </label>
+                      <select
+                        value={functionalRole}
+                        onChange={(e) => setFunctionalRole(e.target.value as FunctionalRole)}
+                        aria-label="Functional Track"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      >
+                        {FUNCTIONAL_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-zinc-400 mt-1">
+                        You join with 0 admin permissions. Your Workspace Creator or CEO/CTO assigns hierarchy roles &amp; permissions later.
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>{isLoading ? 'Joining Workspace...' : 'Enter Workspace with Google'}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setErrorMessage('');
+                      if (!workspaceName.trim()) {
+                        setErrorMessage('Enter your company or startup workspace name.');
+                        return;
+                      }
+                      setIsLoading(true);
+                      const res = await createWorkspaceWithGoogle({
+                        onboardingToken: googleOnboardingParam,
+                        workspaceName: workspaceName.trim(),
+                        role: leaderRole,
+                      });
+                      setIsLoading(false);
+                      if (res.success) navigate('/app');
+                      else setErrorMessage(res.message);
+                    }}
+                    className="space-y-3.5"
+                  >
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Company / Startup Workspace Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder="e.g. Acme Robotics"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                        Creator Executive Role (Full Permissions)
+                      </label>
+                      <select
+                        value={leaderRole}
+                        onChange={(e) => setLeaderRole(e.target.value as 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR')}
+                        aria-label="Creator Executive Role"
+                        className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                      >
+                        {HIERARCHY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-zinc-400 mt-1">
+                        As First Creator, you hold all permissions and explicitly delegate CEO/CTO/team permissions in User Management.
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>{isLoading ? 'Creating Workspace...' : 'Launch Workspace as First Creator'}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </form>
+                )}
+              </div>
+            ) : (
+            <>
             <form onSubmit={handleSubmit} className="space-y-4">
               {tab === 'create' && (
                 <>
@@ -427,16 +690,34 @@ export const LoginPage: React.FC = () => {
               </button>
             </form>
 
-            {tab !== 'create' && (
-              <div className="space-y-2.5 pt-1">
-                <div className="relative flex items-center">
-                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
-                  <span className="mx-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Or connect via workspace Slack
-                  </span>
-                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
-                </div>
+            <div className="space-y-2.5 pt-1">
+              <div className="relative flex items-center">
+                <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+                <span className="mx-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Or 1-click OAuth sign in
+                </span>
+                <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+              </div>
 
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  setErrorMessage('');
+                  window.location.href = ApiService.getGoogleAuthUrl(inviteCode || inviteParam || undefined);
+                }}
+                className="w-full h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-semibold text-xs transition-ui flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                </svg>
+                <span>Continue with Google (CEO, CTO &amp; Team)</span>
+              </button>
+
+              {tab !== 'create' && (
                 <button
                   type="button"
                   disabled={isLoading}
@@ -456,29 +737,12 @@ export const LoginPage: React.FC = () => {
                   </svg>
                   <span>Connect / Join with Slack</span>
                 </button>
-
-                <button
-                  type="button"
-                  disabled
-                  className="w-full h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-zinc-500 dark:text-zinc-400 font-semibold text-xs flex items-center justify-between cursor-not-allowed opacity-85"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-                    </svg>
-                    <span>Continue with Google</span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                    Coming Soon
-                  </span>
-                </button>
-                <p className="text-[11px] text-center text-zinc-400">
-                  Verifies your Slack identity and automatically joins your linked QuestO organization — no invite code needed.
-                </p>
-              </div>
+              )}
+              <p className="text-[11px] text-center text-zinc-400">
+                Google Sign-In auto-activates invited emails, or lets new users enter a Workspace Code / create a new organization.
+              </p>
+            </div>
+            </>
             )}
 
             <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">

@@ -10,7 +10,8 @@ import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { usersRouter } from './routes/users.js';
 import { workspacesRouter } from './routes/workspaces.js';
-import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, resolveTeamMemberEmails } from './services/workspaceService.js';
+import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, isWorkspaceCreator, resolveTeamMemberEmails } from './services/workspaceService.js';
+import { verifyAuthToken } from './services/userAuthService.js';
 import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -496,24 +497,50 @@ app.patch('/api/meetings/policy', async (req, res) => {
 
 app.post('/api/meetings', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  let tokenEmail = '';
+  if (bearer) {
+    const payload = verifyAuthToken(bearer);
+    if (!payload) {
+      console.warn('[meetings] POST 401: invalid-or-expired bearer token');
+      return res.status(401).json({ status: 'error', message: 'Invalid or expired session token.' });
+    }
+    tokenEmail = payload.email.toLowerCase();
+  }
+
   const meeting = req.body;
   if (!meeting?.meetingId || !meeting?.title) {
     return res.status(400).json({ status: 'error', message: 'meetingId and title are required' });
   }
 
-  const directory = await getWorkspaceDirectory(meeting.workspaceId ? String(meeting.workspaceId) : orgId);
+  const scopedWsId = meeting.workspaceId ? String(meeting.workspaceId) : orgId;
+  const directory = await getWorkspaceDirectory(scopedWsId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
-  const organizerEmail = String(meeting.createdBy || '').trim().toLowerCase();
-  const organizer = dirMap.get(organizerEmail);
+  const organizerEmail = (tokenEmail || String(meeting.createdBy || req.headers['x-questo-actor'] || '')).trim().toLowerCase();
+  if (!organizerEmail) {
+    console.warn('[meetings] POST 401: missing organizer identity');
+    return res.status(401).json({ status: 'error', message: 'Authenticated organizer identity is required.' });
+  }
+  let organizer = dirMap.get(organizerEmail);
+  if (!organizer && scopedWsId) {
+    const globalDir = await getWorkspaceDirectory(undefined);
+    for (const u of globalDir) {
+      if (!dirMap.has(u.email.toLowerCase())) dirMap.set(u.email.toLowerCase(), u);
+    }
+    organizer = dirMap.get(organizerEmail);
+  }
 
   if (!organizer) {
-    return res.status(403).json({
+    console.warn(`[meetings] POST 401: unknown organizer ${organizerEmail} in scope ${scopedWsId || 'global'}`);
+    return res.status(401).json({
       status: 'error',
-      message: 'Organizer account is not a verified member of this QuestO workspace.',
+      message: 'Organizer account is not authenticated or registered in this QuestO workspace.',
     });
   }
 
-  const isExecutive = EXECUTIVE_HIERARCHY_ROLES.has(organizer.role);
+  const isOrganizerCreator = isWorkspaceCreator(scopedWsId, organizer.email);
+  const isExecutive = isOrganizerCreator || HIERARCHY_ROLES.has(organizer.role) || EXECUTIVE_HIERARCHY_ROLES.has(organizer.role);
   if (!isExecutive && !store.meetingPolicy.allowMemberMeetings) {
     return res.status(403).json({
       status: 'error',
@@ -522,12 +549,13 @@ app.post('/api/meetings', async (req, res) => {
   }
 
   const rawAttendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const rawGuests: string[] = Array.isArray(meeting.guestEmails) ? meeting.guestEmails : [];
   const requestedTeams: string[] = Array.isArray(meeting.targetTeams) ? meeting.targetTeams.map(String) : [];
   const teamResolution = requestedTeams.length > 0
     ? resolveTeamMemberEmails(meeting.workspaceId ? String(meeting.workspaceId) : undefined, requestedTeams)
     : { emails: [], teamLabels: [] };
 
-  const cleanAttendees = Array.from(
+  const combinedMemberCandidates = Array.from(
     new Set(
       [...rawAttendees, ...teamResolution.emails]
         .map((e) => String(e || '').trim().toLowerCase())
@@ -535,24 +563,54 @@ app.post('/api/meetings', async (req, res) => {
     )
   );
 
-  if (cleanAttendees.length === 0) {
-    return res.status(400).json({
-      status: 'error',
-      message: 'Please select at least one team or platform member to invite.',
-    });
+  const canonicalInternalAttendees: string[] = [];
+  const cleanGuestEmails: string[] = Array.from(
+    new Set(
+      rawGuests
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => isValidEmail(e) && e !== organizerEmail)
+    )
+  );
+
+  const unknownEmails: string[] = [];
+  for (const e of combinedMemberCandidates) {
+    const found = dirMap.get(e);
+    if (found) {
+      canonicalInternalAttendees.push(found.email);
+    } else if (isExecutive && isValidEmail(e)) {
+      if (!cleanGuestEmails.includes(e)) cleanGuestEmails.push(e);
+    } else {
+      unknownEmails.push(e);
+    }
   }
 
-  const unknownEmails = cleanAttendees.filter((e) => !dirMap.has(e));
   if (unknownEmails.length > 0) {
     return res.status(400).json({
       status: 'error',
-      message: `Only existing QuestO workspace members can be invited. Not found in platform: ${unknownEmails.join(', ')}`,
+      message: isExecutive
+        ? `Invalid email address(es): ${unknownEmails.join(', ')}`
+        : `Only existing QuestO workspace members can be invited. Not found in platform: ${unknownEmails.join(', ')}`,
+    });
+  }
+
+  if (!isExecutive && cleanGuestEmails.length > 0) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Only Hierarchy leadership can invite external guests to calls.',
+    });
+  }
+
+  const allRecipients = Array.from(new Set([...canonicalInternalAttendees, ...cleanGuestEmails]));
+  if (allRecipients.length === 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'Please select at least one team, member, or guest email to invite.',
     });
   }
 
   if (!isExecutive) {
-    const restrictedTargets = cleanAttendees.filter((e) => {
-      const target = dirMap.get(e);
+    const restrictedTargets = canonicalInternalAttendees.filter((e) => {
+      const target = dirMap.get(e.toLowerCase());
       return target && EXECUTIVE_HIERARCHY_ROLES.has(target.role);
     });
     if (restrictedTargets.length > 0) {
@@ -566,18 +624,18 @@ app.post('/api/meetings', async (req, res) => {
   const safeAgenda = Array.isArray(meeting.agenda) ? meeting.agenda.map((a: unknown) => String(a)) : [];
   const safeDuration = Math.max(5, Number(meeting.duration || 30) || 30);
   const safeMeetingId = String(meeting.meetingId).replace(/[^A-Za-z0-9_.-]/g, '') || `MTG-${randomIdSuffix(2)}`;
-  const canonicalAttendees = cleanAttendees.map((e) => dirMap.get(e)!.email);
   let provisioned;
   try {
     provisioned = await provisionRealMeetingRoom({
       meetingId: safeMeetingId,
       title: String(meeting.title).trim(),
-      attendees: canonicalAttendees,
+      attendees: allRecipients,
       scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),
       duration: safeDuration,
       agenda: safeAgenda,
       preferredProvider: meeting.preferredProvider,
       customMeetLink: meeting.customMeetLink,
+      addToOrganizerCalendar: Boolean(meeting.addToOrganizerCalendar),
     });
   } catch (err) {
     const code = typeof (err as any)?.statusCode === 'number' ? (err as any).statusCode : 502;
@@ -608,9 +666,12 @@ app.post('/api/meetings', async (req, res) => {
     type: resolvedType,
     agenda: safeAgenda,
     status: resolvedMeetingStatus,
-    attendees: canonicalAttendees,
+    attendees: allRecipients,
+    guests: cleanGuestEmails,
     createdBy: organizer.email,
     meetLink: provisioned.meetLink,
+    provider: provisioned.provider,
+    calendarEventUrl: provisioned.calendarEventUrl,
   };
 
   await DataService.createMeeting(savedMeeting);
@@ -620,7 +681,14 @@ app.post('/api/meetings', async (req, res) => {
     meetingId: String(savedMeeting.meetingId),
     title: String(savedMeeting.title),
     date: String(savedMeeting.scheduledAt || ''),
-    attendees: canonicalAttendees,
+    attendees: allRecipients,
+  });
+
+  const icsContent = buildMeetingIcs(savedMeeting, {
+    organizerEmail: 'team@questo.sbs',
+    organizerName: organizer.name || 'QuestO',
+    attendees: allRecipients,
+    method: 'REQUEST',
   });
 
   let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } | undefined;
@@ -633,35 +701,64 @@ app.post('/api/meetings', async (req, res) => {
         ? 'Google Meet'
         : provisioned.provider === 'custom'
         ? 'Custom Meeting Room'
-        : 'Questo Video';
-    const rendered = renderQuestOEmailTemplate('meeting_invite', {
-      meetingTitle: savedMeeting.title,
-      scheduledAt: savedMeeting.scheduledAt,
-      duration: savedMeeting.duration,
-      meetLink: savedMeeting.meetLink,
-      calendarEventUrl: provisioned.calendarEventUrl,
-      icsUrl: `${env.publicUrl}/api/meetings/${encodeURIComponent(savedMeeting.meetingId)}/ics`,
-      agenda: savedMeeting.agenda,
-      organizerName: organizer.name,
-      organizerEmail: organizer.email,
-      isExecutiveOrganizer: isExecutive,
-      teamLabel,
-      providerLabel,
-    });
-    const allParticipants = Array.from(new Set([...canonicalAttendees, organizer.email]));
-    const sent = await sendEmail({
-      to: allParticipants,
-      replyTo: isExecutive ? undefined : organizer.email,
-      subject: rendered.subject,
-      text: rendered.text,
-      html: rendered.html,
-      displayName: isExecutive ? undefined : `${organizer.name} (${organizer.email}) via Questo`,
-    });
+        : 'QuestO Open Video Call';
+    const remoteIcsUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(env.publicUrl)
+      ? undefined
+      : `${env.publicUrl}/api/meetings/${encodeURIComponent(savedMeeting.meetingId)}/ics`;
+    const calAttachments = [
+      {
+        filename: 'invite.ics',
+        content: icsContent,
+        contentType: 'text/calendar; charset=utf-8; method=REQUEST',
+      },
+    ];
+
+    const dispatchedTo: string[] = [];
+    let lastError: string | undefined;
+    let finalFrom = 'team@questo.sbs';
+
+    const sendBatch = async (targets: string[], isGuestBatch: boolean) => {
+      if (targets.length === 0) return;
+      const rendered = renderQuestOEmailTemplate('meeting_invite', {
+        meetingTitle: savedMeeting.title,
+        scheduledAt: savedMeeting.scheduledAt,
+        duration: savedMeeting.duration,
+        meetLink: savedMeeting.meetLink,
+        calendarEventUrl: provisioned.calendarEventUrl,
+        icsUrl: remoteIcsUrl,
+        agenda: savedMeeting.agenda,
+        organizerName: organizer.name,
+        organizerEmail: organizer.email,
+        isExecutiveOrganizer: isExecutive,
+        teamLabel: isGuestBatch ? undefined : teamLabel,
+        providerLabel,
+        isGuest: isGuestBatch,
+        hasIcsAttachment: true,
+      });
+      const sent = await sendEmail({
+        to: targets,
+        fromEmail: 'team@questo.sbs',
+        replyTo: organizer.email,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+        displayName: isExecutive ? 'QuestO Team' : `${organizer.name} via QuestO`,
+        attachments: calAttachments,
+      });
+      finalFrom = sent.from || 'team@questo.sbs';
+      if (sent.sent) dispatchedTo.push(...sent.to);
+      else if (sent.error) lastError = sent.error;
+    };
+
+    const internalOnly = canonicalInternalAttendees.filter((e) => !cleanGuestEmails.includes(e.toLowerCase()));
+    await sendBatch(internalOnly, false);
+    await sendBatch(cleanGuestEmails, true);
+
     emailResult = {
-      sent: sent.sent,
-      from: isExecutive ? sent.from : `${organizer.email} (via ${sent.from})`,
-      to: sent.to,
-      error: sent.error,
+      sent: dispatchedTo.length > 0,
+      from: finalFrom,
+      to: dispatchedTo,
+      error: dispatchedTo.length === 0 ? lastError : undefined,
     };
   }
 
@@ -670,9 +767,78 @@ app.post('/api/meetings', async (req, res) => {
     meeting: savedMeeting,
     provider: provisioned.provider,
     teamsInvited: teamResolution.teamLabels,
+    guestEmails: cleanGuestEmails,
     calendarEventUrl: provisioned.calendarEventUrl,
     emailInvites: emailResult,
   });
+});
+
+app.patch('/api/meetings/:id', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  let tokenEmail = '';
+  if (bearer) {
+    const payload = verifyAuthToken(bearer);
+    if (!payload) {
+      console.warn('[meetings] PATCH 401: invalid-or-expired bearer token');
+      return res.status(401).json({ status: 'error', message: 'Invalid or expired session token.' });
+    }
+    tokenEmail = payload.email.toLowerCase();
+  }
+
+  const actorEmail = (
+    tokenEmail ||
+    String(req.body?.actorEmail || req.headers['x-questo-actor'] || '')
+  )
+    .trim()
+    .toLowerCase();
+  if (!actorEmail) {
+    console.warn('[meetings] PATCH 401: missing actor identity');
+    return res.status(401).json({ status: 'error', message: 'Authentication is required to update meetings.' });
+  }
+
+  const scopedWsId = req.body?.workspaceId ? String(req.body.workspaceId) : orgId;
+  const directory = await getWorkspaceDirectory(scopedWsId);
+  let actor = directory.find((u) => u.email.toLowerCase() === actorEmail);
+  if (!actor && scopedWsId) {
+    const globalDir = await getWorkspaceDirectory(undefined);
+    actor = globalDir.find((u) => u.email.toLowerCase() === actorEmail);
+  }
+  if (!actor) {
+    console.warn(`[meetings] PATCH 401: unknown actor ${actorEmail}`);
+    return res.status(401).json({ status: 'error', message: 'Actor account is not authenticated in this QuestO workspace.' });
+  }
+
+  const meetings = await DataService.getMeetings(orgId);
+  const target = meetings.find((m) => m.meetingId === req.params.id);
+  if (!target) {
+    return res.status(404).json({ status: 'error', message: 'Meeting not found' });
+  }
+
+  const isExecutive =
+    isWorkspaceCreator(scopedWsId, actor.email) ||
+    HIERARCHY_ROLES.has(actor.role) ||
+    EXECUTIVE_HIERARCHY_ROLES.has(actor.role);
+  if (!isExecutive && target.createdBy.toLowerCase() !== actor.email.toLowerCase()) {
+    return res.status(403).json({ status: 'error', message: 'Only Hierarchy leadership or the meeting host can rename or edit this call.' });
+  }
+
+  const nextTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  if (req.body?.title !== undefined && !nextTitle) {
+    return res.status(400).json({ status: 'error', message: 'Meeting topic cannot be empty.' });
+  }
+
+  const updated: MeetingRecord = {
+    ...target,
+    title: nextTitle || target.title,
+    scheduledAt: typeof req.body?.scheduledAt === 'string' && req.body.scheduledAt.trim() ? req.body.scheduledAt.trim() : target.scheduledAt,
+    duration: typeof req.body?.duration === 'number' && req.body.duration >= 5 ? req.body.duration : target.duration,
+    agenda: Array.isArray(req.body?.agenda) ? req.body.agenda.map(String) : target.agenda,
+  };
+  await DataService.updateMeeting(updated);
+
+  return res.json({ status: 'success', meeting: updated });
 });
 
 app.post('/api/meetings/:id/invite', async (req, res) => {
@@ -684,7 +850,8 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
 
-  const directory = await getWorkspaceDirectory(workspaceId ? String(workspaceId) : orgId);
+  const scopedWsId = workspaceId ? String(workspaceId) : orgId;
+  const directory = await getWorkspaceDirectory(scopedWsId);
   const dirMap = new Map(directory.map((u) => [u.email.toLowerCase(), u]));
   const actor = dirMap.get(String(actorEmail || '').trim().toLowerCase());
 
@@ -695,7 +862,10 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
     });
   }
 
-  const isExecutive = EXECUTIVE_HIERARCHY_ROLES.has(actor.role);
+  const isExecutive =
+    isWorkspaceCreator(scopedWsId, actor.email) ||
+    HIERARCHY_ROLES.has(actor.role) ||
+    EXECUTIVE_HIERARCHY_ROLES.has(actor.role);
   if (!isExecutive && !store.meetingPolicy.allowMemberMeetings) {
     return res.status(403).json({
       status: 'error',
@@ -704,54 +874,87 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   }
 
   const recipientKey = String(recipientEmail || '').trim().toLowerCase();
-  const recipient = dirMap.get(recipientKey);
-  if (!recipient) {
+  if (!isValidEmail(recipientKey)) {
+    return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
+  }
+  const internalRecipient = dirMap.get(recipientKey);
+  if (!internalRecipient && !isExecutive) {
     return res.status(400).json({
       status: 'error',
       message: `Recipient ${recipientEmail || ''} does not exist in this QuestO platform workspace.`,
     });
   }
 
-  if (!isExecutive && EXECUTIVE_HIERARCHY_ROLES.has(recipient.role)) {
+  if (!isExecutive && internalRecipient && EXECUTIVE_HIERARCHY_ROLES.has(internalRecipient.role)) {
     return res.status(403).json({
       status: 'error',
-      message: `Members/interns cannot send meeting links to CTO or Executive hierarchy (${recipient.email}).`,
+      message: `Members/interns cannot send meeting links to CTO or Executive hierarchy (${internalRecipient.email}).`,
     });
   }
 
-  if (!targetMeeting.attendees.some((e) => e.toLowerCase() === recipient.email.toLowerCase())) {
-    targetMeeting.attendees.push(recipient.email);
-    await DataService.updateMeeting(targetMeeting);
+  const canonicalEmail = internalRecipient?.email || recipientKey;
+  const isGuestInvite = !internalRecipient;
+
+  if (!targetMeeting.attendees.some((e) => e.toLowerCase() === canonicalEmail.toLowerCase())) {
+    targetMeeting.attendees.push(canonicalEmail);
   }
+  if (isGuestInvite) {
+    targetMeeting.guests = targetMeeting.guests || [];
+    if (!targetMeeting.guests.some((e) => e.toLowerCase() === canonicalEmail.toLowerCase())) {
+      targetMeeting.guests.push(canonicalEmail);
+    }
+  }
+  await DataService.updateMeeting(targetMeeting);
 
   let emailResult: { sent: boolean; from?: string; to?: string[]; error?: string } = {
     sent: false,
-    to: [recipient.email],
-    error: 'Email provider (SMTP) is not configured.',
+    to: [canonicalEmail],
+    error: 'Email provider is not configured.',
   };
 
   if (isMailConfigured()) {
+    const icsContent = buildMeetingIcs(targetMeeting, {
+      organizerEmail: 'team@questo.sbs',
+      organizerName: actor.name || 'QuestO',
+      attendees: targetMeeting.attendees,
+      method: 'REQUEST',
+    });
+    const remoteIcsUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(env.publicUrl)
+      ? undefined
+      : `${env.publicUrl}/api/meetings/${encodeURIComponent(targetMeeting.meetingId)}/ics`;
     const rendered = renderQuestOEmailTemplate('meeting_invite', {
       meetingTitle: targetMeeting.title,
       scheduledAt: targetMeeting.scheduledAt,
       duration: targetMeeting.duration,
       meetLink: targetMeeting.meetLink,
+      calendarEventUrl: targetMeeting.calendarEventUrl,
+      icsUrl: remoteIcsUrl,
       agenda: targetMeeting.agenda,
       organizerName: actor.name,
       organizerEmail: actor.email,
       isExecutiveOrganizer: isExecutive,
+      isGuest: isGuestInvite,
+      hasIcsAttachment: true,
     });
     const sent = await sendEmail({
-      to: [recipient.email],
-      replyTo: isExecutive ? undefined : actor.email,
+      to: [canonicalEmail],
+      fromEmail: 'team@questo.sbs',
+      replyTo: actor.email,
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
-      displayName: isExecutive ? undefined : `${actor.name} (${actor.email}) via QuestO`,
+      displayName: isExecutive ? 'QuestO Team' : `${actor.name} via QuestO`,
+      attachments: [
+        {
+          filename: 'invite.ics',
+          content: icsContent,
+          contentType: 'text/calendar; charset=utf-8; method=REQUEST',
+        },
+      ],
     });
     emailResult = {
       sent: sent.sent,
-      from: isExecutive ? sent.from : `${actor.email} (via ${sent.from})`,
+      from: sent.from,
       to: sent.to,
       error: sent.error,
     };
@@ -760,6 +963,7 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   return res.json({
     status: emailResult.sent ? 'success' : 'partial',
     meeting: targetMeeting,
+    isGuest: isGuestInvite,
     emailInvites: emailResult,
   });
 });
@@ -970,7 +1174,12 @@ app.get('/api/meetings/:id/ics', async (req, res) => {
   if (!target) {
     return res.status(404).json({ status: 'error', message: 'Meeting not found' });
   }
-  const ics = buildMeetingIcs(target);
+  const ics = buildMeetingIcs(target, {
+    organizerEmail: 'team@questo.sbs',
+    organizerName: 'QuestO',
+    attendees: target.attendees,
+    method: 'REQUEST',
+  });
   const safeFilename = String(target.meetingId || 'meeting').replace(/[^A-Za-z0-9_.-]/g, '') || 'meeting';
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}.ics"`);

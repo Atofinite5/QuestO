@@ -64,6 +64,7 @@ export interface User {
   email: string;
   name: string;
   role: UserRole;
+  isCreator?: boolean;
   position?: string;
   department?: string;
   permissions?: PermissionKey[];
@@ -176,6 +177,7 @@ export interface MeetingItem {
   meetingId: string;
   title: string;
   attendees: string[];
+  guests?: string[];
   meetLink: string;
   provider?: 'msteams' | 'google-meet' | 'daily' | 'jitsi' | 'custom';
   calendarEventUrl?: string;

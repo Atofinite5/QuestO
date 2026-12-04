@@ -57,7 +57,10 @@ export interface MeetingRecord {
   orgId?: string;
   title: string;
   attendees: string[];
+  guests?: string[];
   meetLink: string;
+  provider?: string;
+  calendarEventUrl?: string;
   scheduledAt: string;
   duration: number;
   type: '1-on-1 Mentorship' | 'Sprint Planning' | 'Blocker Triage' | 'Executive Review';
@@ -135,6 +138,7 @@ export interface WorkspaceUserRecord {
   permissionRevokes: PermissionKey[];
   passwordHash: string;
   mustChangePassword: boolean;
+  isCreator?: boolean;
   status: 'Invited' | 'Active' | 'Suspended';
   invitedBy: string;
   invitedAt: string;

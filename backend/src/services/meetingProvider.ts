@@ -23,10 +23,10 @@ function parseStartEndIso(scheduledAt: string, durationMinutes: number): { start
 
 /**
  * Provision a real working video meeting link:
+ * - 'questo' / 'jitsi' / default: Zero-login open-source Jitsi WebRTC room (`meet.ffmuc.net` / `OPEN_MEET_BASE_URL`)
  * - 'msteams': Creates a live Microsoft Teams onlineMeeting via Graph API when OAuth connected (or uses custom Teams link)
- * - 'google-meet' / 'auto': Google Calendar API v3 (`conferenceDataVersion=1`)
+ * - 'google-meet': Google Calendar API v3 (`conferenceDataVersion=1`, `sendUpdates=none`)
  * - Daily.co REST API (`DAILY_API_KEY`)
- * - Zero-key instant Jitsi WebRTC room (`meet.jit.si/QuestO-...`)
  */
 export async function provisionRealMeetingRoom(meeting: {
   meetingId: string;
@@ -37,6 +37,7 @@ export async function provisionRealMeetingRoom(meeting: {
   agenda?: string[];
   preferredProvider?: 'auto' | 'questo' | 'msteams' | 'google-meet' | 'daily' | 'custom';
   customMeetLink?: string;
+  addToOrganizerCalendar?: boolean;
 }): Promise<ProvisionedRoomResult> {
   const { startIso, endIso } = parseStartEndIso(meeting.scheduledAt, meeting.duration);
   const pref = meeting.preferredProvider || 'auto';
@@ -96,13 +97,14 @@ export async function provisionRealMeetingRoom(meeting: {
     };
   }
 
-  // Tier 1: Real Google Calendar + Google Meet
+  // Google Calendar API event (when Google Meet selected OR organizer wants to mark their own Google Calendar)
+  let organizerCalUrl: string | undefined;
   const googleToken = store.integrationSecrets.calendar?.accessToken || store.integrationSecrets.mail?.accessToken;
-  if (googleToken && pref !== 'questo' && pref !== 'daily') {
+  if (googleToken && (pref === 'google-meet' || meeting.addToOrganizerCalendar)) {
     try {
       const requestId = `questo-${meeting.meetingId}-${crypto.randomBytes(4).toString('hex')}`;
       const calRes = await fetch(
-        'https://www.googleapis.com/calendar/v3/calendars/primary/events?conferenceDataVersion=1&sendUpdates=all',
+        'https://www.googleapis.com/calendar/v3/calendars/primary/events?conferenceDataVersion=1&sendUpdates=none',
         {
           method: 'POST',
           headers: {
@@ -128,7 +130,8 @@ export async function provisionRealMeetingRoom(meeting: {
 
       if (calRes.ok) {
         const calJson = (await calRes.json()) as { hangoutLink?: string; htmlLink?: string };
-        if (calJson.hangoutLink) {
+        organizerCalUrl = calJson.htmlLink;
+        if (pref === 'google-meet' && calJson.hangoutLink) {
           return {
             meetLink: calJson.hangoutLink,
             provider: 'google-meet',
@@ -141,8 +144,8 @@ export async function provisionRealMeetingRoom(meeting: {
     }
   }
 
-  // Tier 2: Daily.co REST Sandbox API
-  if (env.dailyApiKey && pref !== 'questo') {
+  // Daily.co REST API (when configured & requested)
+  if (env.dailyApiKey && pref === 'daily') {
     try {
       const roomSlug = `questo-${meeting.meetingId.toLowerCase().replace(/[^a-z0-9-]/g, '')}-${crypto.randomBytes(3).toString('hex')}`;
       const dailyRes = await fetch('https://api.daily.co/v1/rooms', {
@@ -166,6 +169,7 @@ export async function provisionRealMeetingRoom(meeting: {
           return {
             meetLink: dailyJson.url,
             provider: 'daily',
+            calendarEventUrl: organizerCalUrl,
           };
         }
       }
@@ -174,16 +178,16 @@ export async function provisionRealMeetingRoom(meeting: {
     }
   }
 
-  // Tier 3: Zero-key real working Jitsi WebRTC room
-  const slug = meeting.title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 22) || 'sync';
+  // Default: Zero-login open-source Jitsi WebRTC room (no moderator login lockout)
+  const slug =
+    meeting.title
+      .replace(/[^a-zA-Z0-9]+/g, '')
+      .slice(0, 18) || 'Sync';
   const token = crypto.randomBytes(4).toString('hex');
   return {
-    meetLink: `https://meet.jit.si/Questo-${slug}-${token}`,
+    meetLink: `${env.openMeetBaseUrl}/Questo${slug}${token}#config.prejoinPageEnabled=true&config.disableDeepLinking=true`,
     provider: 'jitsi',
+    calendarEventUrl: organizerCalUrl,
   };
 }
 
@@ -191,7 +195,15 @@ function toIcsTimestamp(dateIso: string): string {
   return dateIso.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
-export function buildMeetingIcs(meeting: MeetingRecord): string {
+export function buildMeetingIcs(
+  meeting: MeetingRecord,
+  opts?: {
+    organizerEmail?: string;
+    organizerName?: string;
+    attendees?: string[];
+    method?: 'REQUEST' | 'PUBLISH';
+  }
+): string {
   const { startIso, endIso } = parseStartEndIso(meeting.scheduledAt, meeting.duration);
   const nowIcs = toIcsTimestamp(new Date().toISOString());
   const escapeIcs = (s: unknown) =>
@@ -204,15 +216,25 @@ export function buildMeetingIcs(meeting: MeetingRecord): string {
   const safeMeetLink = String(meeting.meetLink || '').replace(/[\r\n]+/g, '').trim();
   const safeMeetingId = String(meeting.meetingId || 'meeting').replace(/[^A-Za-z0-9_.-]/g, '');
   const description = escapeIcs(`${agendaList.join('\n')}\n\nJoin Video Call: ${safeMeetLink}`);
+  const orgEmail = String(opts?.organizerEmail || 'team@questo.sbs').trim();
+  const orgName = escapeIcs(opts?.organizerName || 'QuestO');
+  const method = opts?.method || 'REQUEST';
+  const invitees = Array.from(
+    new Set(
+      (opts?.attendees || meeting.attendees || [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => e.includes('@'))
+    )
+  );
 
-  return [
+  const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Questo//Meetings & Calendar//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
+    `METHOD:${method}`,
     'BEGIN:VEVENT',
-    `UID:${safeMeetingId}@questo.app`,
+    `UID:${safeMeetingId}@questo.sbs`,
     `DTSTAMP:${nowIcs}`,
     `DTSTART:${toIcsTimestamp(startIso)}`,
     `DTEND:${toIcsTimestamp(endIso)}`,
@@ -220,8 +242,15 @@ export function buildMeetingIcs(meeting: MeetingRecord): string {
     `LOCATION:${escapeIcs(safeMeetLink)}`,
     `DESCRIPTION:${description}`,
     `URL:${safeMeetLink}`,
+    `ORGANIZER;CN="${orgName}":mailto:${orgEmail}`,
+    ...invitees.map(
+      (email) => `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${email}`
+    ),
+    'SEQUENCE:0',
     'STATUS:CONFIRMED',
     'END:VEVENT',
     'END:VCALENDAR',
-  ].join('\r\n');
+  ];
+
+  return lines.join('\r\n');
 }

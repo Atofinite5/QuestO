@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const envPath = path.resolve(process.cwd(), '.env');
-if (fs.existsSync(envPath) && typeof (process as any).loadEnvFile === 'function') {
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const candidateEnvPaths = [
+  path.resolve(moduleDir, '../../.env'),
+  path.resolve(process.cwd(), '.env'),
+];
+const envPath = candidateEnvPaths.find((p) => fs.existsSync(p));
+if (envPath && typeof (process as any).loadEnvFile === 'function') {
   try {
     (process as any).loadEnvFile(envPath);
   } catch {
@@ -14,6 +20,7 @@ export const env = {
   port: Number(process.env.PORT || 4000),
   host: process.env.HOST || '0.0.0.0',
   nodeEnv: process.env.NODE_ENV || 'development',
+  authSessionSecret: process.env.AUTH_SESSION_SECRET || '',
   frontendUrl: (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, ''),
   publicUrl: (
     process.env.RENDER_EXTERNAL_URL ||
@@ -50,6 +57,7 @@ export const env = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   dailyApiKey: process.env.DAILY_API_KEY || '',
+  openMeetBaseUrl: (process.env.OPEN_MEET_BASE_URL || 'https://meet.ffmuc.net').replace(/\/$/, ''),
   smtpHost: process.env.SMTP_HOST || '',
   smtpPort: Number(process.env.SMTP_PORT || 587),
   smtpSecure: process.env.SMTP_SECURE
@@ -60,6 +68,6 @@ export const env = {
   smtpFrom: process.env.SMTP_FROM || process.env.SMTP_USER || process.env.HOSTINGER_MAIL_FROM || 'team@questo.sbs',
   smtpFromName: process.env.SMTP_FROM_NAME || 'Questo',
   hostingerMailToken: process.env.HOSTINGER_MAIL_TOKEN || '',
-  hostingerMailFrom: process.env.HOSTINGER_MAIL_FROM || 'tech@questo.sbs',
+  hostingerMailFrom: process.env.HOSTINGER_MAIL_FROM || 'team@questo.sbs',
   hostingerMailboxId: process.env.HOSTINGER_MAILBOX_ID || '',
 };

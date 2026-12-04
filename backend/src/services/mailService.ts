@@ -39,6 +39,12 @@ export interface SendMailResult {
   error?: string;
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  contentType: string;
+}
+
 let cachedMailbox: HostingerMailboxInfo | null = null;
 let cachedTransporterKey = '';
 let cachedTransporter: Transporter | null = null;
@@ -78,7 +84,7 @@ export function getSmtpConfig(override?: Partial<SmtpConfig>): SmtpConfig {
   const from = (
     override?.from ??
     dyn?.from ??
-    (env.smtpFrom || user || env.hostingerMailFrom || 'bhargav@questo.sbs')
+    (env.smtpFrom || user || env.hostingerMailFrom || 'team@questo.sbs')
   ).trim();
   const fromName = (override?.fromName ?? dyn?.fromName ?? env.smtpFromName ?? 'QuestO').trim() || 'QuestO';
 
@@ -179,10 +185,12 @@ export async function sendSmtpEmail(
     to: string[];
     cc?: string[];
     replyTo?: string;
+    fromEmail?: string;
     subject: string;
     text: string;
     html: string;
     displayName?: string;
+    attachments?: EmailAttachment[];
   },
   override?: Partial<SmtpConfig>
 ): Promise<SendMailResult> {
@@ -190,7 +198,8 @@ export async function sendSmtpEmail(
   const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const ccList = (params.cc || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const safeReplyTo = isValidEmail(params.replyTo) ? params.replyTo.trim() : undefined;
-  const safeFrom = isValidEmail(cfg.from) ? cfg.from : 'bhargav@questo.sbs';
+  const preferredFrom = isValidEmail(params.fromEmail) ? params.fromEmail!.trim() : cfg.from;
+  const safeFrom = isValidEmail(preferredFrom) ? preferredFrom : 'team@questo.sbs';
 
   if (!isSmtpConfigured(override)) {
     return {
@@ -216,6 +225,7 @@ export async function sendSmtpEmail(
     const senderLabel = stripHeaderControls(params.displayName || cfg.fromName || 'QuestO').replace(/"/g, '').trim();
     const formattedFrom = senderLabel ? `"${senderLabel}" <${safeFrom}>` : safeFrom;
 
+    const calAttachment = params.attachments?.find((a) => a.contentType.includes('text/calendar'));
     const info = await transporter.sendMail({
       from: formattedFrom,
       to: recipients.join(', '),
@@ -224,6 +234,24 @@ export async function sendSmtpEmail(
       subject: stripHeaderControls(params.subject),
       text: params.text,
       html: params.html,
+      ...(calAttachment
+        ? {
+            icalEvent: {
+              filename: calAttachment.filename,
+              method: 'REQUEST',
+              content: calAttachment.content,
+            },
+          }
+        : {}),
+      ...(params.attachments?.length
+        ? {
+            attachments: params.attachments.map((a) => ({
+              filename: a.filename,
+              content: a.content,
+              contentType: a.contentType,
+            })),
+          }
+        : {}),
     });
 
     return {
@@ -244,17 +272,23 @@ export async function sendSmtpEmail(
   }
 }
 
-export async function resolveHostingerMailbox(overrideToken?: string): Promise<HostingerMailboxInfo | null> {
+export async function resolveHostingerMailbox(
+  overrideToken?: string,
+  preferredAddress?: string
+): Promise<HostingerMailboxInfo | null> {
   const token = getMailToken(overrideToken);
   if (!token) return null;
 
-  if (!overrideToken && env.hostingerMailboxId) {
+  const targetAddr = (preferredAddress || env.hostingerMailFrom || 'team@questo.sbs').trim().toLowerCase();
+  if (!overrideToken && env.hostingerMailboxId && (!preferredAddress || preferredAddress.toLowerCase() === (env.hostingerMailFrom || '').toLowerCase())) {
     return {
       resourceId: env.hostingerMailboxId,
-      address: env.hostingerMailFrom || 'bhargav@questo.sbs',
+      address: env.hostingerMailFrom || 'team@questo.sbs',
     };
   }
-  if (!overrideToken && cachedMailbox) return cachedMailbox;
+  if (!overrideToken && cachedMailbox && cachedMailbox.address.toLowerCase() === targetAddr) {
+    return cachedMailbox;
+  }
 
   const res = await fetch(`${HOSTINGER_MAIL_BASE}/me`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
@@ -265,9 +299,10 @@ export async function resolveHostingerMailbox(overrideToken?: string): Promise<H
   const json = (await res.json()) as { data?: { mailboxes?: HostingerMailboxInfo[] } };
   const list = json.data?.mailboxes || [];
   const preferred =
+    list.find((m) => m.address.toLowerCase() === targetAddr) ||
+    list.find((m) => m.address.toLowerCase() === 'team@questo.sbs') ||
     list.find((m) => m.address.toLowerCase() === (env.hostingerMailFrom || '').toLowerCase()) ||
     list.find((m) => m.address.toLowerCase() === 'tech@questo.sbs') ||
-    list.find((m) => m.address.toLowerCase() === 'team@questo.sbs') ||
     list[0];
 
   if (preferred && !overrideToken) cachedMailbox = preferred;
@@ -307,18 +342,21 @@ export async function listHostingerInboxMessages(limit = 5): Promise<{
 export async function sendHostingerEmail(params: {
   to: string[];
   cc?: string[];
+  fromEmail?: string;
   subject: string;
   text: string;
   html: string;
   displayName?: string;
   overrideToken?: string;
+  attachments?: EmailAttachment[];
 }): Promise<SendMailResult> {
   const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const token = getMailToken(params.overrideToken);
+  const fallbackFrom = params.fromEmail || env.hostingerMailFrom || 'team@questo.sbs';
   if (!token) {
     return {
       sent: false,
-      from: env.hostingerMailFrom || 'bhargav@questo.sbs',
+      from: fallbackFrom,
       to: recipients,
       error: 'HOSTINGER_MAIL_TOKEN is not configured.',
     };
@@ -326,24 +364,42 @@ export async function sendHostingerEmail(params: {
   if (recipients.length === 0) {
     return {
       sent: false,
-      from: env.hostingerMailFrom || 'bhargav@questo.sbs',
+      from: fallbackFrom,
       to: [],
       error: 'No valid recipient email address provided.',
     };
   }
 
   try {
-    const mailbox = await resolveHostingerMailbox(params.overrideToken);
+    const mailbox = await resolveHostingerMailbox(params.overrideToken, params.fromEmail);
     if (!mailbox) {
       return {
         sent: false,
-        from: env.hostingerMailFrom || 'bhargav@questo.sbs',
+        from: fallbackFrom,
         to: recipients,
         error: 'Could not resolve Hostinger mailbox resource ID.',
       };
     }
 
-    const res = await fetch(`${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/send`, {
+    const basePayload = {
+      to: recipients,
+      ...(params.cc?.length ? { cc: params.cc } : {}),
+      displayName: params.displayName || 'QuestO',
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+    };
+
+    const encodedAttachments =
+      params.attachments && params.attachments.length > 0
+        ? params.attachments.map((a) => ({
+            filename: a.filename,
+            content: Buffer.from(a.content, 'utf8').toString('base64'),
+            contentType: a.contentType,
+          }))
+        : undefined;
+
+    let res = await fetch(`${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/send`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -351,15 +407,26 @@ export async function sendHostingerEmail(params: {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        to: recipients,
-        ...(params.cc?.length ? { cc: params.cc } : {}),
-        displayName: params.displayName || 'QuestO',
-        subject: params.subject,
-        text: params.text,
-        html: params.html,
+        ...basePayload,
+        ...(encodedAttachments ? { attachments: encodedAttachments } : {}),
       }),
       signal: AbortSignal.timeout(10000),
     });
+
+    if (!res.ok && encodedAttachments) {
+      const errPreview = await res.text().catch(() => '');
+      console.warn(`[mailService] Hostinger send with attachments returned HTTP ${res.status}; retrying without attachments.`, errPreview.slice(0, 200));
+      res = await fetch(`${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(basePayload),
+        signal: AbortSignal.timeout(10000),
+      });
+    }
 
     const rawBody = await res.text().catch(() => '');
     let data: { data?: { messageId?: string; id?: string }; message?: string } = {};
@@ -391,7 +458,7 @@ export async function sendHostingerEmail(params: {
     return {
       sent: false,
       provider: 'hostinger',
-      from: env.hostingerMailFrom || 'bhargav@questo.sbs',
+      from: fallbackFrom,
       to: recipients,
       error: err instanceof Error ? err.message : 'Hostinger Mail request failed',
     };
@@ -402,11 +469,13 @@ export async function sendEmail(params: {
   to: string[];
   cc?: string[];
   replyTo?: string;
+  fromEmail?: string;
   subject: string;
   text: string;
   html: string;
   displayName?: string;
   overrideToken?: string;
+  attachments?: EmailAttachment[];
 }): Promise<SendMailResult> {
   if (isSmtpConfigured()) {
     return sendSmtpEmail(params);
@@ -531,6 +600,8 @@ export function renderQuestOEmailTemplate(
     department?: string;
     companyName?: string;
     tempPassword?: string;
+    inviteCode?: string;
+    inviteLink?: string;
     permissions?: string[];
     customNote?: string;
     tasks?: Array<{ taskId: string; title: string; xpBounty: number; deadline: string }>;
@@ -546,6 +617,8 @@ export function renderQuestOEmailTemplate(
     isExecutiveOrganizer?: boolean;
     teamLabel?: string;
     providerLabel?: string;
+    isGuest?: boolean;
+    hasIcsAttachment?: boolean;
   }
 ): { subject: string; text: string; html: string } {
   const loginUrl = `${env.frontendUrl}/login`;
@@ -602,20 +675,25 @@ export function renderQuestOEmailTemplate(
       cal.searchParams.set('details', `Join Video Call: ${joinUrl}\n\n${(data.agenda || []).join('\n')}`);
       googleCalUrl = cal.toString();
     }
+    const isLocalIcs = Boolean(data.icsUrl && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(data.icsUrl));
+    const safeRemoteIcs = data.icsUrl && !isLocalIcs ? data.icsUrl : '';
     const calendarButtonsHtml = `<div style="margin:14px 0 4px;">
       <a href="${escapeHtml(googleCalUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#4338ca;text-decoration:none;font-size:12px;font-weight:600;">Add to Google Calendar</a>
-      ${data.icsUrl ? `<a href="${escapeHtml(data.icsUrl)}" style="display:inline-block;margin:0 0 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;color:#18181b;text-decoration:none;font-size:12px;font-weight:600;">Download .ics (Apple / Outlook)</a>` : ''}
+      ${safeRemoteIcs ? `<a href="${escapeHtml(safeRemoteIcs)}" style="display:inline-block;margin:0 0 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;color:#18181b;text-decoration:none;font-size:12px;font-weight:600;">Download .ics (Apple / Outlook)</a>` : ''}
+      ${data.hasIcsAttachment ? `<p style="margin:6px 0 0;font-size:11px;color:#52525b;">A calendar invitation (<strong>invite.ics</strong>) is attached to this email — open it to add this meeting directly to your calendar.</p>` : ''}
     </div>`;
+    const organizerSender = 'team@questo.sbs';
     const organizerLine = data.isExecutiveOrganizer
-      ? `Leadership Invite (${escapeHtml(getMailSenderAddress())})`
+      ? `${escapeHtml(data.organizerName || 'Leadership')} (${escapeHtml(organizerSender)})`
       : `${escapeHtml(data.organizerName || 'Team Member')} (${escapeHtml(data.organizerEmail || '')})`;
     const teamRow = data.teamLabel ? `<br/><strong>Team:</strong> ${escapeHtml(data.teamLabel)}` : '';
+    const guestRow = data.isGuest ? `<br/><strong>Access:</strong> External Guest Invitation (1-click join)` : '';
     const providerRow = data.providerLabel ? `<br/><strong>Room Provider:</strong> ${escapeHtml(data.providerLabel)}` : '';
     const html = wrapEmailLayout(
-      data.teamLabel ? `${data.teamLabel} Meeting` : data.isExecutiveOrganizer ? 'CTO / Leadership Meeting' : 'Team Meeting Invite',
-      data.meetingTitle || 'Questo Engineering Sync',
-      `<p>You are invited to a live Questo session.</p>
-       <p><strong>Organizer:</strong> ${organizerLine}${teamRow}${providerRow}<br/>
+      data.isGuest ? 'Guest Meeting Invitation' : data.teamLabel ? `${data.teamLabel} Meeting` : data.isExecutiveOrganizer ? 'Leadership Meeting Invitation' : 'Team Meeting Invite',
+      data.meetingTitle || 'Questo Sync',
+      `<p>You have been invited to join a live QuestO video call.</p>
+       <p><strong>Organizer:</strong> ${organizerLine}${teamRow}${guestRow}${providerRow}<br/>
        <strong>When:</strong> ${escapeHtml(data.scheduledAt || 'Scheduled')}<br/>
        <strong>Duration:</strong> ${data.duration || 30} minutes<br/>
        <strong>Joining Link:</strong> <a href="${escapeHtml(joinUrl)}" style="color:#4f46e5;">${escapeHtml(joinUrl)}</a></p>
@@ -624,7 +702,7 @@ export function renderQuestOEmailTemplate(
       'Join Video Call',
       joinUrl
     );
-    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\nAdd to Google Calendar: ${googleCalUrl}${data.icsUrl ? `\nDownload .ics: ${data.icsUrl}` : ''}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
+    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? `${data.organizerName || 'Leadership'} (${organizerSender})` : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\nAdd to Google Calendar: ${googleCalUrl}${safeRemoteIcs ? `\nDownload .ics: ${safeRemoteIcs}` : ''}${data.hasIcsAttachment ? `\nCalendar Attachment: invite.ics attached to this email.` : ''}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
     return { subject, text, html };
   }
 
@@ -657,7 +735,12 @@ export function renderQuestOEmailTemplate(
               `<span style="display:inline-block;margin:2px 4px 2px 0;padding:3px 8px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;font-size:11px;color:#27272a;">${escapeHtml(p)}</span>`
           )
           .join('')}</div></div>`
-      : `<p style="font-size:12px;color:#71717a;">Assigned standard workspace contributor access.</p>`;
+      : `<p style="font-size:12px;color:#71717a;">Assigned standard contributor access (0 elevated permissions until delegated by your Creator or Admin).</p>`;
+
+    const ctaUrl = data.inviteLink || loginUrl;
+    const inviteCodeBlock = data.inviteCode
+      ? `<div style="margin-top:6px;"><strong>Workspace Code:</strong> <code style="background:#ffffff;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;color:#4f46e5;letter-spacing:0.06em;">${escapeHtml(data.inviteCode)}</code></div>`
+      : '';
 
     const subject = isReset
       ? `[${orgLabel}] Your QuestO login credentials have been reset`
@@ -676,18 +759,19 @@ export function renderQuestOEmailTemplate(
          <div style="font-size:12px;margin-bottom:6px;"><strong>Position:</strong> ${escapeHtml(positionLabel)}${data.department ? ` · ${escapeHtml(data.department)}` : ''}</div>
          <div style="font-size:12px;margin-bottom:10px;"><strong>RBAC Role:</strong> <span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#4338ca;font-weight:700;font-size:11px;">${escapeHtml(roleLabel)}</span></div>
          <div style="border-top:1px solid #e2e8f0;padding-top:10px;font-size:12px;">
-           <div style="margin-bottom:4px;"><strong>Login Portal:</strong> <a href="${escapeHtml(loginUrl)}" style="color:#4f46e5;">${escapeHtml(loginUrl)}</a></div>
+           <div style="margin-bottom:4px;"><strong>Login Portal:</strong> <a href="${escapeHtml(ctaUrl)}" style="color:#4f46e5;">${escapeHtml(ctaUrl)}</a></div>
            <div style="margin-bottom:4px;"><strong>Email:</strong> <code style="background:#ffffff;padding:2px 6px;border-radius:6px;border:1px solid #e2e8f0;">${escapeHtml(data.email || '')}</code></div>
            <div><strong>Temporary Password:</strong> <code style="background:#ffffff;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;color:#0f172a;letter-spacing:0.03em;">${escapeHtml(data.tempPassword || '')}</code></div>
+           ${inviteCodeBlock}
          </div>
        </div>
        ${permsHtml}
        ${data.customNote ? `<p style="padding:12px 14px;border-radius:12px;background:#eef2ff;color:#312e81;">${escapeHtml(data.customNote)}</p>` : ''}
        <p style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
-         <strong>Security Notice:</strong> This temporary password expires on first sign-in. You will be prompted immediately to set a personal password.
+         <strong>Sign-In Options:</strong> Sign in directly with your Email + Temporary Password (you'll be prompted to set a new password right away), or click <strong>Continue with Google</strong> with <strong>${escapeHtml(data.email || '')}</strong>.
        </p>`,
       'Sign In to QuestO',
-      loginUrl
+      ctaUrl
     );
 
     const text = [
@@ -699,13 +783,14 @@ export function renderQuestOEmailTemplate(
       '',
       `Position: ${positionLabel}${data.department ? ` (${data.department})` : ''}`,
       `Assigned Role: ${roleLabel}`,
-      permList.length ? `Permissions: ${permList.join(', ')}` : 'Permissions: Standard workspace execution access',
+      permList.length ? `Permissions: ${permList.join(', ')}` : 'Permissions: Standard contributor access (0 elevated permissions)',
       '',
-      `Login Portal: ${loginUrl}`,
+      `Login Portal: ${ctaUrl}`,
       `Email: ${data.email || ''}`,
       `Temporary Password: ${data.tempPassword || ''}`,
+      data.inviteCode ? `Workspace Code: ${data.inviteCode}` : '',
       '',
-      'Security Notice: You will be required to rotate this temporary password on first sign-in.',
+      'You can sign in with Email + Temporary Password (and rotate your password immediately) OR click "Continue with Google" with this email.',
       data.customNote ? `\nNote from your admin:\n${data.customNote}` : '',
     ]
       .filter(Boolean)

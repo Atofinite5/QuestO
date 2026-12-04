@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { env } from '../config/env.js';
 import { PermissionKey, WorkspaceUserRecord } from '../store/memoryStore.js';
 
@@ -30,62 +33,13 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
   SUPER_ADMIN: [...ALL_PERMISSIONS],
-  CEO: [
-    'manage_users',
-    'manage_settings',
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'resolve_blockers',
-    'approve_leaves',
-    'manage_meeting_policy',
-  ],
-  CTO: [
-    'manage_users',
-    'manage_settings',
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'resolve_blockers',
-    'approve_leaves',
-    'manage_meeting_policy',
-  ],
-  CMO: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-  ],
-  CBO: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-  ],
-  HR: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-    'resolve_blockers',
-  ],
-  TEAM_LEAD: ['view_analytics', 'access_talent', 'assign_tasks', 'approve_leaves'],
+  // Only the Workspace Creator holds all permissions automatically; all other roles start with 0 until delegated.
+  CEO: [],
+  CTO: [],
+  CMO: [],
+  CBO: [],
+  HR: [],
+  TEAM_LEAD: [],
   DEVELOPER: [],
   MARKETER: [],
   OTHER: [],
@@ -109,10 +63,11 @@ export function sanitizePermissionsList(input: unknown): PermissionKey[] {
 export function computeEffectivePermissions(
   role: string,
   grants: PermissionKey[] = [],
-  revokes: PermissionKey[] = []
+  revokes: PermissionKey[] = [],
+  isCreator = false
 ): PermissionKey[] {
   const normalizedRole = String(role || 'ENGINEER').toUpperCase();
-  if (normalizedRole === 'SUPER_ADMIN') {
+  if (isCreator || normalizedRole === 'SUPER_ADMIN') {
     return [...ALL_PERMISSIONS];
   }
   const base = new Set<PermissionKey>(DEFAULT_ROLE_PERMISSIONS[normalizedRole] || []);
@@ -176,9 +131,41 @@ export function verifyPassword(plain: string, storedHash: string): boolean {
   }
 }
 
-const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../.questo-session-secret'
+);
+let cachedPersistentSecret = '';
+
+function loadOrCreatePersistentSecret(): string {
+  if (cachedPersistentSecret) return cachedPersistentSecret;
+  try {
+    if (fs.existsSync(SESSION_SECRET_PATH)) {
+      const existing = fs.readFileSync(SESSION_SECRET_PATH, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedPersistentSecret = existing;
+        return cachedPersistentSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_PATH, generated, { encoding: 'utf8', mode: 0o600 });
+    cachedPersistentSecret = generated;
+    return generated;
+  } catch {
+    cachedPersistentSecret = cachedPersistentSecret || crypto.randomBytes(32).toString('hex');
+    return cachedPersistentSecret;
+  }
+}
+
 function getSessionSecret(): string {
-  return env.supabaseServiceRoleKey || env.githubClientSecret || EPHEMERAL_SESSION_SECRET;
+  return (
+    env.authSessionSecret ||
+    env.supabaseServiceRoleKey ||
+    env.googleClientSecret ||
+    env.githubClientSecret ||
+    env.hostingerMailToken ||
+    loadOrCreatePersistentSecret()
+  );
 }
 
 export interface SignedSessionPayload {
@@ -219,6 +206,32 @@ export function verifyAuthToken(token: string): SignedSessionPayload | null {
   }
 }
 
+export function signScopedToken(payload: Record<string, unknown>, ttlMinutes = 15): string {
+  const body = { ...payload, exp: Date.now() + ttlMinutes * 60_000 };
+  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyScopedToken<T extends Record<string, unknown>>(token: string): T | null {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  try {
+    const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest();
+    const incomingSig = Buffer.from(sig, 'base64url');
+    if (incomingSig.length !== expectedSig.length || !crypto.timingSafeEqual(incomingSig, expectedSig)) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T & { exp?: number };
+    if (!parsed?.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export interface WorkspaceUserPublic {
   email: string;
   orgId: string;
@@ -230,13 +243,15 @@ export interface WorkspaceUserPublic {
   permissionRevokes: PermissionKey[];
   effectivePermissions: PermissionKey[];
   mustChangePassword: boolean;
+  isCreator: boolean;
   status: 'Invited' | 'Active' | 'Suspended';
   invitedBy: string;
   invitedAt: string;
   lastLoginAt: string;
 }
 
-export function sanitizeWorkspaceUser(u: WorkspaceUserRecord): WorkspaceUserPublic {
+export function sanitizeWorkspaceUser(u: WorkspaceUserRecord, isCreatorOverride = false): WorkspaceUserPublic {
+  const creator = Boolean(u.isCreator || isCreatorOverride);
   return {
     email: u.email,
     orgId: u.orgId || '',
@@ -246,8 +261,9 @@ export function sanitizeWorkspaceUser(u: WorkspaceUserRecord): WorkspaceUserPubl
     role: u.role,
     permissionGrants: sanitizePermissionsList(u.permissionGrants),
     permissionRevokes: sanitizePermissionsList(u.permissionRevokes),
-    effectivePermissions: computeEffectivePermissions(u.role, u.permissionGrants, u.permissionRevokes),
+    effectivePermissions: computeEffectivePermissions(u.role, u.permissionGrants, u.permissionRevokes, creator),
     mustChangePassword: Boolean(u.mustChangePassword),
+    isCreator: creator,
     status: u.status,
     invitedBy: u.invitedBy || '',
     invitedAt: u.invitedAt || '',

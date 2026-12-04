@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env.js';
 import {
@@ -17,6 +20,73 @@ import {
 import { sanitizePermissionsList } from './userAuthService.js';
 
 let cachedClient: SupabaseClient | null = null;
+
+const RUNTIME_STORE_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../.questo-runtime-store.json'
+);
+
+function loadRuntimeStore(): void {
+  try {
+    if (!fs.existsSync(RUNTIME_STORE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(RUNTIME_STORE_PATH, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    if (Array.isArray(raw.workspaceUsers)) {
+      const byEmail = new Map(store.workspaceUsers.map((u) => [u.email.toLowerCase(), u]));
+      for (const u of raw.workspaceUsers) {
+        if (u?.email) byEmail.set(String(u.email).toLowerCase(), u);
+      }
+      store.workspaceUsers = Array.from(byEmail.values());
+    }
+    if (Array.isArray(raw.meetings)) {
+      const byId = new Map(store.meetings.map((m) => [m.meetingId, m]));
+      for (const m of raw.meetings) {
+        if (m?.meetingId) byId.set(m.meetingId, m);
+      }
+      store.meetings = Array.from(byId.values());
+    }
+    if (Array.isArray(raw.team)) {
+      const keyOf = (m: TeamMemberRecord) => `${(m.email || '').toLowerCase()}::${m.orgId || ''}`;
+      const byKey = new Map(store.team.map((m) => [keyOf(m), m]));
+      for (const m of raw.team) {
+        if (m?.email) byKey.set(keyOf(m), m);
+      }
+      store.team = Array.from(byKey.values());
+    }
+    if (Array.isArray(raw.orgs)) {
+      const byOrg = new Map(store.orgs.map((o) => [o.id, o]));
+      for (const o of raw.orgs) {
+        if (o?.id) byOrg.set(o.id, o);
+      }
+      store.orgs = Array.from(byOrg.values());
+    }
+  } catch {
+    /* ignore malformed runtime snapshot */
+  }
+}
+
+function saveRuntimeStore(): void {
+  try {
+    fs.writeFileSync(
+      RUNTIME_STORE_PATH,
+      JSON.stringify(
+        {
+          workspaceUsers: store.workspaceUsers,
+          meetings: store.meetings,
+          team: store.team,
+          orgs: store.orgs,
+        },
+        null,
+        2
+      ),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    /* ignore read-only environments */
+  }
+}
+
+loadRuntimeStore();
 
 function isValidConfig(val: string): boolean {
   return Boolean(val && val.trim().length > 10 && !val.includes('your-') && !val.includes('INSERT_'));
@@ -776,6 +846,7 @@ export class DataService {
     );
     if (idx >= 0) store.team[idx] = { ...store.team[idx], ...scopedMember };
     else store.team.push(scopedMember);
+    saveRuntimeStore();
 
     const sb = getSupabaseClient();
     if (sb) await upsertRowCompat(sb, 'team_members', 'upsert-team-member', mapTeamToDb(scopedMember));
@@ -818,6 +889,7 @@ export class DataService {
       (m) => !(m.email.toLowerCase() === cleanEmail && (!cleanOrg || (m.orgId || '') === cleanOrg))
     );
     recordOrgCache.delete(`team_members:${cleanEmail}`);
+    saveRuntimeStore();
 
     const sb = getSupabaseClient();
     if (sb) {
@@ -862,6 +934,7 @@ export class DataService {
     const idx = store.workspaceUsers.findIndex((u) => u.email.toLowerCase() === cleanEmail);
     if (idx >= 0) store.workspaceUsers[idx] = scopedUser;
     else store.workspaceUsers.unshift(scopedUser);
+    saveRuntimeStore();
 
     const sb = getSupabaseClient();
     if (sb) {
@@ -879,6 +952,7 @@ export class DataService {
 
     store.workspaceUsers = store.workspaceUsers.filter((u) => u.email.toLowerCase() !== cleanEmail);
     recordOrgCache.delete(`workspace_users:${cleanEmail}`);
+    saveRuntimeStore();
 
     const sb = getSupabaseClient();
     if (sb) {
@@ -961,6 +1035,7 @@ export class DataService {
       store.meetings.unshift(scopedMeeting);
       if (store.meetings.length > 300) store.meetings.length = 300;
     }
+    saveRuntimeStore();
     const sb = getSupabaseClient();
     if (sb) await upsertRowCompat(sb, 'meetings', 'upsert-meeting', mapMeetingToDb(scopedMeeting));
   }
@@ -1048,6 +1123,7 @@ export class DataService {
       rootAdminEmail: org.rootAdminEmail || '',
     };
     store.orgs.unshift(normalizedOrg);
+    saveRuntimeStore();
     const sb = getSupabaseClient();
     if (sb) await upsertRowCompat(sb, 'organizations', 'upsert-org', mapOrgToDb(normalizedOrg));
   }
@@ -1073,6 +1149,7 @@ export class DataService {
 
     const memIdx = store.orgs.findIndex((o) => o.id === orgId);
     if (memIdx >= 0) store.orgs[memIdx] = target;
+    saveRuntimeStore();
 
     if (sb) await upsertRowCompat(sb, 'organizations', 'update-org', mapOrgToDb(target));
     return target;

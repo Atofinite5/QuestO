@@ -25,11 +25,15 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [errorTip, setErrorTip] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<any>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     return () => {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch { /* ignore */ }
       try {
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
           recorderRef.current.stop();
@@ -46,9 +50,43 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
     if (isTranscribing) return;
 
     if (isRecording) {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch { /* ignore */ }
       recorderRef.current?.stop();
       setIsRecording(false);
       return;
+    }
+
+    // Prefer native Web Speech API (zero server key / zero 503) when supported in browser
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = 'en-US';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.onresult = (ev: any) => {
+          const transcript = Array.from(ev.results || [])
+            .map((r: any) => r?.[0]?.transcript || '')
+            .join(' ')
+            .trim();
+          if (transcript) onTranscript(transcript);
+        };
+        rec.onerror = (ev: any) => {
+          setErrorTip(ev?.error === 'not-allowed' ? 'Microphone permission denied.' : `Voice error: ${ev?.error || 'unavailable'}`);
+          setIsRecording(false);
+        };
+        rec.onend = () => {
+          setIsRecording(false);
+        };
+        recognitionRef.current = rec;
+        rec.start();
+        setIsRecording(true);
+        return;
+      } catch {
+        /* Fallback to MediaRecorder + /api/ai/transcribe */
+      }
     }
 
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {

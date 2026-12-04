@@ -60,7 +60,8 @@ function RequireRole({
   children: React.ReactNode; 
 }) {
   const { user } = useAuth();
-  const allowed = user && (permissionCheck ? permissionCheck(user) : allowedRoles.includes(user.role));
+  const roleAllowed = Boolean(user && (allowedRoles.includes(user.role) || user.isCreator));
+  const allowed = Boolean(roleAllowed && (!permissionCheck || permissionCheck(user)));
 
   if (!allowed) {
     return (
@@ -132,12 +133,12 @@ export const RootRouter: React.FC = () => {
           }
         />
 
-        {/* User Management & Fine-Grained RBAC — restricted to Organizational Heads */}
+        {/* User Management & Fine-Grained RBAC — restricted strictly to Hierarchy Leadership */}
         <Route
           path="users"
           element={
             <RequireRole
-              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']}
+              allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']}
               permissionCheck={(u) => PERMISSIONS.canManageUsers(u)}
               featureTitle="Enterprise User Management & RBAC Access Control"
             >

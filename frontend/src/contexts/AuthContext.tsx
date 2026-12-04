@@ -70,6 +70,17 @@ interface AuthContextType {
   }) => Promise<{ success: boolean; message: string }>;
   switchFunctionalRole: (role: FunctionalRole) => Promise<{ success: boolean; message: string }>;
   completeSlackJoin: (code: string) => Promise<{ success: boolean; message: string }>;
+  completeGoogleCode: (code: string) => Promise<{ success: boolean; message: string }>;
+  createWorkspaceWithGoogle: (params: {
+    onboardingToken: string;
+    workspaceName: string;
+    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+  }) => Promise<{ success: boolean; message: string }>;
+  joinWorkspaceWithGoogle: (params: {
+    onboardingToken: string;
+    inviteCode: string;
+    role: FunctionalRole;
+  }) => Promise<{ success: boolean; message: string }>;
   refreshWorkspace: () => Promise<void>;
   loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
@@ -223,9 +234,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syncSession = async (session: Session | null) => {
       if (!active) return;
 
-      // First check if a valid dev session exists in localStorage
+      // First check if a valid session exists in localStorage
       const parsed = readValidStoredDemoUser();
       if (parsed) {
+        const isRootDevAccount = DEV_ACCOUNTS.some((a) => a.email.toLowerCase() === parsed.email.toLowerCase());
+        const savedToken = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '' : '';
+        if (!isRootDevAccount) {
+          let tokenInvalid = !savedToken;
+          if (savedToken) {
+            try {
+              const checkRes = await fetch(`${ApiService.API_BASE_URL}/api/auth/session`, {
+                headers: { Authorization: `Bearer ${savedToken}` },
+                signal: AbortSignal.timeout(5000),
+              });
+              if (checkRes.status === 401) tokenInvalid = true;
+            } catch {
+              /* Keep session if backend is temporarily unreachable */
+            }
+          }
+          if (tokenInvalid) {
+            localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+            localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+            localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+            localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+            localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+            ApiService.setAuthContext({ token: '', role: '', email: '' });
+            if (active) {
+              setUser(null);
+              setWorkspace(null);
+              setIsLoading(false);
+            }
+            return;
+          }
+        }
         if (active) {
           setUser(parsed);
           setIsLoading(false);
@@ -258,10 +299,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (!isSupabaseConfigured) {
-      // Demo mode only
-      const parsed = readValidStoredDemoUser();
-      if (parsed) setUser(parsed);
-      setIsLoading(false);
+      void syncSession(null);
       return () => { active = false; };
     }
 
@@ -295,6 +333,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       metadata: previousEmail ? { switchedFrom: previousEmail } : { companyName: u.companyName },
     });
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onExpired = () => {
+      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      ApiService.setAuthContext({ token: '', role: '', email: '' });
+      setUser(null);
+      setWorkspace(null);
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.replace('/login?session_expired=1');
+      }
+    };
+    window.addEventListener('questo:session-expired', onExpired);
+    return () => window.removeEventListener('questo:session-expired', onExpired);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -430,8 +487,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
   }) => {
     try {
-      const { user: nextUser, workspace: nextWs } = await ApiService.createWorkspace(params);
-      applySession(nextUser, nextWs, '');
+      const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.createWorkspace(params);
+      applySession(nextUser, nextWs, nextToken || '');
       recordAuthAudit(nextUser, 'WORKSPACE_CREATED', 'workspace-signup');
       return { success: true, message: `Created workspace "${nextWs.name}".` };
     } catch (err) {
@@ -447,8 +504,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     role: FunctionalRole;
   }) => {
     try {
-      const { user: nextUser, workspace: nextWs } = await ApiService.joinWorkspace(params);
-      applySession(nextUser, nextWs, '');
+      const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.joinWorkspace(params);
+      applySession(nextUser, nextWs, nextToken || '');
       recordAuthAudit(nextUser, 'WORKSPACE_JOINED', 'invite-code');
       return { success: true, message: `Joined workspace "${nextWs.name}".` };
     } catch (err) {
@@ -484,6 +541,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       success: true,
       message: `Joined ${res.user.companyName || 'organization'} via Slack.`,
     };
+  }, [applySession]);
+
+  const completeGoogleCode = useCallback(async (code: string) => {
+    const res = await ApiService.exchangeGoogleLoginCode(code);
+    if (!res.ok || !res.user) {
+      return { success: false, message: res.message || 'Google sign-in failed.' };
+    }
+    applySession(res.user, res.workspace ?? null, res.token || '');
+    recordAuthAudit(res.user, 'GOOGLE_OAUTH_LOGIN', 'google-oauth');
+    return {
+      success: true,
+      message: `Signed in to ${res.user.companyName || 'workspace'} with Google.`,
+    };
+  }, [applySession]);
+
+  const createWorkspaceWithGoogle = useCallback(async (params: {
+    onboardingToken: string;
+    workspaceName: string;
+    role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
+  }) => {
+    try {
+      const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.createWorkspaceViaGoogle(params);
+      applySession(nextUser, nextWs, nextToken || '');
+      recordAuthAudit(nextUser, 'WORKSPACE_CREATED_GOOGLE', 'google-oauth');
+      return { success: true, message: `Created workspace "${nextWs.name}".` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to create workspace with Google.' };
+    }
+  }, [applySession]);
+
+  const joinWorkspaceWithGoogle = useCallback(async (params: {
+    onboardingToken: string;
+    inviteCode: string;
+    role: FunctionalRole;
+  }) => {
+    try {
+      const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.joinWorkspaceViaGoogle(params);
+      applySession(nextUser, nextWs, nextToken || '');
+      recordAuthAudit(nextUser, 'WORKSPACE_JOINED_GOOGLE', 'google-oauth');
+      return { success: true, message: `Joined workspace "${nextWs.name}".` };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Unable to join workspace with Google.' };
+    }
   }, [applySession]);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -674,6 +774,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       joinWorkspace,
       switchFunctionalRole,
       completeSlackJoin,
+      completeGoogleCode,
+      createWorkspaceWithGoogle,
+      joinWorkspaceWithGoogle,
       refreshWorkspace,
       isAuthenticated: !!user,
       isLoading,
@@ -683,7 +786,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, completeSlackJoin, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, completeSlackJoin, completeGoogleCode, createWorkspaceWithGoogle, joinWorkspaceWithGoogle, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

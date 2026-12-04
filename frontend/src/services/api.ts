@@ -15,6 +15,7 @@ export interface WorkspaceUserItem {
   position: string;
   department: string;
   role: UserRole;
+  isCreator?: boolean;
   permissionGrants: PermissionKey[];
   permissionRevokes: PermissionKey[];
   effectivePermissions: PermissionKey[];
@@ -42,6 +43,8 @@ export interface WorkspaceInviteResult {
   message?: string;
   user?: WorkspaceUserItem;
   temporaryPassword?: string;
+  inviteCode?: string;
+  inviteLink?: string;
   emailSent: boolean;
   from?: string;
   emailError?: string;
@@ -465,6 +468,12 @@ export interface IntegrationsOverviewResponse {
   status: string;
   connectors: IntegrationConnectorItem[];
   signals: IntegrationSignalItem[];
+  authProviders?: {
+    googleAuthReady?: boolean;
+    githubReady?: boolean;
+    slackReady?: boolean;
+    teamsReady?: boolean;
+  };
   summary: {
     connectedCount: number;
     totalConnectors: number;
@@ -551,6 +560,14 @@ export class ApiService {
     return base;
   }
 
+  private static notifyIfSessionExpired(status: number, message?: string): void {
+    if (status !== 401 || typeof window === 'undefined') return;
+    const msg = String(message || '');
+    if (this.authToken || /token|session|authenticated/i.test(msg)) {
+      window.dispatchEvent(new CustomEvent('questo:session-expired', { detail: { message: msg } }));
+    }
+  }
+
   private static async requestJsonStrict<T = any>(
     path: string,
     init?: RequestInit
@@ -562,6 +579,7 @@ export class ApiService {
         signal: init?.signal || AbortSignal.timeout(12000),
       });
       const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+      this.notifyIfSessionExpired(res.status, data?.message);
       return {
         ok: res.ok,
         status: res.status,
@@ -1121,7 +1139,7 @@ export class ApiService {
     password: string;
     workspaceName: string;
     role: string;
-  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1130,7 +1148,7 @@ export class ApiService {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error(data?.message || `Workspace creation failed (HTTP ${res.status})`);
-    return { user: data.user, workspace: data.workspace };
+    return { user: data.user, workspace: data.workspace, token: data.token };
   }
 
   public static async joinWorkspace(payload: {
@@ -1139,7 +1157,7 @@ export class ApiService {
     email: string;
     password: string;
     role: string;
-  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
+  }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1148,7 +1166,7 @@ export class ApiService {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error(data?.message || `Unable to join workspace (HTTP ${res.status})`);
-    return { user: data.user, workspace: data.workspace };
+    return { user: data.user, workspace: data.workspace, token: data.token };
   }
 
   public static async loginWorkspaceAccount(payload: {
@@ -1275,12 +1293,15 @@ export class ApiService {
     meeting: import('../types').MeetingItem & {
       workspaceId?: string;
       targetTeams?: string[];
+      guestEmails?: string[];
+      addToOrganizerCalendar?: boolean;
       preferredProvider?: string;
       customMeetLink?: string;
     }
   ): Promise<
     import('../types').MeetingItem & {
       teamsInvited?: string[];
+      guestEmails?: string[];
       emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
     }
   > {
@@ -1289,6 +1310,7 @@ export class ApiService {
       meeting?: import('../types').MeetingItem;
       provider?: 'msteams' | 'google-meet' | 'daily' | 'jitsi' | 'custom';
       teamsInvited?: string[];
+      guestEmails?: string[];
       calendarEventUrl?: string;
       emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
       message?: string;
@@ -1303,6 +1325,7 @@ export class ApiService {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
+        this.notifyIfSessionExpired(res.status, data?.message);
         throw new Error(data?.message || `Meeting request rejected (HTTP ${res.status})`);
       }
       remote = data;
@@ -1314,12 +1337,14 @@ export class ApiService {
 
     const finalMeeting: import('../types').MeetingItem & {
       teamsInvited?: string[];
+      guestEmails?: string[];
       emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
     } = remote?.meeting
       ? {
           ...remote.meeting,
           provider: remote.provider || meeting.provider,
           teamsInvited: remote.teamsInvited,
+          guestEmails: remote.guestEmails,
           calendarEventUrl: remote.calendarEventUrl || meeting.calendarEventUrl,
           emailInvites: remote.emailInvites,
         }
@@ -1328,7 +1353,7 @@ export class ApiService {
           provider: meeting.provider || 'jitsi',
           meetLink:
             meeting.meetLink ||
-            `https://meet.jit.si/QuestO-${meeting.meetingId}-${Math.random().toString(36).slice(2, 8)}`,
+            `https://meet.ffmuc.net/Questo${meeting.meetingId}${Math.random().toString(36).slice(2, 8)}#config.prejoinPageEnabled=true&config.disableDeepLinking=true`,
         };
 
     const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS);
@@ -1337,23 +1362,48 @@ export class ApiService {
     return finalMeeting;
   }
 
+  public static async updateMeeting(
+    meetingId: string,
+    payload: { title: string; actorEmail: string; workspaceId?: string }
+  ): Promise<import('../types').MeetingItem> {
+    const res = await fetch(`${this.API_BASE_URL}/api/meetings/${encodeURIComponent(meetingId)}`, {
+      method: 'PATCH',
+      headers: this.buildHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      this.notifyIfSessionExpired(res.status, data?.message);
+      throw new Error(data?.message || `Could not rename meeting (HTTP ${res.status})`);
+    }
+    const list = this.readLocal(STORAGE_MEETINGS_KEY, this.DEFAULT_MEETINGS).map((m) =>
+      m.meetingId === meetingId ? { ...m, title: data.meeting?.title || payload.title } : m
+    );
+    this.writeLocal(STORAGE_MEETINGS_KEY, list);
+    return data.meeting;
+  }
+
   public static async sendMeetingInvite(
     meetingId: string,
     recipientEmail: string,
-    actorEmail: string
+    actorEmail: string,
+    workspaceId?: string
   ): Promise<{
     status: string;
     meeting?: import('../types').MeetingItem;
+    isGuest?: boolean;
     emailInvites?: { sent: boolean; from?: string; to?: string[]; error?: string };
   }> {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/${encodeURIComponent(meetingId)}/invite`, {
       method: 'POST',
       headers: this.buildHeaders(),
-      body: JSON.stringify({ recipientEmail, actorEmail }),
+      body: JSON.stringify({ recipientEmail, actorEmail, workspaceId }),
       signal: AbortSignal.timeout(12000),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
+      this.notifyIfSessionExpired(res.status, data?.message);
       throw new Error(data?.message || `Invite failed (HTTP ${res.status})`);
     }
     return data;
@@ -1535,6 +1585,8 @@ export class ApiService {
       status: string;
       user?: WorkspaceUserItem;
       temporaryPassword?: string;
+      inviteCode?: string;
+      inviteLink?: string;
       emailSent?: boolean;
       from?: string;
       emailError?: string;
@@ -1549,6 +1601,8 @@ export class ApiService {
       message: res.message,
       user: res.data?.user,
       temporaryPassword: res.data?.temporaryPassword,
+      inviteCode: res.data?.inviteCode,
+      inviteLink: res.data?.inviteLink,
       emailSent: Boolean(res.data?.emailSent),
       from: res.data?.from,
       emailError: res.data?.emailError,
@@ -1594,6 +1648,8 @@ export class ApiService {
       status: string;
       user?: WorkspaceUserItem;
       temporaryPassword?: string;
+      inviteCode?: string;
+      inviteLink?: string;
       emailSent?: boolean;
       from?: string;
       emailError?: string;
@@ -1608,6 +1664,8 @@ export class ApiService {
       message: res.message,
       user: res.data?.user,
       temporaryPassword: res.data?.temporaryPassword,
+      inviteCode: res.data?.inviteCode,
+      inviteLink: res.data?.inviteLink,
       emailSent: Boolean(res.data?.emailSent),
       from: res.data?.from,
       emailError: res.data?.emailError,
@@ -2306,6 +2364,73 @@ export class ApiService {
     const qs = new URLSearchParams({ mode: 'user_join', returnTo: '/login' });
     if (role) qs.set('role', role);
     return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static getGoogleAuthUrl(inviteCode?: string): string {
+    const qs = new URLSearchParams({ mode: 'auth_login', returnTo: '/login' });
+    if (inviteCode && inviteCode.trim()) qs.set('invite', inviteCode.trim().toUpperCase());
+    return `${this.API_BASE_URL}/api/integrations/google/oauth/start?${qs.toString()}`;
+  }
+
+  public static async exchangeGoogleLoginCode(code: string): Promise<{
+    ok: boolean;
+    message?: string;
+    user?: User;
+    workspace?: WorkspaceSummary | null;
+    token?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/auth/google/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        user?: User;
+        workspace?: WorkspaceSummary | null;
+        token?: string;
+      };
+      if (!res.ok || json.status !== 'success' || !json.user) {
+        return { ok: false, message: json.message || 'Google sign-in exchange failed.' };
+      }
+      return { ok: true, user: json.user, workspace: json.workspace ?? null, token: json.token || '' };
+    } catch {
+      return { ok: false, message: 'Could not reach backend to complete Google sign-in.' };
+    }
+  }
+
+  public static async createWorkspaceViaGoogle(payload: {
+    onboardingToken: string;
+    workspaceName: string;
+    role: string;
+  }): Promise<{ user: User; workspace: WorkspaceSummary; token?: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/create-google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Unable to create workspace with Google (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace, token: data.token };
+  }
+
+  public static async joinWorkspaceViaGoogle(payload: {
+    onboardingToken: string;
+    inviteCode: string;
+    role: string;
+  }): Promise<{ user: User; workspace: WorkspaceSummary; token?: string }> {
+    const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join-google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.message || `Unable to join workspace with Google (HTTP ${res.status})`);
+    return { user: data.user, workspace: data.workspace, token: data.token };
   }
 
   public static async exchangeSlackJoinCode(code: string): Promise<{

@@ -98,51 +98,12 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
   SUPER_ADMIN: PERMISSION_CATALOG.map((p) => p.key),
-  CEO: PERMISSION_CATALOG.map((p) => p.key),
-  CTO: [
-    'manage_users',
-    'manage_settings',
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'resolve_blockers',
-    'approve_leaves',
-    'manage_meeting_policy',
-  ],
-  CMO: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-  ],
-  CBO: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-  ],
-  HR: [
-    'view_analytics',
-    'access_talent',
-    'make_hiring_decisions',
-    'create_roadmaps',
-    'assign_tasks',
-    'approve_leaves',
-    'manage_meeting_policy',
-    'manage_settings',
-    'resolve_blockers',
-  ],
-  TEAM_LEAD: ['view_analytics', 'access_talent', 'assign_tasks', 'approve_leaves'],
+  CEO: [],
+  CTO: [],
+  CMO: [],
+  CBO: [],
+  HR: [],
+  TEAM_LEAD: [],
   DEVELOPER: [],
   MARKETER: [],
   OTHER: [],
@@ -151,7 +112,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
   TRIAL_CANDIDATE: [],
 };
 
-export type RoleOrUser = UserRole | Pick<User, 'role' | 'permissions'> | null | undefined;
+export type RoleOrUser = UserRole | Pick<User, 'role' | 'permissions' | 'isCreator'> | null | undefined;
 
 export function hasPermission(target: RoleOrUser, key: PermissionKey): boolean {
   if (!target) return false;
@@ -159,7 +120,7 @@ export function hasPermission(target: RoleOrUser, key: PermissionKey): boolean {
     if (target === 'SUPER_ADMIN') return true;
     return (DEFAULT_ROLE_PERMISSIONS[target] || []).includes(key);
   }
-  if (target.role === 'SUPER_ADMIN') return true;
+  if (target.role === 'SUPER_ADMIN' || target.isCreator) return true;
   if (Array.isArray(target.permissions)) {
     return target.permissions.includes(key);
   }
@@ -252,6 +213,14 @@ export const ROLE_CATALOG: RoleDefinition[] = [
   },
 ];
 
+export function isHierarchyAccount(target?: RoleOrUser): boolean {
+  if (!target) return false;
+  const r = extractRole(target);
+  return Boolean(
+    r && (r === 'SUPER_ADMIN' || EXECUTIVE_HIERARCHY_ROLES.has(r) || (typeof target === 'object' && target !== null && Boolean(target.isCreator)))
+  );
+}
+
 export const TENANT_ROLE_OPTIONS = ROLE_CATALOG.filter((r) => r.scope !== 'GOVERNING');
 
 export const PERMISSIONS = {
@@ -260,17 +229,20 @@ export const PERMISSIONS = {
     extractRole(target) === 'SUPER_ADMIN',
 
   canManageUsers: (target?: RoleOrUser): boolean =>
-    hasPermission(target, 'manage_users'),
+    isHierarchyAccount(target) && hasPermission(target, 'manage_users'),
 
   isTenantAdmin: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
-    return r === 'SUPER_ADMIN' || r === 'CEO' || r === 'CTO' || hasPermission(target, 'manage_users');
+    return (
+      isHierarchyAccount(target) &&
+      (r === 'SUPER_ADMIN' ||
+        (typeof target === 'object' && target !== null && Boolean(target.isCreator)) ||
+        hasPermission(target, 'manage_users'))
+    );
   },
 
-  canManageWorkspaceInvites: (target?: RoleOrUser): boolean => {
-    const r = extractRole(target);
-    return Boolean(r && EXECUTIVE_HIERARCHY_ROLES.has(r)) || hasPermission(target, 'manage_users');
-  },
+  canManageWorkspaceInvites: (target?: RoleOrUser): boolean =>
+    isHierarchyAccount(target) && hasPermission(target, 'manage_users'),
 
   isFunctionalMember: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
@@ -290,14 +262,14 @@ export const PERMISSIONS = {
   },
 
   canManageTeamMembers: (target?: RoleOrUser): boolean =>
-    hasPermission(target, 'manage_users'),
+    isHierarchyAccount(target) && hasPermission(target, 'manage_users'),
 
   canAccessTalent: (target?: RoleOrUser): boolean =>
     hasPermission(target, 'access_talent'),
 
   canAccessSettings: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
-    return r === 'SUPER_ADMIN' || r === 'CEO' || r === 'CTO' || hasPermission(target, 'manage_settings');
+    return isHierarchyAccount(target) && (r === 'SUPER_ADMIN' || hasPermission(target, 'manage_settings'));
   },
 
   canViewTeamAnalytics: (target?: RoleOrUser): boolean =>
@@ -327,7 +299,12 @@ export const PERMISSIONS = {
 
   isExecutiveHierarchy: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
-    return Boolean(r && EXECUTIVE_HIERARCHY_ROLES.has(r)) || hasPermission(target, 'manage_meeting_policy');
+    return (
+      r === 'SUPER_ADMIN' ||
+      (typeof target === 'object' && target !== null && Boolean(target.isCreator)) ||
+      hasPermission(target, 'manage_meeting_policy') ||
+      hasPermission(target, 'manage_users')
+    );
   },
 
   canManageMeetingPolicy: (target?: RoleOrUser): boolean =>

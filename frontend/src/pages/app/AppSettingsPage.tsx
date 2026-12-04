@@ -54,13 +54,6 @@ const UPCOMING_INTEGRATIONS: Array<{
       category: 'Design Ops',
       icon: <Palette className="w-5 h-5 text-pink-600 dark:text-pink-400" />,
     },
-    {
-      id: 'google-auth',
-      name: 'Google Auth (SSO)',
-      subtitle: 'Workspace single sign-on & organization directory sync via Google OAuth.',
-      category: 'Authentication',
-      icon: <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
-    },
   ];
 
 const PROVIDER_META: Record<
@@ -191,9 +184,8 @@ export const AppSettingsPage: React.FC = () => {
   const [targetInput, setTargetInput] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connectBusy, setConnectBusy] = useState(false);
-  const [showManualToken, setShowManualToken] = useState(false);
-  const [oauthClientId, setOauthClientId] = useState('');
-  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [showSmtpFallback, setShowSmtpFallback] = useState(false);
+  const [googleAuthReady, setGoogleAuthReady] = useState(false);
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('587');
   const [smtpSecure, setSmtpSecure] = useState(false);
@@ -201,7 +193,6 @@ export const AppSettingsPage: React.FC = () => {
   const [smtpPass, setSmtpPass] = useState('');
   const [smtpFrom, setSmtpFrom] = useState('');
   const [slackStatus, setSlackStatus] = useState<SlackWorkspaceStatus | null>(null);
-  const [showSlackHostSetup, setShowSlackHostSetup] = useState(false);
   const [slackChannelBusy, setSlackChannelBusy] = useState(false);
 
   const loadAll = async () => {
@@ -215,6 +206,7 @@ export const AppSettingsPage: React.FC = () => {
     setAiStatus(ai);
     setConnectors(intg.connectors);
     setSignals(intg.signals);
+    setGoogleAuthReady(Boolean(intg.authProviders?.googleAuthReady));
     setSlackStatus(slk);
   };
 
@@ -244,12 +236,11 @@ export const AppSettingsPage: React.FC = () => {
       ApiService.pullIntegrationTool(id).then(() => loadAll());
     } else if (oauthError) {
       setStatusBanner({ ok: false, text: `OAuth error: ${oauthError}` });
-    } else if (oauthSetup === 'slack') {
+    } else if (oauthSetup) {
       setStatusBanner({
         ok: false,
-        text: 'One-time QuestO Slack App setup required before entities can sign in with Slack.',
+        text: `${oauthSetup.toUpperCase()} OAuth app credentials must be configured in backend/.env by your server operator for 1-click OAuth launch.`,
       });
-      setShowSlackHostSetup(true);
     }
     void loadAll();
   }, []);
@@ -259,10 +250,7 @@ export const AppSettingsPage: React.FC = () => {
     setTokenInput('');
     setTargetInput(c.target || PROVIDER_META[c.id].targetPlaceholder);
     setConnectError(null);
-    setShowManualToken(c.id === 'sheets' || c.id === 'n8n');
-    setShowSlackHostSetup(false);
-    setOauthClientId('');
-    setOauthClientSecret('');
+    setShowSmtpFallback(false);
     const [existingHost, existingPort] = (c.id === 'mail' && c.target ? c.target : '').split(':');
     setSmtpHost(existingHost && existingHost.includes('.') ? existingHost : '');
     setSmtpPort(existingPort && /^\d+$/.test(existingPort) ? existingPort : '587');
@@ -309,98 +297,15 @@ export const AppSettingsPage: React.FC = () => {
     });
   };
 
-  const handleDirectGitHubFlow = (c: IntegrationConnectorItem) => {
-    if (c.oauthReady) {
-      window.location.href = `${ApiService.API_BASE_URL}/api/integrations/github/oauth/start`;
-      return;
-    }
-    const basePublic = (c.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
-    const appBase = (c.frontendUrl || window.location.origin).replace(/\/$/, '');
-    const isLocalhost = basePublic.startsWith('http://localhost') || basePublic.startsWith('http://127.0.0.1');
-    const manifest: Record<string, unknown> = {
-      name: `QuestO-Sync-${Math.floor(1000 + Math.random() * 9000)}`,
-      url: appBase,
-      redirect_url: `${basePublic}/api/integrations/github/manifest/callback`,
-      callback_urls: [`${basePublic}/api/integrations/github/oauth/callback`],
-      request_oauth_on_install: true,
-      public: false,
-      default_permissions: {
-        contents: 'read',
-        issues: 'read',
-        pull_requests: 'read',
-        metadata: 'read',
-      },
-      default_events: ['pull_request', 'pull_request_review'],
-    };
-    if (!isLocalhost) {
-      manifest.hook_attributes = { url: `${basePublic}/api/webhooks/github`, active: true };
-    }
-    const form = document.createElement('form');
-    form.method = 'post';
-    form.action = 'https://github.com/settings/apps/new';
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = 'manifest';
-    input.value = JSON.stringify(manifest);
-    form.appendChild(input);
-    document.body.appendChild(form);
-    form.submit();
-    document.body.removeChild(form);
-  };
-
-  const handleSaveOAuthAppAndLaunch = async () => {
-    if (!modalConnector) return;
-    if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
-      setConnectError('Both Client ID and Client Secret are required to enable OAuth.');
-      return;
-    }
-    setConnectBusy(true);
-    setConnectError(null);
-    const oauthGroupId =
-      modalConnector.id === 'mail' || modalConnector.id === 'calendar' || modalConnector.id === 'sheets'
-        ? ('google' as IntegrationProviderId)
-        : modalConnector.id;
-    const saved = await ApiService.saveOAuthConfig(oauthGroupId, oauthClientId.trim(), oauthClientSecret.trim());
-    setConnectBusy(false);
-    if (!saved.success) {
-      setConnectError(saved.message || 'Failed to save OAuth configuration.');
-      return;
-    }
-    window.location.href = `${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`;
-  };
-
-  const buildSlackManifestUrl = (c: IntegrationConnectorItem) => {
-    const basePublic = (c.publicUrl || ApiService.API_BASE_URL).replace(/\/$/, '');
-    const manifest = {
-      display_information: { name: 'Questo', description: 'Sync engineering standups, blockers and alerts' },
-      features: { bot_user: { display_name: 'Questo', always_online: true } },
-      oauth_config: {
-        redirect_urls: [`${basePublic}/api/integrations/slack/oauth/callback`],
-        scopes: {
-          bot: [
-            'channels:read',
-            'channels:history',
-            'channels:join',
-            'groups:read',
-            'users:read',
-            'users:read.email',
-            'chat:write',
-            'team:read',
-          ],
-        },
-      },
-      settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
-    };
-    return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
-  };
-
-  const handleSlackDirectLogin = (c: IntegrationConnectorItem) => {
-    if (c.oauthReady) {
+  const launchOneClickOAuth = (id: IntegrationProviderId) => {
+    if (id === 'slack') {
       window.location.href = ApiService.getSlackOAuthUrl(user?.companyId, user?.email, '/app/settings');
       return;
     }
-    setShowSlackHostSetup(true);
-    setConnectError(null);
+    const qs = new URLSearchParams({ returnTo: '/app/settings' });
+    if (user?.email) qs.set('email', user.email);
+    if (user?.companyId) qs.set('companyId', user.companyId);
+    window.location.href = `${ApiService.API_BASE_URL}/api/integrations/${id}/oauth/start?${qs.toString()}`;
   };
 
   const handleSelectSlackChannel = async (channelName: string) => {
@@ -673,18 +578,49 @@ export const AppSettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Upcoming & Other Integrations */}
+            {/* Google Auth SSO + Upcoming Integrations */}
             <div className="space-y-4">
               <div>
                 <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-                  Other Integrations &amp; Auth
+                  Identity SSO &amp; Roadmap Integrations
                 </h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Upcoming connectors in development — Jira, Linear, Notion, Figma &amp; Google Auth
+                  1-click Google Auth SSO is live for workspace sign-in; Jira, Linear, Notion &amp; Figma are coming soon.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-emerald-200/80 dark:border-emerald-500/30 p-5 space-y-3.5">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                      <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">Google Auth (SSO)</h4>
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {googleAuthReady ? 'OAuth Active' : 'Enabled'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                        1-click Google login for CEO, CTO &amp; invited members with automatic Workspace Code &amp; role sync.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                    <span className="text-[11px] text-zinc-400 truncate">Authentication · Server OAuth</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.location.href = ApiService.getGoogleAuthUrl();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                    >
+                      <span>Sign in with Google</span>
+                    </button>
+                  </div>
+                </div>
                 {UPCOMING_INTEGRATIONS.map((item) => (
                   <div
                     key={item.id}
@@ -996,93 +932,19 @@ export const AppSettingsPage: React.FC = () => {
                 </button>
               </div>
 
-              {/* PRIMARY: SMTP Configuration for Mail Connector */}
-              {modalConnector.id === 'mail' && (
-                <form onSubmit={handleConnectSmtp} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-zinc-900 dark:text-white">SMTP Email Provider</span>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
-                      Recommended
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={smtpHost}
-                      onChange={(e) => setSmtpHost(e.target.value)}
-                      placeholder="smtp.hostinger.com"
-                      className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                    <input
-                      type="number"
-                      value={smtpPort}
-                      onChange={(e) => {
-                        setSmtpPort(e.target.value);
-                        if (e.target.value === '465') setSmtpSecure(true);
-                        else if (e.target.value === '587') setSmtpSecure(false);
-                      }}
-                      placeholder="587"
-                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={smtpUser}
-                      onChange={(e) => setSmtpUser(e.target.value)}
-                      placeholder="SMTP username / email"
-                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                    <input
-                      type="password"
-                      value={smtpPass}
-                      onChange={(e) => setSmtpPass(e.target.value)}
-                      placeholder="SMTP password / app pass"
-                      className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <input
-                    type="email"
-                    value={smtpFrom}
-                    onChange={(e) => setSmtpFrom(e.target.value)}
-                    placeholder="From address (defaults to SMTP username)"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                  <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={smtpSecure}
-                      onChange={(e) => setSmtpSecure(e.target.checked)}
-                      className="rounded border-zinc-300 dark:border-zinc-700"
-                    />
-                    <span>Use implicit TLS/SSL (usually port 465; leave unchecked for STARTTLS on 587)</span>
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={connectBusy}
-                    className="w-full py-2.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {connectBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{connectBusy ? 'Verifying SMTP...' : 'Verify & Connect SMTP'}</span>
-                  </button>
-                </form>
-              )}
-
-              {/* PRIMARY: Direct 1-Click OAuth Connect */}
+              {/* PRIMARY: 1-Click OAuth Connect (Zero manual client keys/secrets) */}
               {modalConnector.id === 'github' ? (
                 <div className="space-y-3">
                   <button
                     type="button"
-                    onClick={() => handleDirectGitHubFlow(modalConnector)}
-                    className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
+                    onClick={() => launchOneClickOAuth('github')}
+                    className="w-full h-10 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
                   >
                     <GitPullRequest className="w-4 h-4" strokeWidth={1.5} />
-                    <span>{modalConnector.oauthReady ? 'Continue with GitHub' : 'Connect GitHub Directly'}</span>
+                    <span>Sign in with GitHub</span>
                   </button>
                   <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
-                    {modalConnector.oauthReady
-                      ? 'Redirects to GitHub to authorize your repositories.'
-                      : 'Opens GitHub to create & authorize your Questo sync app in 2 clicks — no tokens required.'}
+                    Opens GitHub OAuth and automatically pulls your repositories, pull requests, and commit activity.
                   </p>
                 </div>
               ) : modalConnector.id === 'slack' ? (
@@ -1128,163 +990,103 @@ export const AppSettingsPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => handleSlackDirectLogin(modalConnector)}
+                    onClick={() => launchOneClickOAuth('slack')}
                     className="w-full h-10 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
                   >
                     <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
                     <span>
-                      {slackStatus?.connected ? 'Switch / Sign in with another Slack Workspace' : 'Sign in with Slack'}
+                      {slackStatus?.connected ? 'Switch / Sign in with Slack' : 'Sign in with Slack'}
                     </span>
                   </button>
                   <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
-                    Opens Slack login to authorize your workspace and automatically pull OAuth credentials, channels, and members.
+                    Opens Slack login to authorize your workspace and automatically pull channels, members, and messages.
                   </p>
-
-                  {!modalConnector.oauthReady && showSlackHostSetup && (
-                    <div className="p-4 rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] space-y-3">
-                      <div className="text-xs space-y-1.5">
-                        <p className="font-bold text-[#18181B] dark:text-[#FAFAFA]">
-                          One-Time Platform Slack App Setup
-                        </p>
-                        <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
-                          Register Questo once on Slack (or set <code className="font-mono">SLACK_CLIENT_ID</code> &amp; <code className="font-mono">SLACK_CLIENT_SECRET</code> in <code className="font-mono">backend/.env</code>) so every workspace entity can sign in with 1 click.
-                        </p>
-                        <a
-                          href={buildSlackManifestUrl(modalConnector)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-[#18181B] dark:text-[#FAFAFA] hover:bg-[#F4F4F5] dark:hover:bg-[#27272A] text-[11px] font-semibold transition-ui"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 text-[#4F46E5] dark:text-[#818CF8]" strokeWidth={1.5} />
-                          <span>Create Questo Slack App</span>
-                        </a>
-                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
-                          <span className="truncate font-mono">Redirect URI: {callbackUrl}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyWebhook(`cb-${modalConnector.id}`, callbackUrl)}
-                            className="text-[#4F46E5] dark:text-[#818CF8] font-semibold shrink-0 cursor-pointer"
-                          >
-                            {copiedKey === `cb-${modalConnector.id}` ? 'Copied' : 'Copy URI'}
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={oauthClientId}
-                        onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder="Slack App Client ID"
-                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
-                      />
-                      <input
-                        type="password"
-                        value={oauthClientSecret}
-                        onChange={(e) => setOauthClientSecret(e.target.value)}
-                        placeholder="Slack App Client Secret"
-                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
-                      />
-                      <button
-                        type="button"
-                        disabled={connectBusy}
-                        onClick={handleSaveOAuthAppAndLaunch}
-                        className="w-full h-9 rounded-lg bg-[#18181B] dark:bg-[#FAFAFA] text-[#FAFAFA] dark:text-[#18181B] text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                      >
-                        {connectBusy ? 'Saving & Launching...' : 'Save App Keys & Sign in with Slack'}
-                      </button>
-                    </div>
-                  )}
                 </div>
               ) : meta.oauthLabel ? (
                 <div className="space-y-3">
-                  {modalConnector.oauthReady ? (
-                    <a
-                      href={`${ApiService.API_BASE_URL}/api/integrations/${modalConnector.id}/oauth/start`}
-                      className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui"
-                    >
-                      <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
-                      <span>{meta.oauthLabel}</span>
-                    </a>
-                  ) : (
-                    <div className="p-4 rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] space-y-3">
-                      <div className="text-xs space-y-1.5">
-                        <p className="font-bold text-[#18181B] dark:text-[#FAFAFA]">
-                          {isGoogle
-                            ? 'Connect Google Workspace (Gmail, Calendar & Sheets)'
-                            : modalConnector.id === 'teams'
-                              ? 'Microsoft Teams OAuth Setup (Azure AD App)'
-                              : `1-Click ${modalConnector.name} OAuth Setup`}
-                        </p>
-                        <a
-                          href={
-                            modalConnector.id === 'teams'
-                              ? 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'
-                              : 'https://console.cloud.google.com/apis/credentials'
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-[11px] font-semibold transition-ui"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          <span>
-                            {modalConnector.id === 'teams'
-                              ? 'Step 1: Register Azure App for Teams'
-                              : 'Step 1: Open Google OAuth Credentials'}
-                          </span>
-                        </a>
-                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
-                          <span className="truncate font-mono">Redirect URI: {callbackUrl}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyWebhook(`cb-${modalConnector.id}`, callbackUrl)}
-                            className="text-[#4F46E5] dark:text-[#818CF8] font-semibold shrink-0 cursor-pointer"
-                          >
-                            {copiedKey === `cb-${modalConnector.id}` ? 'Copied' : 'Copy URI'}
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={oauthClientId}
-                        onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder={modalConnector.id === 'teams' ? 'Azure App Client ID' : 'Google OAuth Client ID'}
-                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
-                      />
-                      <input
-                        type="password"
-                        value={oauthClientSecret}
-                        onChange={(e) => setOauthClientSecret(e.target.value)}
-                        placeholder={modalConnector.id === 'teams' ? 'Azure App Client Secret' : 'Google OAuth Client Secret'}
-                        className="w-full h-9 px-3 rounded-lg bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
-                      />
+                  <button
+                    type="button"
+                    onClick={() => launchOneClickOAuth(modalConnector.id)}
+                    className="w-full h-10 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 transition-ui cursor-pointer"
+                  >
+                    <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                    <span>{meta.oauthLabel}</span>
+                  </button>
+                  <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
+                    {isGoogle
+                      ? 'One-click Google sign-in authorizes Gmail, Calendar, and Google Sheets and automatically pulls live data.'
+                      : 'One-click Microsoft Teams sign-in authorizes Teams channels, meetings, and calendar sync automatically.'}
+                  </p>
+
+                  {modalConnector.id === 'mail' && (
+                    <div className="pt-1 text-center">
                       <button
                         type="button"
-                        disabled={connectBusy}
-                        onClick={handleSaveOAuthAppAndLaunch}
-                        className="w-full h-9 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition-ui disabled:opacity-50 cursor-pointer"
+                        onClick={() => setShowSmtpFallback((v) => !v)}
+                        className="text-[11px] font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
                       >
-                        {connectBusy ? 'Saving...' : `Authorize & ${meta.oauthLabel}`}
+                        {showSmtpFallback ? 'Hide custom company SMTP' : 'Or configure custom company SMTP'}
                       </button>
                     </div>
                   )}
-                </div>
-              ) : null}
 
-              {/* Optional Toggle for Token / URL Fallback */}
-              {modalConnector.id !== 'sheets' && modalConnector.id !== 'n8n' && (
-                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-                  <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
-                  <button
-                    type="button"
-                    onClick={() => setShowManualToken(!showManualToken)}
-                    className="hover:text-zinc-700 dark:hover:text-zinc-200 font-medium cursor-pointer"
-                  >
-                    {showManualToken ? 'Hide manual token option' : 'Or use API token / repo'}
-                  </button>
-                  <div className="flex-1 h-px bg-zinc-200 dark:bg-zinc-800" />
+                  {modalConnector.id === 'mail' && showSmtpFallback && (
+                    <form onSubmit={handleConnectSmtp} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white block">Custom SMTP Relay</span>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={smtpHost}
+                          onChange={(e) => setSmtpHost(e.target.value)}
+                          placeholder="smtp.hostinger.com"
+                          className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                        />
+                        <input
+                          type="number"
+                          value={smtpPort}
+                          onChange={(e) => {
+                            setSmtpPort(e.target.value);
+                            if (e.target.value === '465') setSmtpSecure(true);
+                            else if (e.target.value === '587') setSmtpSecure(false);
+                          }}
+                          placeholder="587"
+                          className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={smtpUser}
+                          onChange={(e) => setSmtpUser(e.target.value)}
+                          placeholder="SMTP username"
+                          className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                        />
+                        <input
+                          type="password"
+                          value={smtpPass}
+                          onChange={(e) => setSmtpPass(e.target.value)}
+                          placeholder="SMTP password"
+                          className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                        />
+                      </div>
+                      <input
+                        type="email"
+                        value={smtpFrom}
+                        onChange={(e) => setSmtpFrom(e.target.value)}
+                        placeholder="From address"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={connectBusy}
+                        className="w-full py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {connectBusy ? 'Verifying SMTP...' : 'Verify & Connect SMTP'}
+                      </button>
+                    </form>
+                  )}
                 </div>
-              )}
-
-              {showManualToken && (
+              ) : (
                 <form onSubmit={handleVerifyAndConnect} className="space-y-3.5">
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center gap-1.5">
@@ -1292,30 +1094,14 @@ export const AppSettingsPage: React.FC = () => {
                       <span>{meta.tokenLabel}</span>
                     </label>
                     <input
-                      type={modalConnector.id === 'sheets' || modalConnector.id === 'n8n' ? 'url' : 'password'}
+                      type="url"
                       value={tokenInput}
                       onChange={(e) => setTokenInput(e.target.value)}
-                      placeholder={modalConnector.hasToken ? '•••••••• (stored — leave blank to keep)' : meta.tokenPlaceholder}
+                      placeholder={meta.tokenPlaceholder}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">{meta.tokenHelp}</p>
                   </div>
-
-                  {modalConnector.id !== 'sheets' && modalConnector.id !== 'n8n' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                        {meta.targetLabel}
-                      </label>
-                      <input
-                        type="text"
-                        value={targetInput}
-                        onChange={(e) => setTargetInput(e.target.value)}
-                        placeholder={meta.targetPlaceholder}
-                        className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                    </div>
-                  )}
-
                   <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 text-[11px] text-zinc-500">
                     <span className="truncate">Webhook URL: {webhookUrl}</span>
                     <button
@@ -1327,7 +1113,6 @@ export const AppSettingsPage: React.FC = () => {
                       <span>{copiedKey === modalConnector.id ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-
                   <div className="flex justify-end">
                     <button
                       type="submit"

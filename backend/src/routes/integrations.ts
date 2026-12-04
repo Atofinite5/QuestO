@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { callGasGateway } from '../services/gasGateway.js';
-import { joinOrLoginViaSlackOAuth } from '../services/workspaceService.js';
+import { handleGoogleAuthCallback, joinOrLoginViaSlackOAuth } from '../services/workspaceService.js';
 import {
   clearCachedMailbox,
   getSmtpConfig,
@@ -34,7 +35,10 @@ import {
 export const integrationsRouter = Router();
 
 const TASK_ID_REGEX = /\b(QST-(?:[A-Z]+-)?\d+)\b/i;
-const PERSIST_PATH = path.resolve(process.cwd(), '.questo-integrations.json');
+const PERSIST_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../.questo-integrations.json'
+);
 
 interface PersistedIntegrationsState {
   oauthApps?: typeof store.oauthApps;
@@ -138,18 +142,20 @@ function getEffectiveToken(id: IntegrationProviderId): string {
   return '';
 }
 
+function primaryFrontendOrigin(): string {
+  return env.frontendUrl.split(',')[0]?.trim().replace(/\/$/, '') || 'http://localhost:5173';
+}
+
 function getOAuthCreds(id: string): { clientId: string; clientSecret: string; appSlug?: string } {
   if (id === 'google' || isGoogleProvider(id)) {
-    const dynGoogle = [store.oauthApps.mail, store.oauthApps.calendar, store.oauthApps.sheets].find(
-      (c) => c?.clientId && c?.clientSecret
-    );
-    if (dynGoogle) return dynGoogle;
     return { clientId: env.googleClientId, clientSecret: env.googleClientSecret };
   }
-  const key = id as IntegrationProviderId;
-  const dyn = store.oauthApps[key];
-  if (dyn?.clientId && dyn?.clientSecret) return dyn;
-  if (id === 'github') return { clientId: env.githubClientId, clientSecret: env.githubClientSecret };
+  if (id === 'github') {
+    if (env.githubClientId && env.githubClientSecret) {
+      return { clientId: env.githubClientId, clientSecret: env.githubClientSecret };
+    }
+    return store.oauthApps.github || { clientId: '', clientSecret: '' };
+  }
   if (id === 'slack') return { clientId: env.slackClientId, clientSecret: env.slackClientSecret };
   if (id === 'teams') return { clientId: env.msTeamsClientId, clientSecret: env.msTeamsClientSecret };
   return { clientId: '', clientSecret: '' };
@@ -200,7 +206,7 @@ function getEnrichedConnectors() {
       oauthReady: isOAuthConfigured(c.id),
       hasToken,
       publicUrl: env.publicUrl,
-      frontendUrl: env.frontendUrl,
+      frontendUrl: primaryFrontendOrigin(),
       eventsIngested: c.id === 'github' ? Math.max(c.eventsIngested, store.pullRequests.length) : c.eventsIngested,
     };
   });
@@ -214,6 +220,12 @@ integrationsRouter.get('/', (_req: Request, res: Response) => {
     status: 'success',
     connectors,
     signals,
+    authProviders: {
+      googleAuthReady: isOAuthConfigured('mail'),
+      githubReady: isOAuthConfigured('github'),
+      slackReady: isOAuthConfigured('slack'),
+      teamsReady: isOAuthConfigured('teams'),
+    },
     summary: {
       connectedCount: connectors.filter((c) => c.enabled).length,
       totalConnectors: connectors.length,
@@ -299,8 +311,9 @@ interface OAuthStatePayload {
   companyId?: string;
   returnTo?: string;
   provider?: string;
-  mode?: 'workspace_connect' | 'user_join';
+  mode?: 'workspace_connect' | 'user_join' | 'auth_login';
   role?: string;
+  inviteCode?: string;
 }
 
 function encodeOAuthState(payload: OAuthStatePayload, secret?: string): string {
@@ -440,17 +453,18 @@ integrationsRouter.post('/slack/oauth/exchange', (req: Request, res: Response) =
   });
 });
 
-/* ─── OAuth2 Start Redirect (GitHub / Slack / Google Unified) ─ */
+/* ─── OAuth2 Start Redirect (GitHub / Slack / Google / Teams) ─ */
 integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   const id = String(req.params.id);
   const creds = getOAuthCreds(id);
+  const frontendOrigin = primaryFrontendOrigin();
 
   if (id === 'github') {
-    if (!creds.clientId) {
-      return res.status(400).json({ status: 'error', message: 'GitHub OAuth is not initialized yet. Use Connect GitHub Directly in Settings.' });
+    const safeReturnTo = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${frontendOrigin}${safeReturnTo}?oauth_setup=github`);
     }
     const email = String(req.query.email || '').trim().toLowerCase();
-    const safeReturnTo = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
     const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
     const url = new URL('https://github.com/login/oauth/authorize');
     url.searchParams.set('client_id', creds.clientId);
@@ -465,7 +479,7 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     const defaultReturn = mode === 'user_join' ? '/login' : '/app/settings';
     const returnPath = sanitizeRelativeRedirect(req.query.returnTo, defaultReturn);
     if (!creds.clientId || !creds.clientSecret) {
-      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=slack`);
+      return res.redirect(`${frontendOrigin}${returnPath}?oauth_setup=slack`);
     }
     const email = String(req.query.email || '').trim().toLowerCase();
     const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
@@ -490,32 +504,51 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   }
 
   if (id === 'google' || isGoogleProvider(id)) {
-    if (!creds.clientId) {
-      return res.status(400).json({ status: 'error', message: 'Google OAuth Client ID is not configured yet.' });
+    const mode = req.query.mode === 'auth_login' ? 'auth_login' : 'workspace_connect';
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, mode === 'auth_login' ? '/login' : '/app/settings');
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.redirect(`${frontendOrigin}${returnPath}?oauth_setup=google`);
     }
+    const inviteCode = String(req.query.invite || req.query.inviteCode || '').trim().toUpperCase();
     const redirectUri = `${env.publicUrl}/api/integrations/google/oauth/callback`;
-    const scopes = [
-      'https://www.googleapis.com/auth/gmail.readonly',
-      'https://www.googleapis.com/auth/calendar.events',
-      'https://www.googleapis.com/auth/drive.metadata.readonly',
-      'https://www.googleapis.com/auth/spreadsheets.readonly',
-      'https://www.googleapis.com/auth/userinfo.email',
-    ].join(' ');
+    const scopes =
+      mode === 'auth_login'
+        ? 'openid email profile'
+        : [
+            'openid',
+            'email',
+            'profile',
+            'https://www.googleapis.com/auth/gmail.readonly',
+            'https://www.googleapis.com/auth/calendar.events',
+            'https://www.googleapis.com/auth/drive.metadata.readonly',
+            'https://www.googleapis.com/auth/spreadsheets.readonly',
+          ].join(' ');
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('scope', scopes);
     url.searchParams.set('access_type', 'offline');
-    url.searchParams.set('prompt', 'consent');
-    url.searchParams.set('state', encodeOAuthState({ provider: id === 'google' ? 'mail' : id }, creds.clientSecret));
+    url.searchParams.set('prompt', mode === 'auth_login' ? 'select_account' : 'consent');
+    url.searchParams.set(
+      'state',
+      encodeOAuthState(
+        {
+          provider: id === 'google' ? 'mail' : id,
+          mode,
+          returnTo: returnPath,
+          inviteCode: inviteCode || undefined,
+        },
+        creds.clientSecret
+      )
+    );
     return res.redirect(url.toString());
   }
 
   if (id === 'teams') {
     const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
     if (!creds.clientId || !creds.clientSecret) {
-      return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=teams`);
+      return res.redirect(`${frontendOrigin}${returnPath}?oauth_setup=teams`);
     }
     const email = String(req.query.email || '').trim().toLowerCase();
     const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
@@ -543,20 +576,26 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
   const state = String(req.query.state || '');
   const oauthError = String(req.query.error || '');
   const creds = getOAuthCreds(id);
+  const frontendOrigin = primaryFrontendOrigin();
+  const softState = decodeOAuthState(state, creds.clientSecret);
+  const errReturnPath = sanitizeRelativeRedirect(
+    softState?.returnTo,
+    softState?.mode === 'auth_login' || softState?.mode === 'user_join' ? '/login' : '/app/settings'
+  );
 
   if (oauthError) {
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=${encodeURIComponent(oauthError)}`);
+    return res.redirect(`${frontendOrigin}${errReturnPath}?oauth_error=${encodeURIComponent(oauthError)}`);
   }
 
   if (!code) {
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=missing_code`);
+    return res.redirect(`${frontendOrigin}${errReturnPath}?oauth_error=missing_code`);
   }
 
   try {
     if (id === 'github') {
       const decodedState = decodeOAuthState(state, creds.clientSecret);
       if (state && !decodedState) {
-        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+        return res.redirect(`${frontendOrigin}/app/settings?oauth_error=invalid_oauth_state`);
       }
       const connector = store.integrations.find((c) => c.id === 'github')!;
       const redirectUri = `${env.publicUrl}/api/integrations/github/oauth/callback`;
@@ -589,6 +628,54 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         connector.target = repoNames[0];
       }
 
+      // Auto-pull recent PRs for the active repository on 1-click sign-in
+      let pulledPrCount = 0;
+      if (connector.target && isValidGitHubRepoSlug(connector.target)) {
+        try {
+          const prRes = await fetch(`https://api.github.com/repos/${connector.target}/pulls?state=all&per_page=10`, {
+            headers: ghHeaders,
+            signal: AbortSignal.timeout(8000),
+          });
+          const prs = prRes.ok ? ((await prRes.json().catch(() => [])) as any[]) : [];
+          if (Array.isArray(prs)) {
+            pulledPrCount = prs.length;
+            for (const pr of prs) {
+              const prId = `${connector.target}#${pr.number}`;
+              const existing = store.pullRequests.find((p) => p.id === prId);
+              const createdAt = String(pr.created_at || new Date().toISOString());
+              const mergedAt = pr.merged_at ? String(pr.merged_at) : undefined;
+              const closedAt = pr.closed_at ? String(pr.closed_at) : undefined;
+              const match = `${pr.head?.ref || ''} ${pr.title || ''} ${pr.body || ''}`.match(TASK_ID_REGEX);
+              const cycleMs = mergedAt ? new Date(mergedAt).getTime() - new Date(createdAt).getTime() : undefined;
+              const record: PullRequestRecord = {
+                id: prId,
+                repo: connector.target,
+                prNumber: Number(pr.number),
+                title: String(pr.title || ''),
+                branch: String(pr.head?.ref || ''),
+                url: String(pr.html_url || ''),
+                authorLogin: String(pr.user?.login || 'unknown'),
+                linkedTaskId: existing?.linkedTaskId || (match ? match[1].toUpperCase() : undefined),
+                state: mergedAt ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open',
+                additions: existing?.additions ?? 0,
+                deletions: existing?.deletions ?? 0,
+                changedFiles: existing?.changedFiles ?? 0,
+                createdAt,
+                mergedAt,
+                closedAt,
+                cycleTimeHours: cycleMs && cycleMs > 0 ? Math.round((cycleMs / 3_600_000) * 100) / 100 : undefined,
+                reviewers: existing?.reviewers ?? [],
+              };
+              const idx = store.pullRequests.findIndex((p) => p.id === prId);
+              if (idx >= 0) store.pullRequests[idx] = { ...store.pullRequests[idx], ...record };
+              else store.pullRequests.unshift(record);
+            }
+          }
+        } catch {
+          /* Best-effort initial GitHub PR pull on OAuth connect */
+        }
+      }
+
       const boundEmail = (decodedState?.email || userJson.email || '').trim().toLowerCase();
       if (boundEmail && githubLogin) {
         store.developerGithubAuth[boundEmail] = {
@@ -604,19 +691,20 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       store.integrationSecrets.github = { accessToken: tokenJson.access_token, account };
       connector.enabled = true;
       connector.connectedAccount = account;
+      connector.eventsIngested += repoNames.length + pulledPrCount;
       connector.lastSyncAt = nowTimestamp();
       savePersistedIntegrations();
 
       pushSignal({
         provider: 'github',
         kind: 'acp_pull',
-        title: `GitHub Connected via OAuth`,
-        summary: `Verified live connection as ${account}${boundEmail ? ` for ${boundEmail}` : ''} (${connector.target}).`,
+        title: `GitHub Connected & Auto-Pulled via OAuth`,
+        summary: `Verified ${account}${boundEmail ? ` (${boundEmail})` : ''}; synced ${repoNames.length} repo(s) and ${pulledPrCount} PR(s) for ${connector.target}.`,
         author: account,
         severity: 'info',
       });
       const returnPath = sanitizeRelativeRedirect(decodedState?.returnTo, '/app/settings');
-      return res.redirect(`${env.frontendUrl}${returnPath}?connected=github&githubLogin=${encodeURIComponent(githubLogin)}`);
+      return res.redirect(`${frontendOrigin}${returnPath}?connected=github&githubLogin=${encodeURIComponent(githubLogin)}`);
     }
 
     if (id === 'slack') {
@@ -842,39 +930,45 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Microsoft Teams OAuth failed');
 
       const msHeaders = { Authorization: `Bearer ${tokenJson.access_token}` };
-      const [meRes, teamsRes] = await Promise.all([
+      const [meRes, teamsRes, calRes] = await Promise.all([
         fetch('https://graph.microsoft.com/v1.0/me', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
         fetch('https://graph.microsoft.com/v1.0/me/joinedTeams', { headers: msHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        fetch('https://graph.microsoft.com/v1.0/me/events?$top=10&$select=subject,start,onlineMeetingUrl', {
+          headers: msHeaders,
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
       ]);
       const meJson = meRes?.ok ? ((await meRes.json().catch(() => ({}))) as { userPrincipalName?: string; mail?: string; displayName?: string }) : {};
       const teamsJson = teamsRes?.ok ? ((await teamsRes.json().catch(() => ({}))) as { value?: Array<{ id?: string; displayName?: string }> }) : {};
+      const calJson = calRes?.ok ? ((await calRes.json().catch(() => ({}))) as { value?: Array<{ subject?: string }> }) : {};
 
       const account = meJson.mail || meJson.userPrincipalName || meJson.displayName || 'Microsoft Teams Account';
       const joinedTeams = Array.isArray(teamsJson.value) ? teamsJson.value : [];
+      const calEvents = Array.isArray(calJson.value) ? calJson.value : [];
       store.integrationSecrets.teams = { accessToken: tokenJson.access_token, account };
       connector.enabled = true;
       connector.connectedAccount = account;
       connector.target = joinedTeams[0]?.displayName || 'OnlineMeetings';
-      connector.eventsIngested += joinedTeams.length;
+      connector.eventsIngested += joinedTeams.length + calEvents.length;
       connector.lastSyncAt = nowTimestamp();
       savePersistedIntegrations();
 
       pushSignal({
         provider: 'teams',
         kind: 'acp_pull',
-        title: `Microsoft Teams Connected via OAuth`,
-        summary: `Authorized ${account} (${joinedTeams.length} Teams group(s) synced).`,
+        title: `Microsoft Teams Connected & Synced via OAuth`,
+        summary: `Authorized ${account}; auto-pulled ${joinedTeams.length} Teams group(s) and ${calEvents.length} calendar event(s).`,
         author: account,
         severity: 'info',
       });
       const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
-      return res.redirect(`${env.frontendUrl}${returnPath}?connected=teams&teams=${joinedTeams.length}`);
+      return res.redirect(`${frontendOrigin}${returnPath}?connected=teams&teams=${joinedTeams.length}`);
     }
 
     if (id === 'google' || isGoogleProvider(id)) {
       const decodedState = decodeOAuthState(state, creds.clientSecret);
       if (!decodedState) {
-        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+        return res.redirect(`${frontendOrigin}${errReturnPath}?oauth_error=invalid_oauth_state`);
       }
       const redirectUri =
         id === 'google'
@@ -900,17 +994,71 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
         signal: AbortSignal.timeout(10_000),
       });
-      const userJson = (await userRes.json()) as { email?: string };
-      const account = userJson.email || 'Google Account';
+      const userJson = (await userRes.json()) as { email?: string; name?: string; picture?: string; email_verified?: boolean };
+      if (!userJson.email || userJson.email_verified === false) {
+        throw new Error('Google account must have a verified email address.');
+      }
 
-      // Authorize all 3 Google Workspace connectors (Gmail, Calendar, Sheets) from this single OAuth sign-in
+      if (decodedState.mode === 'auth_login') {
+        const result = await handleGoogleAuthCallback({
+          email: userJson.email,
+          name: userJson.name || userJson.email.split('@')[0],
+          picture: userJson.picture,
+          inviteCode: decodedState.inviteCode,
+          frontendOrigin,
+        });
+        if (result.kind === 'session') {
+          return res.redirect(`${frontendOrigin}/login?google_code=${encodeURIComponent(result.handoffCode)}`);
+        }
+        const extraInvite = decodedState.inviteCode ? `&invite=${encodeURIComponent(decodedState.inviteCode)}` : '';
+        return res.redirect(`${frontendOrigin}/login?google_onboarding=${encodeURIComponent(result.onboardingToken)}${extraInvite}`);
+      }
+
+      const account = userJson.email;
+      const gHeaders = { Authorization: `Bearer ${tokenJson.access_token}` };
+
+      // Auto-pull Gmail, Calendar, and Google Sheets right on 1-click OAuth callback
+      const [gmailRes, calRes, driveRes] = await Promise.all([
+        fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10', {
+          headers: gHeaders,
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null),
+        fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&timeMin=${encodeURIComponent(new Date().toISOString())}`,
+          { headers: gHeaders, signal: AbortSignal.timeout(8000) }
+        ).catch(() => null),
+        fetch(
+          "https://www.googleapis.com/drive/v3/files?q=mimeType%3D'application%2Fvnd.google-apps.spreadsheet'&pageSize=10&fields=files(id,name,webViewLink)",
+          { headers: gHeaders, signal: AbortSignal.timeout(8000) }
+        ).catch(() => null),
+      ]);
+
+      const gmailJson = gmailRes?.ok ? ((await gmailRes.json().catch(() => ({}))) as { messages?: unknown[] }) : {};
+      const calJson = calRes?.ok ? ((await calRes.json().catch(() => ({}))) as { items?: unknown[] }) : {};
+      const driveJson = driveRes?.ok
+        ? ((await driveRes.json().catch(() => ({}))) as { files?: Array<{ id?: string; name?: string; webViewLink?: string }> })
+        : {};
+
+      const mailCount = Array.isArray(gmailJson.messages) ? gmailJson.messages.length : 0;
+      const calCount = Array.isArray(calJson.items) ? calJson.items.length : 0;
+      const sheetFiles = Array.isArray(driveJson.files) ? driveJson.files : [];
+
       for (const gId of ['mail', 'calendar', 'sheets'] as const) {
         const c = store.integrations.find((item) => item.id === gId);
         if (c) {
           store.integrationSecrets[gId] = { accessToken: tokenJson.access_token, account };
           c.enabled = true;
           c.connectedAccount = account;
-          if (gId !== 'sheets') c.target = c.target || (gId === 'calendar' ? 'primary' : account);
+          if (gId === 'mail') {
+            c.target = c.target || account;
+            c.eventsIngested += mailCount;
+          } else if (gId === 'calendar') {
+            c.target = c.target || 'primary';
+            c.eventsIngested += calCount;
+          } else if (gId === 'sheets') {
+            c.target = sheetFiles[0]?.name || sheetFiles[0]?.webViewLink || c.target;
+            c.eventsIngested += sheetFiles.length;
+          }
           c.lastSyncAt = nowTimestamp();
         }
       }
@@ -920,18 +1068,19 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       pushSignal({
         provider: primary,
         kind: 'acp_pull',
-        title: `Google Workspace Connected (Gmail, Calendar & Sheets)`,
-        summary: `Verified live Google OAuth connection as ${account}.`,
+        title: `Google Workspace Connected & Auto-Pulled`,
+        summary: `Verified ${account}; pulled ${mailCount} Gmail message(s), ${calCount} calendar event(s), and ${sheetFiles.length} Google Sheet(s).`,
         author: account,
         severity: 'info',
       });
-      return res.redirect(`${env.frontendUrl}/app/settings?connected=${primary}`);
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
+      return res.redirect(`${frontendOrigin}${returnPath}?connected=${primary}`);
     }
 
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=unsupported_provider`);
+    return res.redirect(`${frontendOrigin}${errReturnPath}?oauth_error=unsupported_provider`);
   } catch (err) {
     const msg = encodeURIComponent(err instanceof Error ? err.message : 'OAuth error');
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=${msg}`);
+    return res.redirect(`${frontendOrigin}${errReturnPath}?oauth_error=${msg}`);
   }
 });
 

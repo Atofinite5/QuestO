@@ -226,6 +226,8 @@ export const UserManagementPage: React.FC = () => {
   const handleSelectInviteRole = (nextRole: UserRole) => {
     setInviteRole(nextRole);
     setInvitePerms(new Set(DEFAULT_ROLE_PERMISSIONS[nextRole] || []));
+    const hierarchy = new Set<UserRole>(['CEO', 'CTO', 'CMO', 'CBO', 'HR']);
+    setCustomizeInvitePerms(hierarchy.has(nextRole));
   };
 
   const handleInviteSubmit = async (e: React.FormEvent) => {
@@ -389,10 +391,13 @@ export const UserManagementPage: React.FC = () => {
       `Name: ${credentialHandoff.user.name}`,
       `Position: ${credentialHandoff.user.position}`,
       `Role: ${credentialHandoff.user.role}`,
-      `Login URL: ${window.location.origin}/login`,
+      `Login URL: ${credentialHandoff.inviteLink || `${window.location.origin}/login`}`,
+      credentialHandoff.inviteCode ? `Workspace Code: ${credentialHandoff.inviteCode}` : null,
       `Email: ${credentialHandoff.user.email}`,
       `Temporary Password: ${credentialHandoff.temporaryPassword}`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
     await navigator.clipboard.writeText(text);
     setCopiedCreds(true);
     setTimeout(() => setCopiedCreds(false), 2500);
@@ -596,6 +601,11 @@ export const UserManagementPage: React.FC = () => {
                   <span className="font-medium text-zinc-900 dark:text-zinc-100">
                     {credentialHandoff.user.position} · {credentialHandoff.user.role.replace('_', ' ')}
                   </span>
+                  {credentialHandoff.inviteCode && (
+                    <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 block mt-0.5">
+                      Code: {credentialHandoff.inviteCode}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -749,6 +759,11 @@ export const UserManagementPage: React.FC = () => {
                                     <span className="font-semibold text-zinc-950 dark:text-white truncate">
                                       {item.name}
                                     </span>
+                                    {item.isCreator && (
+                                      <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                                        Creator
+                                      </span>
+                                    )}
                                     {isSelf && (
                                       <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500">
                                         YOU
@@ -849,10 +864,12 @@ export const UserManagementPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isBusy || isSelf}
+                                  disabled={isBusy || isSelf || Boolean(item.isCreator)}
                                   onClick={() => void handleToggleStatus(item)}
                                   title={
-                                    isSelf
+                                    item.isCreator
+                                      ? 'Workspace Creator account cannot be suspended'
+                                      : isSelf
                                       ? 'Cannot suspend yourself'
                                       : item.status === 'Suspended'
                                       ? 'Reactivate account'
@@ -868,9 +885,15 @@ export const UserManagementPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isBusy || isSelf}
+                                  disabled={isBusy || isSelf || Boolean(item.isCreator)}
                                   onClick={() => setRemovingUser(item)}
-                                  title={isSelf ? 'Cannot remove your own account' : 'Remove user'}
+                                  title={
+                                    item.isCreator
+                                      ? 'Workspace Creator cannot be removed'
+                                      : isSelf
+                                      ? 'Cannot remove your own account'
+                                      : 'Remove user'
+                                  }
                                   className="p-1.5 rounded-full bg-zinc-100 hover:bg-rose-50 dark:bg-zinc-800 dark:hover:bg-rose-500/15 text-zinc-600 hover:text-rose-700 dark:text-zinc-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1293,16 +1316,21 @@ export const UserManagementPage: React.FC = () => {
               </div>
 
               <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                    Initial Permissions ({invitePerms.size}/{PERMISSION_CATALOG.length} active)
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 block">
+                      Explicit Permissions ({invitePerms.size}/{PERMISSION_CATALOG.length} active)
+                    </span>
+                    <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                      New invitees start with 0 permissions until you grant capabilities below.
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setCustomizeInvitePerms((v) => !v)}
-                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer shrink-0"
                   >
-                    {customizeInvitePerms ? 'Hide customization' : 'Customize grants'}
+                    {customizeInvitePerms ? 'Hide list' : 'Grant permissions'}
                   </button>
                 </div>
 
