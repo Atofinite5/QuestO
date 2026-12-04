@@ -863,6 +863,42 @@ export class ApiService {
     return [];
   }
 
+  public static async deconstructRoadmapVision(
+    workDetails: string,
+    internName: string,
+    weeksCount = 4
+  ): Promise<{ ok: boolean; milestones: RoadmapMilestone[]; message?: string }> {
+    try {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const activeOrgId = this.getActiveOrgId();
+      if (activeOrgId) headers.set('x-questo-org', activeOrgId);
+      if (this.authToken) headers.set('Authorization', `Bearer ${this.authToken}`);
+      if (this.actorRole) headers.set('x-questo-role', this.actorRole);
+      if (this.actorEmail) headers.set('x-questo-actor', this.actorEmail);
+      const res = await fetch(`${this.API_BASE_URL}/api/ai/roadmap/deconstruct`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ visionText: workDetails, internName, weeksCount }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        milestones?: RoadmapMilestone[];
+        message?: string;
+      };
+      if (!res.ok || json.status !== 'success' || !Array.isArray(json.milestones)) {
+        return {
+          ok: false,
+          milestones: [],
+          message: json.message || 'Unable to deconstruct goal. Please provide a clear strategic objective.',
+        };
+      }
+      return { ok: true, milestones: json.milestones };
+    } catch {
+      return { ok: false, milestones: [], message: 'Could not reach backend to deconstruct vision.' };
+    }
+  }
+
   // ── Tasks ─────────────────────────────────────────────────────────────────
 
   private static normalizeTask(task: import('../types').TaskItem): import('../types').TaskItem {

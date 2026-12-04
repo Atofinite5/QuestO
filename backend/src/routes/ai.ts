@@ -633,10 +633,37 @@ aiRouter.post('/standup/synthesize', async (req, res) => {
   });
 });
 
+function validateStrategicGoal(rawText: string): string | null {
+  const cleaned = rawText.trim();
+  if (cleaned.length < 12) {
+    return 'Please enter a clear strategic goal (at least 12 characters and 3 real words).';
+  }
+  const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
+  if (words.length < 3) {
+    return 'Please describe your goal in at least 3 meaningful words (e.g. "Build Redis caching with idempotency").';
+  }
+  const hasKeyboardMash = words.some((w) => {
+    if (/[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w)) return true;
+    if (w.length >= 10) {
+      const vowels = (w.match(/[aeiouy]/gi) || []).length;
+      if (vowels / w.length < 0.2) return true;
+    }
+    return false;
+  });
+  if (hasKeyboardMash) {
+    return 'Your goal appears to contain gibberish or random characters. Please enter a real engineering or business objective.';
+  }
+  return null;
+}
+
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const visionText = String(req.body?.visionText || 'Build core platform milestone');
+  const visionText = String(req.body?.visionText || '').trim();
+  const validationError = validateStrategicGoal(visionText);
+  if (validationError) {
+    return res.status(400).json({ status: 'error', message: validationError });
+  }
   const internName = String(req.body?.internName || 'Team Member');
   const weeksCount = Math.min(6, Math.max(2, Number(req.body?.weeksCount || 4)));
 
@@ -647,7 +674,9 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
     .join('; ');
 
   const live = await AiService.generateJson<{
-    milestones: Array<{
+    invalid?: boolean;
+    reason?: string;
+    milestones?: Array<{
       week: number;
       title: string;
       deliverables: string[];
@@ -656,8 +685,15 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
     }>;
   }>(
     `Goal: ${visionText}\nAssignee: ${internName}\nHorizon: ${weeksCount} weeks\nUpcoming Leaves: ${leaveNote || 'None'}`,
-    `Decompose this engineering goal into exactly ${weeksCount} sequential weekly milestones. Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
+    `If the Goal is gibberish, random letters, or not an actionable engineering/product/business objective, return ONLY { "invalid": true, "reason": "Please enter a clear, actionable strategic goal." }. Otherwise decompose the goal into exactly ${weeksCount} sequential weekly milestones. Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
   );
+
+  if (live?.data?.invalid) {
+    return res.status(400).json({
+      status: 'error',
+      message: live.data.reason || 'Please enter a clear, actionable strategic goal.',
+    });
+  }
 
   if (live && Array.isArray(live.data?.milestones) && live.data.milestones.length > 0) {
     const normalizedMilestones = live.data.milestones.slice(0, weeksCount).map((m, idx) => {

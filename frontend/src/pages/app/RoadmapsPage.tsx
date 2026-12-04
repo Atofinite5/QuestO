@@ -10,8 +10,8 @@ import confetti from 'canvas-confetti';
 import {
   Sparkles, Map, Check, RotateCcw, X, Layers,
   ArrowRight, Award, Calendar, CheckCircle2, Circle,
-  Clock, TrendingUp, ChevronRight, User, Plus, Filter,
-  FileText, ExternalLink, Flag, Target, Zap, ShieldCheck
+  Clock, TrendingUp, ChevronRight, ChevronDown, User, Plus, Filter,
+  FileText, ExternalLink, Flag, Target, Zap, ShieldCheck, AlertCircle
 } from 'lucide-react';
 import { ApiService, RoadmapMilestone } from '../../services/api';
 import { TaskItem } from '../../types';
@@ -65,14 +65,34 @@ export const RoadmapsPage: React.FC = () => {
 
   // Deconstructor Form State
   const [visionText, setVisionText] = useState('');
-  const [internName, setInternName] = useState(user?.name || '');
-  const [internEmail, setInternEmail] = useState(user?.email || '');
+  const [internName, setInternName] = useState('');
+  const [internEmail, setInternEmail] = useState('');
+  const [teamMembers, setTeamMembers] = useState<Array<{ name: string; email: string; role: string }>>([]);
   const [weeksCount, setWeeksCount] = useState(4);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [provisionedCount, setProvisionedCount] = useState(0);
   const [generatedRoadmap, setGeneratedRoadmap] = useState<RoadmapMilestone[] | null>(null);
+  const [goalError, setGoalError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const rankMap: Record<string, number> = {
+      SUPER_ADMIN: 100, CEO: 90, CTO: 80, CMO: 75, CBO: 75, HR: 70,
+      TEAM_LEAD: 60, ENGINEER: 40, DEVELOPER: 40, MARKETER: 40, OTHER: 35, INTERN: 20, TRIAL_CANDIDATE: 10,
+    };
+    const myRank = rankMap[String(user?.role || '').toUpperCase()] ?? 40;
+    void ApiService.getTeam().then((tm) => {
+      const eligible = tm
+        .filter((m) => (rankMap[String(m.role || '').toUpperCase()] ?? 40) < myRank)
+        .map((m) => ({ name: m.name, email: m.email, role: m.role }));
+      setTeamMembers(eligible);
+      if (eligible[0]) {
+        setInternName((prev) => prev || eligible[0].name);
+        setInternEmail((prev) => prev || eligible[0].email);
+      }
+    });
+  }, [user?.role]);
 
   const handleToggleDeliverable = (mIdx: number, dIdx: number) => {
     if (!selectedInitiative) return;
@@ -112,16 +132,35 @@ export const RoadmapsPage: React.FC = () => {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!visionText) return;
+    const cleaned = visionText.trim();
+    const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
+    const looksLikeGibberish =
+      cleaned.length < 12 ||
+      words.length < 3 ||
+      words.some((w) => /[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w) || (w.length >= 10 && ((w.match(/[aeiouy]/gi) || []).length / w.length) < 0.2));
+
+    if (looksLikeGibberish) {
+      setGoalError('Please enter a clear, meaningful strategic goal (at least 3 real words describing what to build).');
+      setGeneratedRoadmap(null);
+      return;
+    }
+
     setIsGenerating(true);
+    setGoalError(null);
     setStatusMessage(null);
     setProvisionedCount(0);
 
     try {
-      const result = await ApiService.generateRoadmap(visionText, internName, weeksCount);
-      setGeneratedRoadmap(result);
+      const result = await ApiService.deconstructRoadmapVision(cleaned, internName, weeksCount);
+      if (!result.ok) {
+        setGoalError(result.message || 'Unable to deconstruct goal. Please provide a clearer objective.');
+        setGeneratedRoadmap(null);
+      } else {
+        setGeneratedRoadmap(result.milestones);
+      }
     } catch (err) {
       console.error(err);
+      setGoalError('Failed to reach roadmap agent.');
     } finally {
       setIsGenerating(false);
     }
@@ -488,10 +527,19 @@ export const RoadmapsPage: React.FC = () => {
                 <textarea
                   rows={3}
                   value={visionText}
-                  onChange={e => setVisionText(e.target.value)}
+                  onChange={e => {
+                    setVisionText(e.target.value);
+                    if (goalError) setGoalError(null);
+                  }}
                   placeholder="e.g. Build an end-to-end evaluation harness for our LLM crawler with automated Google Meet 1-on-1 scheduling on P0 blocker alerts..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 resize-none font-sans"
                 />
+                {goalError && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{goalError}</span>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -499,12 +547,34 @@ export const RoadmapsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
                     Assignee Engineer
                   </label>
-                  <input
-                    type="text"
-                    value={internName}
-                    onChange={e => setInternName(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  {teamMembers.length > 0 ? (
+                    <div className="relative">
+                      <select
+                        value={internName}
+                        onChange={(e) => {
+                          const picked = teamMembers.find((m) => m.name === e.target.value);
+                          setInternName(e.target.value);
+                          if (picked) setInternEmail(picked.email);
+                        }}
+                        className="w-full appearance-none px-3.5 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        {teamMembers.map((m) => (
+                          <option key={m.email} value={m.name}>
+                            {m.name} ({m.role.replace(/_/g, ' ')})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={internName}
+                      placeholder="Lower-stature assignee name"
+                      onChange={e => setInternName(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  )}
                 </div>
 
                 <div>
@@ -514,6 +584,7 @@ export const RoadmapsPage: React.FC = () => {
                   <input
                     type="email"
                     value={internEmail}
+                    placeholder="engineer@company.com"
                     onChange={e => setInternEmail(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -523,15 +594,18 @@ export const RoadmapsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
                     Sprint Horizon
                   </label>
-                  <select
-                    value={weeksCount}
-                    onChange={e => setWeeksCount(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value={2}>2 Weeks Sprint</option>
-                    <option value={4}>4 Weeks Milestone</option>
-                    <option value={6}>6 Weeks Initiative</option>
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={weeksCount}
+                      onChange={e => setWeeksCount(Number(e.target.value))}
+                      className="w-full appearance-none px-3.5 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      <option value={2}>2 Weeks Sprint</option>
+                      <option value={4}>4 Weeks Milestone</option>
+                      <option value={6}>6 Weeks Initiative</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
               </div>
 
