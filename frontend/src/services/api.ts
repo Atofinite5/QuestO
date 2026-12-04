@@ -559,7 +559,7 @@ export class ApiService {
       const res = await fetch(`${this.API_BASE_URL}${path}`, {
         ...init,
         headers: this.buildHeaders(init?.headers),
-        signal: init?.signal || AbortSignal.timeout(12000),
+        signal: init?.signal || AbortSignal.timeout(20000),
       });
       const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
       return {
@@ -569,11 +569,17 @@ export class ApiService {
         message: data?.message || (!res.ok ? `HTTP ${res.status}` : undefined),
       };
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isTimeout =
+        (err instanceof DOMException && err.name === 'TimeoutError') ||
+        rawMsg.toLowerCase().includes('timed out');
       return {
         ok: false,
         status: 0,
         data: null,
-        message: err instanceof Error ? err.message : 'Backend service unreachable',
+        message: isTimeout
+          ? 'Request timed out — please retry in a moment.'
+          : rawMsg || 'Backend service unreachable',
       };
     }
   }

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env.js';
 import {
@@ -15,6 +17,30 @@ import {
   SecurityAuditRecord,
 } from '../store/memoryStore.js';
 import { sanitizePermissionsList } from './userAuthService.js';
+
+const WORKSPACE_USERS_PERSIST_PATH = path.resolve(process.cwd(), '.questo-workspace-users.json');
+
+function loadPersistedWorkspaceUsers(): void {
+  try {
+    if (!fs.existsSync(WORKSPACE_USERS_PERSIST_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(WORKSPACE_USERS_PERSIST_PATH, 'utf8'));
+    if (Array.isArray(raw)) {
+      store.workspaceUsers = raw;
+    }
+  } catch (err) {
+    console.warn('[dataService] Could not load persisted workspace users:', err);
+  }
+}
+
+function savePersistedWorkspaceUsers(): void {
+  try {
+    fs.writeFileSync(WORKSPACE_USERS_PERSIST_PATH, JSON.stringify(store.workspaceUsers, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[dataService] Could not save persisted workspace users:', err);
+  }
+}
+
+loadPersistedWorkspaceUsers();
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -862,6 +888,7 @@ export class DataService {
     const idx = store.workspaceUsers.findIndex((u) => u.email.toLowerCase() === cleanEmail);
     if (idx >= 0) store.workspaceUsers[idx] = scopedUser;
     else store.workspaceUsers.unshift(scopedUser);
+    savePersistedWorkspaceUsers();
 
     const sb = getSupabaseClient();
     if (sb) {
@@ -879,6 +906,7 @@ export class DataService {
 
     store.workspaceUsers = store.workspaceUsers.filter((u) => u.email.toLowerCase() !== cleanEmail);
     recordOrgCache.delete(`workspace_users:${cleanEmail}`);
+    savePersistedWorkspaceUsers();
 
     const sb = getSupabaseClient();
     if (sb) {

@@ -11,6 +11,7 @@
 *.token
 .questo-integrations.json
 .questo-workspaces.json
+.questo-workspace-users.json
 
 # Tooling & IDE internals
 .gemini/

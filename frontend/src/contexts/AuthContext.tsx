@@ -524,7 +524,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         password,
       });
       if (error || !data.session) {
-        return { success: false, message: workspaceLogin.message || error?.message || 'Invalid email or password.' };
+        const msg =
+          (workspaceLogin.status !== 0 ? workspaceLogin.message : '') ||
+          error?.message ||
+          workspaceLogin.message ||
+          'Invalid email or password.';
+        return { success: false, message: msg };
       }
 
       try {
