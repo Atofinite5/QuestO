@@ -6,7 +6,7 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
-import type { PermissionKey, TaskItem, User, UserRole } from '../types';
+import type { PermissionKey, TaskItem, User, UserRole, WorkspaceSummary } from '../types';
 
 export interface WorkspaceUserItem {
   email: string;
@@ -2246,6 +2246,46 @@ export class ApiService {
     if (email) qs.set('email', email);
     if (returnTo) qs.set('returnTo', returnTo);
     return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static getSlackJoinOAuthUrl(role?: string): string {
+    const qs = new URLSearchParams({ mode: 'user_join', returnTo: '/login' });
+    if (role) qs.set('role', role);
+    return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static async exchangeSlackJoinCode(code: string): Promise<{
+    ok: boolean;
+    message?: string;
+    user?: User;
+    workspace?: WorkspaceSummary | null;
+    token?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/slack/oauth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        user?: User;
+        workspace?: WorkspaceSummary | null;
+        token?: string;
+      };
+      if (!res.ok || json.status !== 'success' || !json.user) {
+        return { ok: false, message: json.message || 'Slack sign-in exchange failed.' };
+      }
+      return {
+        ok: true,
+        user: json.user,
+        workspace: json.workspace ?? null,
+        token: json.token || '',
+      };
+    } catch {
+      return { ok: false, message: 'Could not reach backend to complete Slack sign-in.' };
+    }
   }
 
   public static async getSlackStatus(companyId?: string): Promise<SlackWorkspaceStatus> {

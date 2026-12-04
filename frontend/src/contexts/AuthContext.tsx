@@ -69,6 +69,7 @@ interface AuthContextType {
     role: FunctionalRole;
   }) => Promise<{ success: boolean; message: string }>;
   switchFunctionalRole: (role: FunctionalRole) => Promise<{ success: boolean; message: string }>;
+  completeSlackJoin: (code: string) => Promise<{ success: boolean; message: string }>;
   refreshWorkspace: () => Promise<void>;
   loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
@@ -473,6 +474,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, applySession]);
 
+  const completeSlackJoin = useCallback(async (code: string) => {
+    const res = await ApiService.exchangeSlackJoinCode(code);
+    if (!res.ok || !res.user) {
+      return { success: false, message: res.message || 'Slack sign-in failed.' };
+    }
+    applySession(res.user, res.workspace ?? null, res.token || '');
+    return {
+      success: true,
+      message: `Joined ${res.user.companyName || 'organization'} via Slack.`,
+    };
+  }, [applySession]);
+
   const login = useCallback(async (email: string, password: string) => {
     const trimmedEmail = email.trim().toLowerCase();
 
@@ -660,6 +673,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createWorkspace,
       joinWorkspace,
       switchFunctionalRole,
+      completeSlackJoin,
       refreshWorkspace,
       isAuthenticated: !!user,
       isLoading,
@@ -669,7 +683,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, completeSlackJoin, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

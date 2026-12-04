@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { QuestoLogo } from '../../components/ui/Logo';
+import { ApiService } from '../../services/api';
 import type { FunctionalRole } from '../../types';
 
 type AuthTab = 'create' | 'join' | 'signin';
@@ -27,10 +28,13 @@ const FUNCTIONAL_OPTIONS: Array<{ value: FunctionalRole; label: string; desc: st
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const inviteParam = (searchParams.get('invite') || '').trim();
+  const slackCodeParam = (searchParams.get('slack_code') || '').trim();
+  const oauthErrorParam = (searchParams.get('oauth_error') || '').trim();
+  const oauthSetupParam = (searchParams.get('oauth_setup') || '').trim();
 
-  const { login, createWorkspace, joinWorkspace } = useAuth();
+  const { login, createWorkspace, joinWorkspace, completeSlackJoin } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
 
   const [tab, setTab] = useState<AuthTab>(inviteParam ? 'join' : 'create');
@@ -51,6 +55,43 @@ export const LoginPage: React.FC = () => {
       setInviteCode(inviteParam);
     }
   }, [inviteParam]);
+
+  useEffect(() => {
+    if (oauthErrorParam) {
+      setTab('join');
+      setErrorMessage(oauthErrorParam);
+      return;
+    }
+    if (oauthSetupParam === 'slack') {
+      setTab('join');
+      setErrorMessage(
+        'Slack OAuth is not configured yet. Ask your workspace admin to add SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in Settings → Integrations.'
+      );
+      return;
+    }
+    if (!slackCodeParam) return;
+    let active = true;
+    setTab('join');
+    setIsLoading(true);
+    setErrorMessage('');
+    void completeSlackJoin(slackCodeParam).then((res) => {
+      if (!active) return;
+      setIsLoading(false);
+      if (res.success) {
+        navigate('/app');
+      } else {
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('slack_code');
+          return next;
+        });
+        setErrorMessage(res.message);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [slackCodeParam, oauthErrorParam, oauthSetupParam, completeSlackJoin, navigate, setSearchParams]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -385,6 +426,41 @@ export const LoginPage: React.FC = () => {
                 )}
               </button>
             </form>
+
+            {tab !== 'create' && (
+              <div className="space-y-2.5 pt-1">
+                <div className="relative flex items-center">
+                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+                  <span className="mx-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Or connect via workspace Slack
+                  </span>
+                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setErrorMessage('');
+                    window.location.href = ApiService.getSlackJoinOAuthUrl(
+                      tab === 'join' ? functionalRole : undefined
+                    );
+                  }}
+                  className="w-full h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-semibold text-xs transition-ui flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#E01E5A" d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z" />
+                    <path fill="#36C5F0" d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zm0 1.271a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z" />
+                    <path fill="#2EB67D" d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zm-1.27 0a2.528 2.528 0 0 1-2.522 2.521 2.528 2.528 0 0 1-2.521-2.521V2.522A2.528 2.528 0 0 1 15.164 0a2.528 2.528 0 0 1 2.522 2.522v6.312z" />
+                    <path fill="#ECB22E" d="M15.164 18.956a2.528 2.528 0 0 1 2.522 2.522A2.528 2.528 0 0 1 15.164 24a2.528 2.528 0 0 1-2.521-2.522v-2.522h2.521zm0-1.27a2.528 2.528 0 0 1-2.521-2.522 2.528 2.528 0 0 1 2.521-2.521h6.314A2.528 2.528 0 0 1 24 15.164a2.528 2.528 0 0 1-2.522 2.522h-6.314z" />
+                  </svg>
+                  <span>Connect / Join with Slack</span>
+                </button>
+                <p className="text-[11px] text-center text-zinc-400">
+                  Verifies your Slack identity and automatically joins your linked QuestO organization — no invite code needed.
+                </p>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
               <div className="flex items-center gap-1.5">
