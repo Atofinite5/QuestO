@@ -17,6 +17,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 const PRIORITY_META: Record<string, { label: string; color: string; dot: string }> = {
   'P0 - Blocker': {
@@ -1723,7 +1724,22 @@ export const TasksPage: React.FC = () => {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                         Objective & Technical Scope
                       </span>
-                      <span className="text-[10px] text-zinc-400">Auto-saves on blur</span>
+                      <div className="flex items-center gap-2">
+                        <VoiceMicButton
+                          label="Dictate"
+                          promptHint="Engineering task objective and technical scope."
+                          onTranscript={(t) => {
+                            const nextDesc = selectedTask.description?.trim()
+                              ? `${selectedTask.description.trim()} ${t}`
+                              : t;
+                            setSelectedTask((prev) =>
+                              prev ? { ...prev, description: nextDesc } : null
+                            );
+                            void handleUpdateTaskField(selectedTask.taskId, { description: nextDesc });
+                          }}
+                        />
+                        <span className="text-[10px] text-zinc-400">Auto-saves on blur</span>
+                      </div>
                     </div>
                     <textarea
                       rows={3}
@@ -2030,9 +2046,18 @@ export const TasksPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
-                  Technical Description
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400">
+                    Technical Description
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Engineering task technical description and acceptance criteria."
+                    onTranscript={(t) =>
+                      setNewTaskDesc((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
                 <textarea
                   rows={2}
                   placeholder="Include architecture specs, acceptance criteria, dependencies..."

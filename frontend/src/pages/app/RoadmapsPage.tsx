@@ -18,6 +18,7 @@ import { TaskItem } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 interface ActiveInitiative {
   id: string;
@@ -556,9 +557,19 @@ export const RoadmapsPage: React.FC = () => {
 
             <form onSubmit={handleGenerate} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
-                  Raw Strategic Goal / Vision Statement
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold uppercase text-zinc-400">
+                    Raw Strategic Goal / Vision Statement
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Engineering strategic goal or product roadmap objective."
+                    onTranscript={(t) => {
+                      setVisionText((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t));
+                      if (goalError) setGoalError(null);
+                    }}
+                  />
+                </div>
                 <textarea
                   rows={3}
                   value={visionText}
@@ -715,15 +726,26 @@ export const RoadmapsPage: React.FC = () => {
                       <label className="block text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 mb-1">
                         {idx + 1}. {q}
                       </label>
-                      <input
-                        type="text"
-                        value={clarificationAnswers[idx] || ''}
-                        onChange={(e) =>
-                          setClarificationAnswers((prev) => ({ ...prev, [idx]: e.target.value }))
-                        }
-                        placeholder="Add specific scope, service, or acceptance requirement..."
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200/80 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={clarificationAnswers[idx] || ''}
+                          onChange={(e) =>
+                            setClarificationAnswers((prev) => ({ ...prev, [idx]: e.target.value }))
+                          }
+                          placeholder="Add specific scope, service, or acceptance requirement..."
+                          className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200/80 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                        <VoiceMicButton
+                          promptHint={q}
+                          onTranscript={(t) =>
+                            setClarificationAnswers((prev) => ({
+                              ...prev,
+                              [idx]: prev[idx]?.trim() ? `${prev[idx].trim()} ${t}` : t,
+                            }))
+                          }
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

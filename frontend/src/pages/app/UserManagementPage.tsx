@@ -18,6 +18,7 @@ import {
   TENANT_ROLE_OPTIONS,
 } from '../../lib/permissions';
 import { PermissionKey, UserRole } from '../../types';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 const ROLE_BADGE_CLASS: Record<string, string> = {
   SUPER_ADMIN: 'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30',
@@ -1334,9 +1335,18 @@ export const UserManagementPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                  Onboarding Note (Optional)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                    Onboarding Note (Optional)
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Welcome onboarding note for a new workspace user."
+                    onTranscript={(t) =>
+                      setInviteNote((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
                 <textarea
                   rows={2}
                   value={inviteNote}

@@ -20,6 +20,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeHttpUrl } from '../../lib/url';
 import { DateRangePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 /* ─── 5-Stage ATS Pipeline Model ──────────────────────────── */
 type ViewMode = 'pipeline' | 'table';
@@ -2461,11 +2462,20 @@ export const TalentPage: React.FC = () => {
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                     Candidate Highlights / Recruiter Note
                   </label>
-                  {form.notes.trim().length > 0 && (
-                    <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
-                      {form.notes.trim().length} chars
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <VoiceMicButton
+                      label="Dictate"
+                      promptHint="Recruiter interview notes and candidate highlights."
+                      onTranscript={(t) =>
+                        setForm((f) => ({ ...f, notes: f.notes.trim() ? `${f.notes.trim()} ${t}` : t }))
+                      }
+                    />
+                    {form.notes.trim().length > 0 && (
+                      <span className="text-[10px] font-medium text-zinc-400 tabular-nums">
+                        {form.notes.trim().length} chars
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <textarea
                   ref={notesTextareaRef}
