@@ -426,7 +426,7 @@ async function getWorkspaceDirectory(orgId?: string): Promise<Array<{ name: stri
   for (const dev of DEV_WORKSPACE_DIRECTORY) {
     byEmail.set(dev.email.toLowerCase(), { ...dev });
   }
-  for (const wsMember of getAllWorkspaceDirectoryEntries(scopeId)) {
+  for (const wsMember of getAllWorkspaceDirectoryEntries(orgId)) {
     byEmail.set(wsMember.email.toLowerCase(), {
       name: wsMember.name,
       email: wsMember.email,
