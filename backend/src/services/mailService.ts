@@ -672,7 +672,6 @@ export function renderQuestOEmailTemplate(
            <div><strong>Temporary Password:</strong> <code style="background:#ffffff;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;color:#0f172a;letter-spacing:0.03em;">${escapeHtml(data.tempPassword || '')}</code></div>
          </div>
        </div>
-       ${permsHtml}
        ${data.customNote ? `<p style="padding:12px 14px;border-radius:12px;background:#eef2ff;color:#312e81;">${escapeHtml(data.customNote)}</p>` : ''}
        <p style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
          <strong>Security Notice:</strong> This temporary password expires on first sign-in. You will be prompted immediately to set a personal password.
