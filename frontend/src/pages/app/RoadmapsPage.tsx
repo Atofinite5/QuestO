@@ -81,15 +81,22 @@ export const RoadmapsPage: React.FC = () => {
       SUPER_ADMIN: 100, CEO: 90, CTO: 80, CMO: 75, CBO: 75, HR: 70,
       TEAM_LEAD: 60, ENGINEER: 40, DEVELOPER: 40, MARKETER: 40, OTHER: 35, INTERN: 20, TRIAL_CANDIDATE: 10,
     };
+    const executionRoles = new Set(['DEVELOPER', 'ENGINEER', 'TEAM_LEAD', 'INTERN', 'TRIAL_CANDIDATE', 'OTHER']);
     const myRank = rankMap[String(user?.role || '').toUpperCase()] ?? 40;
     void ApiService.getTeam().then((tm) => {
       const eligible = tm
-        .filter((m) => (rankMap[String(m.role || '').toUpperCase()] ?? 40) < myRank)
+        .filter((m) => {
+          const r = String(m.role || '').toUpperCase();
+          return executionRoles.has(r) && (rankMap[r] ?? 40) < myRank;
+        })
         .map((m) => ({ name: m.name, email: m.email, role: m.role }));
       setTeamMembers(eligible);
       if (eligible[0]) {
-        setInternName((prev) => prev || eligible[0].name);
-        setInternEmail((prev) => prev || eligible[0].email);
+        setInternName(eligible[0].name);
+        setInternEmail(eligible[0].email);
+      } else {
+        setInternName('');
+        setInternEmail('');
       }
     });
   }, [user?.role]);
@@ -134,13 +141,17 @@ export const RoadmapsPage: React.FC = () => {
     e.preventDefault();
     const cleaned = visionText.trim();
     const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
-    const looksLikeGibberish =
-      cleaned.length < 12 ||
-      words.length < 3 ||
+    const looksInvalid =
+      cleaned.length < 20 ||
+      words.length < 5 ||
       words.some((w) => /[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w) || (w.length >= 10 && ((w.match(/[aeiouy]/gi) || []).length / w.length) < 0.2));
 
-    if (looksLikeGibberish) {
-      setGoalError('Please enter a clear, meaningful strategic goal (at least 3 real words describing what to build).');
+    if (looksInvalid) {
+      setGoalError(
+        words.length < 5 || cleaned.length < 20
+          ? 'Goal is too brief or ambiguous. Please provide at least 5 words explaining what to build, target scope, or outcome.'
+          : 'Please enter a clear, meaningful strategic goal without random characters.'
+      );
       setGeneratedRoadmap(null);
       return;
     }

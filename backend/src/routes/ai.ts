@@ -635,12 +635,12 @@ aiRouter.post('/standup/synthesize', async (req, res) => {
 
 function validateStrategicGoal(rawText: string): string | null {
   const cleaned = rawText.trim();
-  if (cleaned.length < 12) {
-    return 'Please enter a clear strategic goal (at least 12 characters and 3 real words).';
+  if (cleaned.length < 20) {
+    return 'Please describe your strategic goal in more detail (at least 20 characters and 5 meaningful words).';
   }
   const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
-  if (words.length < 3) {
-    return 'Please describe your goal in at least 3 meaningful words (e.g. "Build Redis caching with idempotency").';
+  if (words.length < 5) {
+    return 'Goal is too brief or ambiguous. Please provide at least 5 words explaining what to build, target scope, or outcome.';
   }
   const hasKeyboardMash = words.some((w) => {
     if (/[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w)) return true;
