@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
   Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2,
-  SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle
+  SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle,
+  KeyRound, Copy, Link2
 } from 'lucide-react';
-import { PermissionKey, TeamMember, UserRole } from '../../types';
+import { FunctionalRole, PermissionKey, TeamMember, UserRole } from '../../types';
 import { ApiService, WorkspaceUserItem } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -82,13 +83,14 @@ function computeRolePermissionDiff(role: UserRole, desired: Set<PermissionKey>) 
 }
 
 export const TeamPage: React.FC = () => {
-  const { user, baseUser } = useAuth();
+  const { user, baseUser, workspace, switchFunctionalRole, refreshWorkspace } = useAuth();
   const canManageTeam = PERMISSIONS.canManageTeamMembers(user);
   const canManageAccess = PERMISSIONS.canManageUsers(user);
+  const canInvite = PERMISSIONS.canManageWorkspaceInvites(user);
   const isRootAdmin = baseUser?.role === 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN';
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [iamUsersByEmail, setIamUsersByEmail] = useState<Record<string, WorkspaceUserItem>>({});
-  const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Engineering' | 'Interns'>('All');
+  const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Developers' | 'Marketing' | 'Other'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'xp' | 'reliability' | 'streak'>('xp');
 
