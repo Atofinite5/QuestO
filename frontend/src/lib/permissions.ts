@@ -1,4 +1,23 @@
+
 import { PermissionKey, User, UserRole } from '../types';
+
+export const EXECUTIVE_HIERARCHY_ROLES = new Set<UserRole>([
+  'SUPER_ADMIN',
+  'CEO',
+  'CTO',
+  'CMO',
+  'CBO',
+  'HR',
+]);
+
+export const FUNCTIONAL_MEMBER_ROLES = new Set<UserRole>([
+  'DEVELOPER',
+  'MARKETER',
+  'OTHER',
+  'ENGINEER',
+  'INTERN',
+  'TRIAL_CANDIDATE',
+]);
 
 export interface RoleDefinition {
   role: UserRole;
@@ -92,7 +111,41 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'approve_leaves',
     'manage_meeting_policy',
   ],
+  CMO: [
+    'view_analytics',
+    'access_talent',
+    'make_hiring_decisions',
+    'create_roadmaps',
+    'assign_tasks',
+    'approve_leaves',
+    'manage_meeting_policy',
+    'manage_settings',
+  ],
+  CBO: [
+    'view_analytics',
+    'access_talent',
+    'make_hiring_decisions',
+    'create_roadmaps',
+    'assign_tasks',
+    'approve_leaves',
+    'manage_meeting_policy',
+    'manage_settings',
+  ],
+  HR: [
+    'view_analytics',
+    'access_talent',
+    'make_hiring_decisions',
+    'create_roadmaps',
+    'assign_tasks',
+    'approve_leaves',
+    'manage_meeting_policy',
+    'manage_settings',
+    'resolve_blockers',
+  ],
   TEAM_LEAD: ['view_analytics', 'access_talent', 'assign_tasks', 'approve_leaves'],
+  DEVELOPER: [],
+  MARKETER: [],
+  OTHER: [],
   ENGINEER: [],
   INTERN: [],
   TRIAL_CANDIDATE: [],
@@ -138,10 +191,46 @@ export const ROLE_CATALOG: RoleDefinition[] = [
     summary: 'Technical Head: add/remove users, manage permissions, resolve P0 blockers, settings, meeting policies & roadmaps.',
   },
   {
+    role: 'CMO',
+    label: 'CMO (Marketing Head)',
+    scope: 'TENANT_ADMIN',
+    summary: 'Marketing Head: analytics, roadmaps, task assignment, talent pipeline, leave approvals & meeting policy.',
+  },
+  {
+    role: 'CBO',
+    label: 'CBO (Business Head)',
+    scope: 'TENANT_ADMIN',
+    summary: 'Business Head: analytics, roadmaps, task assignment, talent pipeline, leave approvals & meeting policy.',
+  },
+  {
+    role: 'HR',
+    label: 'HR (People Head)',
+    scope: 'TENANT_ADMIN',
+    summary: 'People Head: hiring, leave approvals, talent pipeline, blockers, settings & meeting policy.',
+  },
+  {
     role: 'TEAM_LEAD',
     label: 'Team Lead',
     scope: 'TENANT_MEMBER',
     summary: 'Assign tasks, award XP, approve leaves, review talent pipeline & view team analytics.',
+  },
+  {
+    role: 'DEVELOPER',
+    label: 'Developer',
+    scope: 'TENANT_MEMBER',
+    summary: 'Execute sprint quests, submit standups, request leaves & join team meetings.',
+  },
+  {
+    role: 'MARKETER',
+    label: 'Marketer',
+    scope: 'TENANT_MEMBER',
+    summary: 'Run marketing quests, submit standups, request leaves & join team meetings.',
+  },
+  {
+    role: 'OTHER',
+    label: 'Other',
+    scope: 'TENANT_MEMBER',
+    summary: 'Work on assigned quests, submit standups & request leaves.',
   },
   {
     role: 'ENGINEER',
@@ -165,24 +254,6 @@ export const ROLE_CATALOG: RoleDefinition[] = [
 
 export const TENANT_ROLE_OPTIONS = ROLE_CATALOG.filter((r) => r.scope !== 'GOVERNING');
 
-export const EXECUTIVE_HIERARCHY_ROLES = new Set<UserRole>([
-  'SUPER_ADMIN',
-  'CEO',
-  'CTO',
-  'CMO',
-  'CBO',
-  'HR',
-]);
-
-export const FUNCTIONAL_MEMBER_ROLES = new Set<UserRole>([
-  'DEVELOPER',
-  'MARKETER',
-  'OTHER',
-  'ENGINEER',
-  'INTERN',
-  'TRIAL_CANDIDATE',
-]);
-
 export const PERMISSIONS = {
   // Navigation & Page Clearances
   canAccessPlatformControlPlane: (target?: RoleOrUser): boolean =>
@@ -194,6 +265,28 @@ export const PERMISSIONS = {
   isTenantAdmin: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
     return r === 'SUPER_ADMIN' || r === 'CEO' || r === 'CTO' || hasPermission(target, 'manage_users');
+  },
+
+  canManageWorkspaceInvites: (target?: RoleOrUser): boolean => {
+    const r = extractRole(target);
+    return Boolean(r && EXECUTIVE_HIERARCHY_ROLES.has(r)) || hasPermission(target, 'manage_users');
+  },
+
+  isFunctionalMember: (target?: RoleOrUser): boolean => {
+    const r = extractRole(target);
+    return Boolean(r && FUNCTIONAL_MEMBER_ROLES.has(r));
+  },
+
+  canAccessMarketingView: (target?: RoleOrUser): boolean => {
+    const r = extractRole(target);
+    return Boolean(r && (EXECUTIVE_HIERARCHY_ROLES.has(r) || r === 'MARKETER' || r === 'OTHER'));
+  },
+
+  canAccessDeveloperView: (target?: RoleOrUser): boolean => {
+    const r = extractRole(target);
+    return Boolean(
+      r && (EXECUTIVE_HIERARCHY_ROLES.has(r) || r === 'DEVELOPER' || r === 'ENGINEER' || r === 'INTERN' || r === 'TEAM_LEAD'),
+    );
   },
 
   canManageTeamMembers: (target?: RoleOrUser): boolean =>
@@ -234,7 +327,7 @@ export const PERMISSIONS = {
 
   isExecutiveHierarchy: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
-    return r === 'SUPER_ADMIN' || r === 'CEO' || r === 'CTO' || hasPermission(target, 'manage_meeting_policy');
+    return Boolean(r && EXECUTIVE_HIERARCHY_ROLES.has(r)) || hasPermission(target, 'manage_meeting_policy');
   },
 
   canManageMeetingPolicy: (target?: RoleOrUser): boolean =>

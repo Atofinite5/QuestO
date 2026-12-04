@@ -6,7 +6,7 @@
  * with automatic localStorage cache synchronization when offline.
  */
 
-import type { PermissionKey, TaskItem, User, UserRole } from '../types';
+import type { PermissionKey, TaskItem, User, UserRole, WorkspaceSummary } from '../types';
 
 export interface WorkspaceUserItem {
   email: string;
@@ -79,9 +79,16 @@ export type ApplicantStage =
   | 'Application Reviewed'
   | 'Under Review'
   | 'Offer Extended'
+  | 'Rejected'
   | 'Archived';
 
-export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected' | 'Rejected';
+export type ApplicantDecision = ApplicantStage | 'Pending' | 'Selected';
+
+export interface CandidateLink {
+  url: string;
+  label: string;
+  description: string;
+}
 
 export interface ApplicantItem {
   appId: string;
@@ -90,6 +97,8 @@ export interface ApplicantItem {
   role: string;
   skills: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;
@@ -99,6 +108,7 @@ export interface RoadmapMilestone {
   week: number;
   title: string;
   deliverables: string[];
+  deliverableDetails?: Array<{ title: string; detail: string }>;
   xpBounty: number;
   tasks: Array<{
     id: string;
@@ -216,6 +226,8 @@ export interface ParsedResumeResult {
   phone: string;
   location: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   role: string;
   experienceYears: string;
   skills: string[];
@@ -228,6 +240,16 @@ export interface StandupTriageResult {
   draftedDirective: string;
   severity: 'P0' | 'P1' | 'Low';
   suggestedAction: string;
+}
+
+export interface StandupSynthesisResult {
+  provider?: string;
+  tasksCompleted: string;
+  tomorrowPlan: string;
+  blockers: string;
+  isHardBlocker: boolean;
+  sentiment: 'High Velocity' | 'On Track' | 'Blocked' | 'Overloaded';
+  sources: string[];
 }
 
 export interface CompetencyScore {
@@ -819,6 +841,8 @@ export class ApiService {
       role: app.role || 'Software Engineering Intern',
       skills: app.skills || '',
       resumeUrl: app.resumeUrl || '',
+      githubUrl: app.githubUrl || '',
+      otherLinks: Array.isArray(app.otherLinks) ? app.otherLinks : [],
       decision: app.decision || 'Application Received',
       feedback: app.feedback || '',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -838,6 +862,59 @@ export class ApiService {
       return remote.milestones;
     }
     return [];
+  }
+
+  public static async deconstructRoadmapVision(
+    workDetails: string,
+    internName: string,
+    weeksCount = 4,
+    clarifications?: Array<{ question: string; answer: string }>
+  ): Promise<{
+    ok: boolean;
+    needsClarification?: boolean;
+    followUpQuestions?: string[];
+    milestones: RoadmapMilestone[];
+    message?: string;
+  }> {
+    try {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const activeOrgId = this.getActiveOrgId();
+      if (activeOrgId) headers.set('x-questo-org', activeOrgId);
+      if (this.authToken) headers.set('Authorization', `Bearer ${this.authToken}`);
+      if (this.actorRole) headers.set('x-questo-role', this.actorRole);
+      if (this.actorEmail) headers.set('x-questo-actor', this.actorEmail);
+      const res = await fetch(`${this.API_BASE_URL}/api/ai/roadmap/deconstruct`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ visionText: workDetails, internName, weeksCount, clarifications }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        followUpQuestions?: string[];
+        milestones?: RoadmapMilestone[];
+        message?: string;
+      };
+      if (res.ok && json.status === 'needs_clarification' && Array.isArray(json.followUpQuestions)) {
+        return {
+          ok: false,
+          needsClarification: true,
+          followUpQuestions: json.followUpQuestions,
+          milestones: [],
+          message: json.message || 'Please answer a few follow-up questions so tasks are unambiguous.',
+        };
+      }
+      if (!res.ok || json.status !== 'success' || !Array.isArray(json.milestones)) {
+        return {
+          ok: false,
+          milestones: [],
+          message: json.message || 'Unable to deconstruct goal. Please provide a clear strategic objective.',
+        };
+      }
+      return { ok: true, milestones: json.milestones };
+    } catch {
+      return { ok: false, milestones: [], message: 'Could not reach backend to deconstruct vision.' };
+    }
   }
 
   // ── Tasks ─────────────────────────────────────────────────────────────────
@@ -1028,7 +1105,7 @@ export class ApiService {
     const res = await fetch(`${this.API_BASE_URL}/api/meetings/policy`, {
       method: 'PATCH',
       headers: this.buildHeaders(),
-      body: JSON.stringify({ allowMemberMeetings, actorEmail }),
+      body: JSON.stringify({ allowMemberMeetings, actorEmail, workspaceId }),
       signal: AbortSignal.timeout(5000),
     });
     const data = await res.json().catch(() => null);
@@ -1400,8 +1477,8 @@ export class ApiService {
   public static async loginWithWorkspaceCredentials(
     email: string,
     password: string
-  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; message?: string }> {
-    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; message?: string }>(
+  ): Promise<{ ok: boolean; status: number; token?: string; user?: User; workspace?: import('../types').WorkspaceSummary; message?: string }> {
+    const res = await this.requestJsonStrict<{ status: string; token?: string; user?: User; workspace?: import('../types').WorkspaceSummary; message?: string }>(
       '/api/auth/login',
       {
         method: 'POST',
@@ -1413,6 +1490,7 @@ export class ApiService {
       status: res.status,
       token: res.data?.token,
       user: res.data?.user,
+      workspace: res.data?.workspace,
       message: res.message,
     };
   }
@@ -1887,6 +1965,25 @@ export class ApiService {
     return { status: 'offline', count: 0, tasksCompletedDraft: '', pullRequests: [] };
   }
 
+  public static async synthesizeStandupDraft(payload: {
+    noteText?: string;
+    githubSummary?: string;
+    authorName?: string;
+    authorEmail?: string;
+  }): Promise<StandupSynthesisResult> {
+    const res = await fetch(`${this.API_BASE_URL}/api/ai/standup/synthesize`, {
+      method: 'POST',
+      headers: this.buildHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== 'success') {
+      throw new Error(data?.message || `Agent standup synthesis failed (HTTP ${res.status})`);
+    }
+    return data as StandupSynthesisResult;
+  }
+
   public static async startCandidateTrial(
     appId: string,
     githubHandle?: string
@@ -2203,6 +2300,46 @@ export class ApiService {
     if (email) qs.set('email', email);
     if (returnTo) qs.set('returnTo', returnTo);
     return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static getSlackJoinOAuthUrl(role?: string): string {
+    const qs = new URLSearchParams({ mode: 'user_join', returnTo: '/login' });
+    if (role) qs.set('role', role);
+    return `${this.API_BASE_URL}/api/integrations/slack/oauth/start?${qs.toString()}`;
+  }
+
+  public static async exchangeSlackJoinCode(code: string): Promise<{
+    ok: boolean;
+    message?: string;
+    user?: User;
+    workspace?: WorkspaceSummary | null;
+    token?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/integrations/slack/oauth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        user?: User;
+        workspace?: WorkspaceSummary | null;
+        token?: string;
+      };
+      if (!res.ok || json.status !== 'success' || !json.user) {
+        return { ok: false, message: json.message || 'Slack sign-in exchange failed.' };
+      }
+      return {
+        ok: true,
+        user: json.user,
+        workspace: json.workspace ?? null,
+        token: json.token || '',
+      };
+    } catch {
+      return { ok: false, message: 'Could not reach backend to complete Slack sign-in.' };
+    }
   }
 
   public static async getSlackStatus(companyId?: string): Promise<SlackWorkspaceStatus> {

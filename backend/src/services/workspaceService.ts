@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DataService } from './dataService.js';
+import { computeEffectivePermissions, signAuthToken } from './userAuthService.js';
 import { sendEmail, isMailConfigured, getMailSenderAddress } from './mailService.js';
 
 export const HIERARCHY_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']);
@@ -818,5 +819,197 @@ export function resolveTeamMemberEmails(workspaceId: string | undefined, targetT
   return {
     emails: Array.from(emails),
     teamLabels,
+  };
+}
+
+export async function joinOrLoginViaSlackOAuth(params: {
+  companyId: string;
+  teamId: string;
+  teamName: string;
+  connectedByEmail?: string;
+  email: string;
+  name: string;
+  requestedRole?: string;
+  frontendOrigin: string;
+}) {
+  const email = params.email.trim().toLowerCase();
+  const displayName = params.name.trim() || email.split('@')[0];
+  const requestedUpper = String(params.requestedRole || 'DEVELOPER').trim().toUpperCase();
+  const safeRole = isFunctionalRole(requestedUpper) ? requestedUpper : 'DEVELOPER';
+
+  if (!email || !email.includes('@')) {
+    const err = new Error('Slack account did not return a verified email address.');
+    (err as any).statusCode = 400;
+    throw err;
+  }
+
+  const cleanCompanyId = params.companyId.trim();
+  let ws = db.workspaces.find((w) => w.workspaceId === cleanCompanyId);
+  if (!ws && params.connectedByEmail) {
+    const ownerLow = params.connectedByEmail.trim().toLowerCase();
+    ws = db.workspaces.find((w) => w.ownerEmail.toLowerCase() === ownerLow);
+  }
+  if (!ws && cleanCompanyId === 'default' && db.workspaces.length === 1) {
+    ws = db.workspaces[0];
+  }
+
+  const orgs = await DataService.getOrgs();
+  const matchedOrg =
+    orgs.find((o) => o.id === (ws?.workspaceId || cleanCompanyId)) ||
+    (cleanCompanyId === 'default' ? orgs[0] : undefined);
+
+  const resolvedOrgId = ws?.workspaceId || matchedOrg?.id || (cleanCompanyId !== 'default' ? cleanCompanyId : 'questo-default-org');
+  const resolvedOrgName = ws?.name || matchedOrg?.name || params.teamName || 'QuestO Organization';
+
+  const existingIam = await DataService.getWorkspaceUserByEmail(email);
+  if (existingIam && existingIam.status === 'Suspended') {
+    const err = new Error('Your account has been suspended by your Organizational Head.');
+    (err as any).statusCode = 403;
+    throw err;
+  }
+
+  let finalRole = existingIam?.role || safeRole;
+
+  let publicUser: ReturnType<typeof buildPublicUser> | null = null;
+  let workspaceView: ReturnType<typeof sanitizeWorkspaceView> | null = null;
+
+  if (ws) {
+    let acc = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!acc) {
+      acc = {
+        id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+        email,
+        name: displayName,
+        passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+        workspaceIds: [ws.workspaceId],
+        defaultWorkspaceId: ws.workspaceId,
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(acc);
+    } else if (!acc.workspaceIds.includes(ws.workspaceId)) {
+      acc.workspaceIds.push(ws.workspaceId);
+    }
+
+    let member = ws.members.find((m) => m.email.toLowerCase() === email);
+    if (!member) {
+      member = {
+        email,
+        name: displayName,
+        role: finalRole,
+        department: departmentForRole(finalRole),
+        joinedAt: new Date().toISOString().slice(0, 10),
+        invitedBy: `slack:${params.teamName || params.teamId}`,
+      };
+      ws.members.push(member);
+    } else {
+      finalRole = member.role;
+    }
+
+    acc.defaultWorkspaceId = ws.workspaceId;
+    saveDb();
+    await DataService.updateOrg(ws.workspaceId, { memberCount: ws.members.length });
+    await syncMemberToTeam(member, ws.ownerEmail);
+
+    publicUser = buildPublicUser(acc, ws, member);
+    workspaceView = sanitizeWorkspaceView(ws, member.role, params.frontendOrigin);
+  } else {
+    await DataService.upsertTeamMember({
+      email,
+      orgId: resolvedOrgId,
+      name: displayName,
+      role: finalRole,
+      title: titleForRole(finalRole),
+      department: departmentForRole(finalRole),
+      reportsTo: '',
+      totalXp: 0,
+      level: 1,
+      streakDays: 0,
+      tasksCompleted: 0,
+      deliveryReliability: 100,
+      avatarColor: isHierarchyRole(finalRole) ? 'from-indigo-500 to-violet-600' : 'from-emerald-500 to-teal-600',
+      initials:
+        displayName
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'QU',
+      joinedAt: new Date().toISOString().slice(0, 10),
+      status: 'Active',
+    });
+  }
+
+  const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+  const iamRecord = {
+    email,
+    orgId: resolvedOrgId,
+    name: existingIam?.name || displayName,
+    position: existingIam?.position || titleForRole(finalRole),
+    department: existingIam?.department || departmentForRole(finalRole),
+    role: finalRole,
+    permissionGrants: existingIam?.permissionGrants || [],
+    permissionRevokes: existingIam?.permissionRevokes || [],
+    passwordHash: existingIam?.passwordHash || hashPassword(crypto.randomBytes(24).toString('hex')),
+    mustChangePassword: false,
+    status: 'Active' as const,
+    invitedBy: existingIam?.invitedBy || `slack:${params.teamName || params.teamId}`,
+    invitedAt: existingIam?.invitedAt || nowStr,
+    lastLoginAt: nowStr,
+  };
+  await DataService.upsertWorkspaceUser(iamRecord);
+
+  const permissions = computeEffectivePermissions(
+    iamRecord.role,
+    iamRecord.permissionGrants,
+    iamRecord.permissionRevokes
+  );
+  const token = signAuthToken({
+    email: iamRecord.email,
+    role: iamRecord.role,
+    orgId: resolvedOrgId,
+  });
+
+  await DataService.recordSecurityEvent({
+    id: `slack-join-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    createdAt: nowStr,
+    category: 'AUTH',
+    action: 'SLACK_OAUTH_JOIN',
+    severity: 'INFO',
+    actorEmail: iamRecord.email,
+    actorName: iamRecord.name,
+    actorRole: iamRecord.role,
+    companyId: resolvedOrgId,
+    route: '/login',
+    method: 'slack-oauth',
+    ipAddress: 'server',
+    userAgent: 'Slack OAuth',
+    metadata: { teamId: params.teamId, teamName: params.teamName, orgName: resolvedOrgName },
+  });
+
+  const userPayload = publicUser
+    ? { ...publicUser, permissions, mustChangePassword: false }
+    : {
+        id: `usr-${email}`,
+        email: iamRecord.email,
+        name: iamRecord.name,
+        role: iamRecord.role,
+        companyId: resolvedOrgId,
+        companyName: resolvedOrgName,
+        permissions,
+        mustChangePassword: false,
+        avatarColor: isHierarchyRole(iamRecord.role) ? 'from-indigo-500 to-violet-600' : 'from-emerald-500 to-teal-600',
+        initials:
+          iamRecord.name
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join('')
+            .slice(0, 2)
+            .toUpperCase() || 'QU',
+      };
+
+  return {
+    user: userPayload,
+    workspace: workspaceView,
+    token,
   };
 }

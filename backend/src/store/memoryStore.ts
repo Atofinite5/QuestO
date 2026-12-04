@@ -76,6 +76,12 @@ export type ApplicantDecision =
   | 'Selected'
   | 'Rejected';
 
+export interface CandidateLink {
+  url: string;
+  label: string;
+  description: string;
+}
+
 export interface ApplicantRecord {
   appId: string;
   orgId?: string;
@@ -84,6 +90,8 @@ export interface ApplicantRecord {
   role: string;
   skills: string;
   resumeUrl: string;
+  githubUrl?: string;
+  otherLinks?: CandidateLink[];
   decision: ApplicantDecision;
   feedback?: string;
   timestamp: string;

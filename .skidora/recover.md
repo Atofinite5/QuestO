@@ -21,7 +21,10 @@
 - [2026-12-03] QA/Sec/Perf audit & fixes: SSRF/OAuth-state/repo-path/CRLF/XSS/CSV-injection hardening, XP mutex & Supabase/store sync (`dataService.ts`), SMTP pooling, lazy route splitting (`RootRouter.tsx`), `useMemo`/context memoization.
 - [2026-12-03] Removed all seeded operational data (`memoryStore.ts`), disabled auto-seeding (`dataService.ts`), purged seeded rows from Supabase, and pushed to `main`.
 - [2026-12-03] Cleared non-SUPER_ADMIN personas from `DEV_ACCOUNTS` (`AuthContext.tsx`) and `DEV_WORKSPACE_DIRECTORY` (`backend/src/index.ts`), leaving only `admin@questo.app` (`SUPER_ADMIN`).
-- [2026-12-02] Deployed & activated 7 production workflows on quest01.app.n8n.cloud (incl. WtdCAE1S4Uj6rw2j Master Orchestrator), synced questo/n8n/*.json, wired resolveN8nWebhookUrl() in backend, verified HTTP 200 + live EOD-to-nn executions (1..10 success).
+- [2026-12-02] Deployed & activated 7 production workflows on quest01.app.n8n.cloud (incl. WtdCAE1S4Uj6rw2j Master Orchestrator), synced questo/n8n/*.json, wired resolveN8nWebhookUrl() in backend, verified HTTP 200 + live EOD-to-n8n executions (1..10 success).
+
 - [2026-12-03] Implemented AWS-style Governing Org (`Questo Global HQ` -> Organizations & Limits) vs isolated Tenant Org workspaces (`org_id` migration, backend `X-Questo-Org-Id` scoping, `AuthContext` switch/exit, `PlatformAdminPage` workspace launch).
 - [2026-12-03] Added Parent Org all-roles RBAC clearance switcher (`AuthContext`/`DashboardLayout`), auto-purge of stale removed `dev-*` sessions, and Tenant Admin manual member add/role-change/remove CRUD (`/api/team`, `TeamPage.tsx`).
 - [2026-12-04] Built enterprise User Management & IAM (`/app/users`, `workspace_users` SQL + `userAuthService` scrypt/CSPRNG/HMAC, `routes/users.ts`, credential invite emails, first-login password rotation, fine-grained grants/revokes); verified E2E + push.
+- [2026-12-04] Added Hostinger Mail API (`204 No Content` fix), User Management Audit Logs tab + CSV export, TeamPage inline `Lvl` & Role/Access confirmation modal, Talent GitHub URL + Other Links + Rejected column, and Agent-Driven EOD Standup Copilot (`/api/ai/standup/synthesize`).
+- [2026-12-04] Promoted `dev` to feat/dev-integrations-disconnect -> develop -> main; fixed backend TS2304 (scopeId->orgId) in getWorkspaceDirectory; frontend+backend tsc clean.

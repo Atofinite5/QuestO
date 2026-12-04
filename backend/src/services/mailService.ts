@@ -361,13 +361,22 @@ export async function sendHostingerEmail(params: {
       signal: AbortSignal.timeout(10000),
     });
 
-    const data = (await res.json().catch(() => ({}))) as { data?: { messageId?: string; id?: string }; message?: string };
+    const rawBody = await res.text().catch(() => '');
+    let data: { data?: { messageId?: string; id?: string }; message?: string } = {};
+    if (rawBody.trim()) {
+      try {
+        const parsed = JSON.parse(rawBody);
+        if (parsed && typeof parsed === 'object') data = parsed;
+      } catch {
+        data = {};
+      }
+    }
     if (!res.ok) {
       return {
         sent: false,
         from: mailbox.address,
         to: recipients,
-        error: data.message || `Hostinger send failed (HTTP ${res.status})`,
+        error: data?.message || `Hostinger send failed (HTTP ${res.status})`,
       };
     }
 
@@ -376,7 +385,7 @@ export async function sendHostingerEmail(params: {
       provider: 'hostinger',
       from: mailbox.address,
       to: recipients,
-      messageId: data.data?.messageId || data.data?.id || `hostinger-${Date.now()}`,
+      messageId: data?.data?.messageId || data?.data?.id || res.headers.get('x-correlation-id') || `hostinger-${Date.now()}`,
     };
   } catch (err) {
     return {
@@ -429,6 +438,49 @@ function safeCtaUrl(raw: string): string {
   return `${env.frontendUrl}/login`;
 }
 
+function renderUnblockedGridEmailHeader(badge: string): string {
+  const tileBase = 'width:8px;height:8px;line-height:8px;font-size:1px;';
+  return `<table width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="left" valign="middle">
+        <table cellpadding="0" cellspacing="0" border="0" style="display:inline-table;vertical-align:middle;">
+          <tr>
+            <td style="vertical-align:middle;">
+              <table cellpadding="0" cellspacing="0" border="0" role="img" aria-label="questo logo">
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:5px 2px 2px 2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px 5px 2px 2px;">&nbsp;</div></td>
+                </tr>
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                </tr>
+                <tr>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px 2px 2px 5px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;"><div style="${tileBase}background:#18181b;border-radius:2px;">&nbsp;</div></td>
+                  <td style="padding:1.5px;">
+                    <div style="width:8px;height:8px;background:#e0e7ff;border-radius:2px 2px 4px 2px;">
+                      <div style="${tileBase}background:#4f46e5;border-radius:2px 2px 5px 2px;margin:2px -2px -2px 2px;transform:rotate(10deg);">&nbsp;</div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+            <td style="padding-left:10px;vertical-align:middle;">
+              <span style="font-size:21px;font-weight:800;letter-spacing:-0.04em;line-height:1;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">questo</span>
+            </td>
+          </tr>
+        </table>
+      </td>
+      <td align="right" valign="middle">
+        <span style="display:inline-block;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;">${escapeHtml(badge)}</span>
+      </td>
+    </tr>
+  </table>`;
+}
+
 function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLabel: string, ctaUrl: string): string {
   const cleanUrl = safeCtaUrl(ctaUrl);
   return `<!doctype html>
@@ -439,9 +491,8 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
         <td align="center">
           <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:20px;border:1px solid #e4e4e7;overflow:hidden;">
             <tr>
-              <td style="padding:28px 32px 20px;border-bottom:1px solid #f4f4f5;">
-                <span style="display:inline-block;font-size:20px;font-weight:900;letter-spacing:-0.03em;color:#09090b;">Quest<span style="color:#4f46e5;">O</span></span>
-                <span style="float:right;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;">${escapeHtml(badge)}</span>
+              <td style="padding:26px 32px 20px;border-bottom:1px solid #f4f4f5;">
+                ${renderUnblockedGridEmailHeader(badge)}
               </td>
             </tr>
             <tr>
@@ -459,7 +510,7 @@ function wrapEmailLayout(badge: string, heading: string, bodyHtml: string, ctaLa
             </tr>
             <tr>
               <td style="padding:16px 32px;background:#fafafa;border-top:1px solid #f4f4f5;font-size:11px;color:#71717a;">
-                Sent via QuestO · Reply directly to ${escapeHtml(getMailSenderAddress())}
+                Sent via questo · Reply directly to ${escapeHtml(getMailSenderAddress())}
               </td>
             </tr>
           </table>
@@ -487,6 +538,8 @@ export function renderQuestOEmailTemplate(
     scheduledAt?: string;
     duration?: number;
     meetLink?: string;
+    calendarEventUrl?: string;
+    icsUrl?: string;
     agenda?: string[];
     organizerName?: string;
     organizerEmail?: string;
@@ -532,6 +585,27 @@ export function renderQuestOEmailTemplate(
           .join('')}</ul></div>`
       : '';
     const joinUrl = data.meetLink || `${env.frontendUrl}/app/meetings`;
+    let googleCalUrl = data.calendarEventUrl || '';
+    if (!googleCalUrl) {
+      const normalized = (data.scheduledAt || '').includes('T')
+        ? data.scheduledAt || ''
+        : (data.scheduledAt || '').replace(' ', 'T');
+      const startDt = new Date(normalized);
+      const safeStart = Number.isNaN(startDt.getTime()) ? new Date(Date.now() + 3_600_000) : startDt;
+      const safeEnd = new Date(safeStart.getTime() + (data.duration || 30) * 60_000);
+      const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+      const cal = new URL('https://calendar.google.com/calendar/render');
+      cal.searchParams.set('action', 'TEMPLATE');
+      cal.searchParams.set('text', data.meetingTitle || 'Questo Sync');
+      cal.searchParams.set('dates', `${fmt(safeStart)}/${fmt(safeEnd)}`);
+      cal.searchParams.set('location', joinUrl);
+      cal.searchParams.set('details', `Join Video Call: ${joinUrl}\n\n${(data.agenda || []).join('\n')}`);
+      googleCalUrl = cal.toString();
+    }
+    const calendarButtonsHtml = `<div style="margin:14px 0 4px;">
+      <a href="${escapeHtml(googleCalUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;color:#4338ca;text-decoration:none;font-size:12px;font-weight:600;">Add to Google Calendar</a>
+      ${data.icsUrl ? `<a href="${escapeHtml(data.icsUrl)}" style="display:inline-block;margin:0 0 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;border:1px solid #e4e4e7;color:#18181b;text-decoration:none;font-size:12px;font-weight:600;">Download .ics (Apple / Outlook)</a>` : ''}
+    </div>`;
     const organizerLine = data.isExecutiveOrganizer
       ? `Leadership Invite (${escapeHtml(getMailSenderAddress())})`
       : `${escapeHtml(data.organizerName || 'Team Member')} (${escapeHtml(data.organizerEmail || '')})`;
@@ -543,12 +617,14 @@ export function renderQuestOEmailTemplate(
       `<p>You are invited to a live Questo session.</p>
        <p><strong>Organizer:</strong> ${organizerLine}${teamRow}${providerRow}<br/>
        <strong>When:</strong> ${escapeHtml(data.scheduledAt || 'Scheduled')}<br/>
-       <strong>Duration:</strong> ${data.duration || 30} minutes</p>
-       ${agendaHtml}`,
+       <strong>Duration:</strong> ${data.duration || 30} minutes<br/>
+       <strong>Joining Link:</strong> <a href="${escapeHtml(joinUrl)}" style="color:#4f46e5;">${escapeHtml(joinUrl)}</a></p>
+       ${agendaHtml}
+       ${calendarButtonsHtml}`,
       'Join Video Call',
       joinUrl
     );
-    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
+    const text = `Meeting Invite${teamTag}: ${data.meetingTitle}\nOrganizer: ${data.isExecutiveOrganizer ? getMailSenderAddress() : `${data.organizerName || ''} (${data.organizerEmail || ''})`}${data.teamLabel ? `\nTeam: ${data.teamLabel}` : ''}${data.providerLabel ? `\nRoom Provider: ${data.providerLabel}` : ''}\nWhen: ${data.scheduledAt} (${data.duration || 30} mins)\nJoin Video Call: ${joinUrl}\nAdd to Google Calendar: ${googleCalUrl}${data.icsUrl ? `\nDownload .ics: ${data.icsUrl}` : ''}\n\nAgenda:\n${(data.agenda || []).join('\n')}`;
     return { subject, text, html };
   }
 

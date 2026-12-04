@@ -17,6 +17,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 const PRIORITY_META: Record<string, { label: string; color: string; dot: string }> = {
   'P0 - Blocker': {
@@ -72,6 +73,111 @@ const STATUS_META: Record<string, { label: string; color: string; icon: React.Re
 const STATUSES: TaskItem['status'][] = ['Backlog', 'Ready', 'In Progress', 'In Review', 'Done'];
 const PRIORITIES: TaskItem['priority'][] = ['P0 - Blocker', 'P1 - High', 'P2 - Medium', 'P3 - Low'];
 
+const ROLE_STATURE: Record<string, number> = {
+  SUPER_ADMIN: 100,
+  CEO: 90,
+  CTO: 80,
+  CMO: 75,
+  CBO: 75,
+  HR: 70,
+  TEAM_LEAD: 60,
+  ENGINEER: 40,
+  DEVELOPER: 40,
+  MARKETER: 40,
+  OTHER: 35,
+  INTERN: 20,
+  TRIAL_CANDIDATE: 10,
+};
+
+function getRoleStature(role?: string): number {
+  return ROLE_STATURE[String(role || 'ENGINEER').toUpperCase()] ?? 40;
+}
+
+interface AssigneeCandidate {
+  name: string;
+  email: string;
+  role: string;
+  department: string;
+  title: string;
+  deliveryReliability: number;
+}
+
+interface AssignmentDraftItem {
+  taskId: string;
+  taskTitle: string;
+  assignee: string;
+  assigneeEmail: string;
+  role: string;
+  activeCount: number;
+  reason: string;
+}
+
+function scoreRoleRelevance(taskText: string, member: AssigneeCandidate): { score: number; matchedDomain: string } {
+  const txt = taskText.toLowerCase();
+  const role = member.role.toUpperCase();
+  const dept = (member.department || '').toLowerCase();
+  const title = (member.title || '').toLowerCase();
+
+  const isEngTask = /\b(api|backend|frontend|bug|fix|deploy|db|database|sql|pr|code|auth|react|node|ts|typescript|infra|cache|redis|test|ci|build|quest|sdk|webhook)\b/.test(txt);
+  const isMktTask = /\b(marketing|campaign|seo|content|social|brand|growth|copy|blog|launch|newsletter|ads)\b/.test(txt);
+  const isHrTask = /\b(hiring|recruit|interview|candidate|hr|onboarding|leave|pto|policy|people)\b/.test(txt);
+  const isOpsTask = /\b(sales|ops|support|partner|client|revenue|crm|billing|deal|business)\b/.test(txt);
+
+  let score = 0;
+  let matchedDomain = 'General fit';
+
+  if (isEngTask && (['DEVELOPER', 'ENGINEER', 'INTERN', 'TEAM_LEAD', 'TRIAL_CANDIDATE'].includes(role) || dept.includes('eng'))) {
+    score += 30;
+    matchedDomain = 'Engineering role match';
+  } else if (isMktTask && (role === 'MARKETER' || dept.includes('market'))) {
+    score += 30;
+    matchedDomain = 'Marketing role match';
+  } else if (isHrTask && (role === 'HR' || dept.includes('people') || dept.includes('hr'))) {
+    score += 30;
+    matchedDomain = 'HR / People role match';
+  } else if (isOpsTask && (role === 'OTHER' || dept.includes('ops') || dept.includes('sales') || dept.includes('bus'))) {
+    score += 30;
+    matchedDomain = 'Ops / Business role match';
+  }
+
+  for (const token of `${title} ${dept}`.split(/\s+/)) {
+    if (token.length >= 4 && txt.includes(token)) {
+      score += 10;
+      break;
+    }
+  }
+
+  return { score, matchedDomain };
+}
+
+function pickBestAssigneeForTask(
+  task: { title: string; description?: string; tags?: string[] },
+  eligibleMembers: AssigneeCandidate[],
+  workloadMap: Record<string, number>
+): { member: AssigneeCandidate; activeCount: number; reason: string } | null {
+  if (eligibleMembers.length === 0) return null;
+  const taskText = `${task.title} ${task.description || ''} ${(task.tags || []).join(' ')}`;
+
+  const ranked = eligibleMembers
+    .map((member) => {
+      const { score, matchedDomain } = scoreRoleRelevance(taskText, member);
+      const activeCount = workloadMap[member.email.toLowerCase()] || 0;
+      return { member, score, matchedDomain, activeCount };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.activeCount !== b.activeCount) return a.activeCount - b.activeCount;
+      return (b.member.deliveryReliability || 0) - (a.member.deliveryReliability || 0);
+    });
+
+  const best = ranked[0];
+  return {
+    member: best.member,
+    activeCount: best.activeCount,
+    reason: `${best.matchedDomain} · ${best.activeCount} active task${best.activeCount === 1 ? '' : 's'} (freest)`,
+  };
+}
+
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
@@ -79,7 +185,16 @@ export const TasksPage: React.FC = () => {
   const canApproveDone = PERMISSIONS.canAwardBonusXP(user);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isCreatingTask, setIsCreatingTask] = useState(false);
-  const [teamAssignees, setTeamAssignees] = useState<{ name: string; email: string }[]>([]);
+  const [teamAssignees, setTeamAssignees] = useState<AssigneeCandidate[]>([]);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<AssignmentDraftItem[] | null>(null);
+  const [isApplyingDrafts, setIsApplyingDrafts] = useState(false);
+  const [drawerAssigneeDraft, setDrawerAssigneeDraft] = useState<{
+    name: string;
+    email: string;
+    role: string;
+    activeCount: number;
+    reason: string;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [statusFilter, setStatusFilter] = useState<string>('All');
@@ -130,6 +245,7 @@ export const TasksPage: React.FC = () => {
     setNewCommentText('');
     setDrawerTagInput('');
     setShowBlockerEditor(false);
+    setDrawerAssigneeDraft(null);
   }, [selectedTask?.taskId]);
 
   // Create form state
@@ -156,12 +272,18 @@ export const TasksPage: React.FC = () => {
       if (gh.defaultRepo) setNewTaskRepo(gh.defaultRepo);
     });
     ApiService.getTeam().then((tm) => {
-      const members = tm.map(m => ({ name: m.name, email: m.email }));
-      if (user?.name && !members.some(m => m.name.toLowerCase() === user.name.toLowerCase())) {
-        members.unshift({ name: user.name, email: user.email });
-      }
+      const members: AssigneeCandidate[] = tm.map((m) => ({
+        name: m.name,
+        email: m.email,
+        role: m.role || 'ENGINEER',
+        department: m.department || 'Engineering',
+        title: m.title || m.role || 'Engineer',
+        deliveryReliability: m.deliveryReliability ?? 100,
+      }));
       setTeamAssignees(members);
-      if (!newTaskAssignee && members[0]) setNewTaskAssignee(members[0].name);
+      const actorRank = getRoleStature(user?.role);
+      const lower = members.filter((m) => getRoleStature(m.role) < actorRank);
+      if (!newTaskAssignee && lower[0]) setNewTaskAssignee(lower[0].name);
     });
   }, []);
 
@@ -391,6 +513,140 @@ export const TasksPage: React.FC = () => {
     [tasks]
   );
 
+  const actorStature = getRoleStature(user?.role);
+  const lowerStatureAssignees = useMemo(
+    () => teamAssignees.filter((m) => getRoleStature(m.role) < actorStature),
+    [teamAssignees, actorStature]
+  );
+
+  const activeWorkloadMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const t of tasks) {
+      if (t.status === 'Done') continue;
+      const emailKey = (t.assigneeEmail || '').trim().toLowerCase();
+      if (emailKey) {
+        map[emailKey] = (map[emailKey] || 0) + 1;
+        continue;
+      }
+      const matched = teamAssignees.find(
+        (m) => m.name.toLowerCase() === (t.assignee || '').trim().toLowerCase()
+      );
+      if (matched) {
+        const k = matched.email.toLowerCase();
+        map[k] = (map[k] || 0) + 1;
+      }
+    }
+    return map;
+  }, [tasks, teamAssignees]);
+
+  const handleSmartAssignAllButton = async () => {
+    if (!canAssignTasks || isApplyingDrafts) return;
+
+    // Second click: apply all drafted assignments
+    if (assignmentDrafts && assignmentDrafts.length > 0) {
+      setIsApplyingDrafts(true);
+      try {
+        await Promise.all(
+          assignmentDrafts.map((d) =>
+            handleUpdateTaskField(d.taskId, {
+              assignee: d.assignee,
+              assigneeEmail: d.assigneeEmail,
+            })
+          )
+        );
+        addNotification({
+          type: 'quest',
+          title: `Assigned ${assignmentDrafts.length} Quest${assignmentDrafts.length === 1 ? '' : 's'}`,
+          message: assignmentDrafts.map((d) => `${d.taskId} → ${d.assignee}`).slice(0, 3).join(', '),
+        });
+        setAwardNotification({
+          message: `Assigned ${assignmentDrafts.length} task${assignmentDrafts.length === 1 ? '' : 's'} to freest relevant members`,
+          xp: 0,
+        });
+        setTimeout(() => setAwardNotification(null), 4000);
+        setAssignmentDrafts(null);
+      } finally {
+        setIsApplyingDrafts(false);
+      }
+      return;
+    }
+
+    // First click: find freest relevant lower-stature person for each open task & create draft
+    if (lowerStatureAssignees.length === 0) {
+      setAwardNotification({
+        message: 'No team members lower in stature are available to assign.',
+        xp: 0,
+      });
+      setTimeout(() => setAwardNotification(null), 3500);
+      return;
+    }
+
+    const simulatedWorkload: Record<string, number> = { ...activeWorkloadMap };
+    const candidateTasks = tasks.filter(
+      (t) =>
+        t.status !== 'Done' &&
+        (t.status === 'Backlog' || !t.assignee || t.assignee.toLowerCase() === 'unassigned')
+    );
+    const targetTasks =
+      candidateTasks.length > 0 ? candidateTasks : tasks.filter((t) => t.status !== 'Done');
+
+    const drafts: AssignmentDraftItem[] = [];
+    for (const task of targetTasks) {
+      const pick = pickBestAssigneeForTask(task, lowerStatureAssignees, simulatedWorkload);
+      if (!pick) continue;
+      const emailLow = pick.member.email.toLowerCase();
+      simulatedWorkload[emailLow] = (simulatedWorkload[emailLow] || 0) + 1;
+      drafts.push({
+        taskId: task.taskId,
+        taskTitle: task.title,
+        assignee: pick.member.name,
+        assigneeEmail: pick.member.email,
+        role: pick.member.role,
+        activeCount: pick.activeCount,
+        reason: pick.reason,
+      });
+    }
+
+    if (drafts.length === 0) {
+      setAwardNotification({ message: 'No open tasks available to draft assignments.', xp: 0 });
+      setTimeout(() => setAwardNotification(null), 3000);
+      return;
+    }
+    setAssignmentDrafts(drafts);
+  };
+
+  const handleDrawerSmartAssignButton = async () => {
+    if (!selectedTask || !canAssignTasks) return;
+
+    // Second click: assign the drafted person to this task
+    if (drawerAssigneeDraft) {
+      await handleUpdateTaskField(selectedTask.taskId, {
+        assignee: drawerAssigneeDraft.name,
+        assigneeEmail: drawerAssigneeDraft.email,
+      });
+      setDrawerAssigneeDraft(null);
+      return;
+    }
+
+    // First click: pick relevant, freest lower-stature member & preview draft
+    const pick = pickBestAssigneeForTask(selectedTask, lowerStatureAssignees, activeWorkloadMap);
+    if (!pick) {
+      setAwardNotification({
+        message: 'No members lower in stature available for assignment.',
+        xp: 0,
+      });
+      setTimeout(() => setAwardNotification(null), 3500);
+      return;
+    }
+    setDrawerAssigneeDraft({
+      name: pick.member.name,
+      email: pick.member.email,
+      role: pick.member.role,
+      activeCount: pick.activeCount,
+      reason: pick.reason,
+    });
+  };
+
   const filteredTasks = useMemo(() => tasks.filter(t => {
     if (statusFilter === 'My Tasks') {
       return (
@@ -454,6 +710,35 @@ export const TasksPage: React.FC = () => {
               </button>
             </div>
 
+            {canAssignTasks && (
+              <button
+                type="button"
+                disabled={isApplyingDrafts}
+                onClick={() => void handleSmartAssignAllButton()}
+                title={
+                  assignmentDrafts
+                    ? 'Click again to assign all drafted tasks'
+                    : 'Find freest lower-stature members with relevant roles and draft assignments'
+                }
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  assignmentDrafts
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90'
+                }`}
+              >
+                {isApplyingDrafts ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {assignmentDrafts
+                    ? `Confirm & Assign (${assignmentDrafts.length})`
+                    : 'Auto-Assign Draft'}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => {
                 setNewTaskStatus('Backlog');
@@ -503,6 +788,58 @@ export const TasksPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {assignmentDrafts && assignmentDrafts.length > 0 && (
+          <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <div>
+                  <h3 className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                    Assignment Draft Ready ({assignmentDrafts.length} task{assignmentDrafts.length === 1 ? '' : 's'})
+                  </h3>
+                  <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+                    Matched by relevant role &amp; lowest active workload (strictly lower stature than {user?.role?.replace(/_/g, ' ')}). Click <strong>Confirm &amp; Assign</strong> to apply.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignmentDrafts(null)}
+                  className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-500/30 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-white/60 dark:hover:bg-zinc-900/40 cursor-pointer"
+                >
+                  Discard Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={isApplyingDrafts}
+                  onClick={() => void handleSmartAssignAllButton()}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isApplyingDrafts ? 'Assigning...' : `Confirm & Assign (${assignmentDrafts.length})`}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto">
+              {assignmentDrafts.map((d) => (
+                <div
+                  key={d.taskId}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-indigo-100 dark:border-zinc-800 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono text-[10px] text-zinc-400 mr-1.5">{d.taskId}</span>
+                    <span className="font-semibold text-zinc-900 dark:text-white truncate">{d.taskTitle}</span>
+                    <p className="text-[10px] text-zinc-400 truncate mt-0.5">{d.reason}</p>
+                  </div>
+                  <span className="shrink-0 px-2 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
+                    → {d.assignee} ({d.role.replace(/_/g, ' ')})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Sculpted 6-Cell Apple Hairline KPI Strip */}
         <div className="rounded-2xl bg-zinc-50/60 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-zinc-200/75 dark:divide-zinc-800 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
@@ -1154,9 +1491,25 @@ export const TasksPage: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[10px] font-medium text-zinc-400 block mb-1">
-                          Assignee
-                        </label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[10px] font-medium text-zinc-400">
+                            Assignee (lower stature)
+                          </label>
+                          {canAssignTasks && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDrawerSmartAssignButton()}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                                drawerAssigneeDraft
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                  : 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
+                              }`}
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              <span>{drawerAssigneeDraft ? 'Assign Draft' : 'Auto-Pick'}</span>
+                            </button>
+                          )}
+                        </div>
                         <div className="relative">
                           <select
                             value={selectedTask.assignee}
@@ -1164,7 +1517,8 @@ export const TasksPage: React.FC = () => {
                             onChange={(e) => {
                               if (!canAssignTasks) return;
                               const nextName = e.target.value;
-                              const match = teamAssignees.find((m) => m.name === nextName);
+                              const match = lowerStatureAssignees.find((m) => m.name === nextName);
+                              setDrawerAssigneeDraft(null);
                               void handleUpdateTaskField(selectedTask.taskId, {
                                 assignee: nextName,
                                 assigneeEmail: match?.email || selectedTask.assigneeEmail,
@@ -1172,17 +1526,31 @@ export const TasksPage: React.FC = () => {
                             }}
                             className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-indigo-400 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
-                            {!teamAssignees.some((m) => m.name === selectedTask.assignee) && (
+                            {!lowerStatureAssignees.some((m) => m.name === selectedTask.assignee) && (
                               <option value={selectedTask.assignee}>{selectedTask.assignee}</option>
                             )}
-                            {teamAssignees.map((m) => (
+                            {lowerStatureAssignees.map((m) => (
                               <option key={m.email} value={m.name}>
-                                {m.name}
+                                {m.name} ({m.role.replace(/_/g, ' ')})
                               </option>
                             ))}
                           </select>
                           <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
+                        {drawerAssigneeDraft && (
+                          <div className="mt-1.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-[10px] text-emerald-800 dark:text-emerald-300">
+                            <span className="truncate">
+                              Draft: <strong>{drawerAssigneeDraft.name}</strong> ({drawerAssigneeDraft.reason})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setDrawerAssigneeDraft(null)}
+                              className="text-emerald-700/70 hover:text-emerald-900 shrink-0 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -1356,7 +1724,22 @@ export const TasksPage: React.FC = () => {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                         Objective & Technical Scope
                       </span>
-                      <span className="text-[10px] text-zinc-400">Auto-saves on blur</span>
+                      <div className="flex items-center gap-2">
+                        <VoiceMicButton
+                          label="Dictate"
+                          promptHint="Engineering task objective and technical scope."
+                          onTranscript={(t) => {
+                            const nextDesc = selectedTask.description?.trim()
+                              ? `${selectedTask.description.trim()} ${t}`
+                              : t;
+                            setSelectedTask((prev) =>
+                              prev ? { ...prev, description: nextDesc } : null
+                            );
+                            void handleUpdateTaskField(selectedTask.taskId, { description: nextDesc });
+                          }}
+                        />
+                        <span className="text-[10px] text-zinc-400">Auto-saves on blur</span>
+                      </div>
                     </div>
                     <textarea
                       rows={3}
@@ -1663,9 +2046,18 @@ export const TasksPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
-                  Technical Description
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-semibold uppercase text-zinc-400">
+                    Technical Description
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Engineering task technical description and acceptance criteria."
+                    onTranscript={(t) =>
+                      setNewTaskDesc((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
                 <textarea
                   rows={2}
                   placeholder="Include architecture specs, acceptance criteria, dependencies..."
@@ -1677,18 +2069,42 @@ export const TasksPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase text-zinc-400 mb-1">
-                    Assignee
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-[11px] font-semibold uppercase text-zinc-400">
+                      Assignee
+                    </label>
+                    {lowerStatureAssignees.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pick = pickBestAssigneeForTask(
+                            { title: newTaskTitle, description: newTaskDesc },
+                            lowerStatureAssignees,
+                            activeWorkloadMap
+                          );
+                          if (pick) setNewTaskAssignee(pick.member.name);
+                        }}
+                        className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                      >
+                        Pick Freest
+                      </button>
+                    )}
+                  </div>
                   <div className="relative">
                     <select
                       value={newTaskAssignee}
                       onChange={e => setNewTaskAssignee(e.target.value)}
                       className="w-full appearance-none px-3 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                     >
-                      {(teamAssignees.length > 0 ? teamAssignees.map(m => m.name) : [user?.name || 'Assignee']).map(a => (
-                        <option key={a} value={a}>{a}</option>
-                      ))}
+                      {lowerStatureAssignees.length > 0 ? (
+                        lowerStatureAssignees.map((m) => (
+                          <option key={m.email} value={m.name}>
+                            {m.name} ({m.role.replace(/_/g, ' ')})
+                          </option>
+                        ))
+                      ) : (
+                        <option value={user?.name || 'Unassigned'}>{user?.name || 'Unassigned'}</option>
+                      )}
                     </select>
                     <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                   </div>

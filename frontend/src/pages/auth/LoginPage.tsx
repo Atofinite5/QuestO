@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ArrowRight, Sun, Moon, AlertCircle,
-  Building2, Users, Cpu, KeyRound, UserPlus, Sparkles, Briefcase
+  Building2, Users, Cpu, KeyRound, UserPlus, Sparkles, Briefcase, Eye, EyeOff
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { QuestoLogo } from '../../components/ui/Logo';
+import { ApiService } from '../../services/api';
 import type { FunctionalRole } from '../../types';
 
 type AuthTab = 'create' | 'join' | 'signin';
@@ -27,16 +28,20 @@ const FUNCTIONAL_OPTIONS: Array<{ value: FunctionalRole; label: string; desc: st
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const inviteParam = (searchParams.get('invite') || '').trim();
+  const slackCodeParam = (searchParams.get('slack_code') || '').trim();
+  const oauthErrorParam = (searchParams.get('oauth_error') || '').trim();
+  const oauthSetupParam = (searchParams.get('oauth_setup') || '').trim();
 
-  const { login, createWorkspace, joinWorkspace } = useAuth();
+  const { login, createWorkspace, joinWorkspace, completeSlackJoin } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
 
   const [tab, setTab] = useState<AuthTab>(inviteParam ? 'join' : 'create');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [leaderRole, setLeaderRole] = useState<'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR'>('CTO');
   const [inviteCode, setInviteCode] = useState(inviteParam);
@@ -50,6 +55,43 @@ export const LoginPage: React.FC = () => {
       setInviteCode(inviteParam);
     }
   }, [inviteParam]);
+
+  useEffect(() => {
+    if (oauthErrorParam) {
+      setTab('join');
+      setErrorMessage(oauthErrorParam);
+      return;
+    }
+    if (oauthSetupParam === 'slack') {
+      setTab('join');
+      setErrorMessage(
+        'Slack OAuth is not configured yet. Ask your workspace admin to add SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in Settings → Integrations.'
+      );
+      return;
+    }
+    if (!slackCodeParam) return;
+    let active = true;
+    setTab('join');
+    setIsLoading(true);
+    setErrorMessage('');
+    void completeSlackJoin(slackCodeParam).then((res) => {
+      if (!active) return;
+      setIsLoading(false);
+      if (res.success) {
+        navigate('/app');
+      } else {
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('slack_code');
+          return next;
+        });
+        setErrorMessage(res.message);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [slackCodeParam, oauthErrorParam, oauthSetupParam, completeSlackJoin, navigate, setSearchParams]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,7 +320,14 @@ export const LoginPage: React.FC = () => {
                       <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                         Your Full Name
                       </label>
-                      <span className="text-[10px] text-zinc-400">Use emailed temporary or personal password</span>
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Your Name"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
                     </div>
                   </div>
 
@@ -326,15 +375,26 @@ export const LoginPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                     Password
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={4}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 4 characters"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={4}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Minimum 4 characters"
+                      className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -366,6 +426,60 @@ export const LoginPage: React.FC = () => {
                 )}
               </button>
             </form>
+
+            {tab !== 'create' && (
+              <div className="space-y-2.5 pt-1">
+                <div className="relative flex items-center">
+                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+                  <span className="mx-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Or connect via workspace Slack
+                  </span>
+                  <div className="flex-grow border-t border-zinc-200 dark:border-zinc-800" />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setErrorMessage('');
+                    window.location.href = ApiService.getSlackJoinOAuthUrl(
+                      tab === 'join' ? functionalRole : undefined
+                    );
+                  }}
+                  className="w-full h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white font-semibold text-xs transition-ui flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#E01E5A" d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z" />
+                    <path fill="#36C5F0" d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zm0 1.271a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z" />
+                    <path fill="#2EB67D" d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zm-1.27 0a2.528 2.528 0 0 1-2.522 2.521 2.528 2.528 0 0 1-2.521-2.521V2.522A2.528 2.528 0 0 1 15.164 0a2.528 2.528 0 0 1 2.522 2.522v6.312z" />
+                    <path fill="#ECB22E" d="M15.164 18.956a2.528 2.528 0 0 1 2.522 2.522A2.528 2.528 0 0 1 15.164 24a2.528 2.528 0 0 1-2.521-2.522v-2.522h2.521zm0-1.27a2.528 2.528 0 0 1-2.521-2.522 2.528 2.528 0 0 1 2.521-2.521h6.314A2.528 2.528 0 0 1 24 15.164a2.528 2.528 0 0 1-2.522 2.522h-6.314z" />
+                  </svg>
+                  <span>Connect / Join with Slack</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled
+                  className="w-full h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-zinc-500 dark:text-zinc-400 font-semibold text-xs flex items-center justify-between cursor-not-allowed opacity-85"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                    </svg>
+                    <span>Continue with Google</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+                    Coming Soon
+                  </span>
+                </button>
+                <p className="text-[11px] text-center text-zinc-400">
+                  Verifies your Slack identity and automatically joins your linked QuestO organization — no invite code needed.
+                </p>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
               <div className="flex items-center gap-1.5">

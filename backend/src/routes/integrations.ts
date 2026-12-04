@@ -1,8 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { callGasGateway } from '../services/gasGateway.js';
+import { joinOrLoginViaSlackOAuth } from '../services/workspaceService.js';
 import {
   clearCachedMailbox,
   getSmtpConfig,
@@ -39,6 +41,7 @@ interface PersistedIntegrationsState {
   integrationSecrets?: typeof store.integrationSecrets;
   developerGithubAuth?: typeof store.developerGithubAuth;
   workspaceSlackAuth?: typeof store.workspaceSlackAuth;
+  manuallyDisconnected?: Partial<Record<string, boolean>>;
   connectors?: Array<{
     id: IntegrationProviderId;
     enabled: boolean;
@@ -49,6 +52,8 @@ interface PersistedIntegrationsState {
   }>;
 }
 
+const manuallyDisconnected: Partial<Record<string, boolean>> = {};
+
 function loadPersistedIntegrations(): void {
   try {
     if (!fs.existsSync(PERSIST_PATH)) return;
@@ -57,6 +62,7 @@ function loadPersistedIntegrations(): void {
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
     if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
     if (raw.workspaceSlackAuth) Object.assign(store.workspaceSlackAuth, raw.workspaceSlackAuth);
+    if (raw.manuallyDisconnected) Object.assign(manuallyDisconnected, raw.manuallyDisconnected);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
         const target = store.integrations.find((c) => c.id === saved.id);
@@ -82,6 +88,7 @@ function savePersistedIntegrations(): void {
     integrationSecrets: store.integrationSecrets,
     developerGithubAuth: store.developerGithubAuth,
     workspaceSlackAuth: store.workspaceSlackAuth,
+    manuallyDisconnected,
     connectors: store.integrations.map((c) => ({
       id: c.id,
       enabled: c.enabled,
@@ -164,11 +171,13 @@ function getEnrichedConnectors() {
         (c.id === 'sheets' && c.target) ||
         (c.id === 'n8n' && c.target)
     );
+    const isDisconnected = Boolean(manuallyDisconnected[c.id]);
     const enabled =
-      c.enabled ||
-      (c.id === 'github' && Boolean(env.githubToken)) ||
-      (c.id === 'slack' && Boolean(env.slackBotToken)) ||
-      (c.id === 'mail' && isMailConfigured());
+      !isDisconnected &&
+      (c.enabled ||
+        (c.id === 'github' && Boolean(env.githubToken)) ||
+        (c.id === 'slack' && Boolean(env.slackBotToken)) ||
+        (c.id === 'mail' && isMailConfigured()));
     return {
       ...c,
       enabled,
@@ -284,19 +293,38 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
   }
 });
 
-function encodeOAuthState(
-  payload: { email?: string; companyId?: string; returnTo?: string; provider?: string },
-  secret?: string
-): string {
+interface OAuthStatePayload {
+  [key: string]: unknown;
+  email?: string;
+  companyId?: string;
+  returnTo?: string;
+  provider?: string;
+  mode?: 'workspace_connect' | 'user_join';
+  role?: string;
+}
+
+function encodeOAuthState(payload: OAuthStatePayload, secret?: string): string {
   return signOAuthState(payload, secret);
 }
 
-function decodeOAuthState(
-  state: string,
-  secret?: string
-): { email?: string; companyId?: string; returnTo?: string; provider?: string } | null {
+function decodeOAuthState(state: string, secret?: string): OAuthStatePayload | null {
   if (!state) return null;
-  return verifyOAuthState<{ email?: string; companyId?: string; returnTo?: string; provider?: string }>(state, secret);
+  return verifyOAuthState<OAuthStatePayload>(state, secret);
+}
+
+const slackJoinHandoffStore = new Map<
+  string,
+  { user: unknown; workspace: unknown; token: string; expiresAt: number }
+>();
+
+function createSlackJoinHandoff(payload: { user: unknown; workspace: unknown; token: string }): string {
+  const now = Date.now();
+  for (const [k, v] of slackJoinHandoffStore.entries()) {
+    if (v.expiresAt <= now) slackJoinHandoffStore.delete(k);
+  }
+  const code = crypto.randomBytes(24).toString('hex');
+  slackJoinHandoffStore.set(code, { ...payload, expiresAt: now + 120_000 });
+  return code;
 }
 
 /* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
@@ -357,7 +385,9 @@ integrationsRouter.get('/slack/status', (req: Request, res: Response) => {
   res.json({
     status: 'success',
     oauthReady: isOAuthConfigured('slack'),
-    connected: Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
+    connected:
+      !manuallyDisconnected.slack &&
+      Boolean(wsAuth || globalSecret?.accessToken || env.slackBotToken || connector?.enabled),
     teamId: wsAuth?.teamId || '',
     teamName: wsAuth?.teamName || globalSecret?.account || connector?.connectedAccount || '',
     workspaceUrl: wsAuth?.workspaceUrl || '',
@@ -392,6 +422,24 @@ integrationsRouter.post('/slack/channel', (req: Request, res: Response) => {
   return res.json({ status: 'success', channel: normalized });
 });
 
+integrationsRouter.post('/slack/oauth/exchange', (req: Request, res: Response) => {
+  const code = String(req.body?.code || '').trim();
+  if (!code) {
+    return res.status(400).json({ status: 'error', message: 'Missing Slack join handoff code.' });
+  }
+  const entry = slackJoinHandoffStore.get(code);
+  slackJoinHandoffStore.delete(code);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    return res.status(401).json({ status: 'error', message: 'Slack sign-in session expired. Please try again.' });
+  }
+  return res.json({
+    status: 'success',
+    user: entry.user,
+    workspace: entry.workspace,
+    token: entry.token,
+  });
+});
+
 /* ─── OAuth2 Start Redirect (GitHub / Slack / Google Unified) ─ */
 integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   const id = String(req.params.id);
@@ -413,21 +461,31 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
   }
 
   if (id === 'slack') {
-    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, '/app/settings');
+    const mode = req.query.mode === 'user_join' ? 'user_join' : 'workspace_connect';
+    const defaultReturn = mode === 'user_join' ? '/login' : '/app/settings';
+    const returnPath = sanitizeRelativeRedirect(req.query.returnTo, defaultReturn);
     if (!creds.clientId || !creds.clientSecret) {
       return res.redirect(`${env.frontendUrl}${returnPath}?oauth_setup=slack`);
     }
     const email = String(req.query.email || '').trim().toLowerCase();
     const companyId = String(req.query.companyId || 'default').trim().toLowerCase() || 'default';
+    const role = String(req.query.role || 'DEVELOPER').trim().toUpperCase();
     const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
     const url = new URL('https://slack.com/oauth/v2/authorize');
     url.searchParams.set('client_id', creds.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
+    if (mode === 'user_join') {
+      url.searchParams.set('user_scope', 'identity.basic,identity.email,identity.team');
+    } else {
+      url.searchParams.set(
+        'scope',
+        'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read'
+      );
+    }
     url.searchParams.set(
-      'scope',
-      'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read'
+      'state',
+      encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'slack', mode, role }, creds.clientSecret)
     );
-    url.searchParams.set('state', encodeOAuthState({ email, companyId, returnTo: returnPath, provider: 'slack' }, creds.clientSecret));
     return res.redirect(url.toString());
   }
 
@@ -566,7 +624,6 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       if (!decodedState) {
         return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
       }
-      const connector = store.integrations.find((c) => c.id === 'slack')!;
       const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
       const form = new URLSearchParams({
         client_id: creds.clientId,
@@ -584,10 +641,73 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         ok: boolean;
         access_token?: string;
         bot_user_id?: string;
-        authed_user?: { id?: string };
+        authed_user?: { id?: string; access_token?: string };
         team?: { id?: string; name?: string };
         error?: string;
       };
+
+      if (decodedState.mode === 'user_join') {
+        const userToken = tokenJson.authed_user?.access_token;
+        if (!tokenJson.ok || !userToken) {
+          throw new Error(tokenJson.error || 'Slack user identity authorization failed');
+        }
+        const identRes = await fetch('https://slack.com/api/users.identity', {
+          headers: { Authorization: `Bearer ${userToken}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        const identJson = (await identRes.json()) as {
+          ok?: boolean;
+          user?: { id?: string; name?: string; email?: string };
+          team?: { id?: string; name?: string };
+          error?: string;
+        };
+
+        const slackTeamId = identJson.team?.id || tokenJson.team?.id || '';
+        const slackTeamName = identJson.team?.name || tokenJson.team?.name || 'Slack Workspace';
+        const slackUserId = identJson.user?.id || tokenJson.authed_user?.id || '';
+        let userEmail = identJson.user?.email || '';
+        let userName = identJson.user?.name || '';
+
+        const linkedWs = Object.values(store.workspaceSlackAuth).find((w) => w.teamId === slackTeamId);
+        if (!linkedWs) {
+          return res.redirect(
+            `${env.frontendUrl}/login?oauth_error=${encodeURIComponent(
+              `No QuestO organization is linked to Slack workspace "${slackTeamName}". Ask your workspace admin to connect Slack in Settings first.`
+            )}`
+          );
+        }
+
+        if ((!userEmail || !userName) && slackUserId && linkedWs.accessToken) {
+          const infoRes = await fetch(`https://slack.com/api/users.info?user=${encodeURIComponent(slackUserId)}`, {
+            headers: { Authorization: `Bearer ${linkedWs.accessToken}` },
+            signal: AbortSignal.timeout(6000),
+          }).catch(() => null);
+          if (infoRes?.ok) {
+            const infoJson = (await infoRes.json().catch(() => ({}))) as {
+              ok?: boolean;
+              user?: { real_name?: string; name?: string; profile?: { email?: string; real_name?: string } };
+            };
+            userEmail = userEmail || infoJson.user?.profile?.email || '';
+            userName = userName || infoJson.user?.profile?.real_name || infoJson.user?.real_name || infoJson.user?.name || '';
+          }
+        }
+
+        const joined = await joinOrLoginViaSlackOAuth({
+          companyId: linkedWs.companyId,
+          teamId: slackTeamId,
+          teamName: linkedWs.teamName || slackTeamName,
+          connectedByEmail: linkedWs.connectedByEmail,
+          email: userEmail,
+          name: userName,
+          requestedRole: decodedState.role,
+          frontendOrigin: env.frontendUrl,
+        });
+
+        const handoffCode = createSlackJoinHandoff(joined);
+        return res.redirect(`${env.frontendUrl}/login?slack_code=${encodeURIComponent(handoffCode)}`);
+      }
+
+      const connector = store.integrations.find((c) => c.id === 'slack')!;
       if (!tokenJson.ok || !tokenJson.access_token) throw new Error(tokenJson.error || 'Slack OAuth failed');
 
       const botToken = tokenJson.access_token;
@@ -675,6 +795,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         connectedAt: nowTimestamp(),
       };
 
+      delete manuallyDisconnected.slack;
       store.integrationSecrets.slack = { accessToken: botToken, account: teamName };
       connector.enabled = true;
       connector.connectedAccount = teamName;
@@ -825,13 +946,20 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
   const { enabled, token, target, email } = req.body || {};
 
   if (enabled === false) {
+    manuallyDisconnected[id] = true;
     connector.enabled = false;
     connector.connectedAccount = undefined;
     delete store.integrationSecrets[id];
+    if (id === 'slack') {
+      for (const k of Object.keys(store.workspaceSlackAuth)) {
+        delete store.workspaceSlackAuth[k];
+      }
+    }
     if (id === 'mail') clearCachedMailbox();
     savePersistedIntegrations();
     return res.json({ status: 'success', connector });
   }
+  delete manuallyDisconnected[id];
 
   const trimmedTarget = typeof target === 'string' ? target.trim() : connector.target;
   const candidateToken = typeof token === 'string' && token.trim() ? token.trim() : getEffectiveToken(id);

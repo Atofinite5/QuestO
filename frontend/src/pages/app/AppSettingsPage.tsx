@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import {
   Database, RefreshCw, CheckCircle2, AlertCircle, LogOut, Shield,
   Sparkles, GitPullRequest, MessageSquare, Mail, Calendar, FileSpreadsheet,
-  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound
+  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound,
+  Kanban, Layers, FileText, Palette
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -17,6 +18,50 @@ import {
 } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
+
+const UPCOMING_INTEGRATIONS: Array<{
+  id: string;
+  name: string;
+  subtitle: string;
+  category: string;
+  icon: React.ReactNode;
+}> = [
+    {
+      id: 'jira',
+      name: 'Jira',
+      subtitle: 'Syncs Jira issues, epics & sprint velocity directly into QuestO quests.',
+      category: 'Issue Tracking',
+      icon: <Kanban className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
+    },
+    {
+      id: 'linear',
+      name: 'Linear',
+      subtitle: 'Auto-links Linear cycles, issue states & engineering triage queues.',
+      category: 'Issue Tracking',
+      icon: <Layers className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />,
+    },
+    {
+      id: 'notion',
+      name: 'Notion',
+      subtitle: 'Imports engineering RFCs, standup notes & roadmap specs.',
+      category: 'Knowledge Base',
+      icon: <FileText className="w-5 h-5 text-zinc-700 dark:text-zinc-300" />,
+    },
+    {
+      id: 'figma',
+      name: 'Figma',
+      subtitle: 'Connects design review threads & component handoff status.',
+      category: 'Design Ops',
+      icon: <Palette className="w-5 h-5 text-pink-600 dark:text-pink-400" />,
+    },
+    {
+      id: 'google-auth',
+      name: 'Google Auth (SSO)',
+      subtitle: 'Workspace single sign-on & organization directory sync via Google OAuth.',
+      category: 'Authentication',
+      icon: <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+    },
+  ];
 
 const PROVIDER_META: Record<
   IntegrationProviderId,
@@ -401,6 +446,7 @@ export const AppSettingsPage: React.FC = () => {
   const handleDisconnect = async (c: IntegrationConnectorItem) => {
     setConnectBusy(true);
     await ApiService.connectIntegration(c.id, { enabled: false });
+    if (c.id === 'slack') setSlackStatus(null);
     await loadAll();
     setConnectBusy(false);
     setModalConnector(null);
@@ -495,11 +541,10 @@ export const AppSettingsPage: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                activeTab === tab.id
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${activeTab === tab.id
                   ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white '
                   : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-              }`}
+                }`}
             >
               {tab.label}
             </button>
@@ -509,11 +554,10 @@ export const AppSettingsPage: React.FC = () => {
 
       {statusBanner && (
         <div
-          className={`p-3.5 rounded-2xl text-xs font-medium flex items-center justify-between gap-3 border ${
-            statusBanner.ok
+          className={`p-3.5 rounded-2xl text-xs font-medium flex items-center justify-between gap-3 border ${statusBanner.ok
               ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25'
               : 'bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-500/25'
-          }`}
+            }`}
         >
           <div className="flex items-center gap-2">
             {statusBanner.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
@@ -525,156 +569,209 @@ export const AppSettingsPage: React.FC = () => {
         </div>
       )}
 
-      {activeTab === 'integrations' && (
-        <div className="space-y-8">
-      {/* Real Direct Integrations Grid */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-              Apps & Tools
-            </h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              {connectedCount} of {connectors.length || 6} connected · Verified against live external APIs
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {connectors.map((c) => {
-            const meta = PROVIDER_META[c.id];
-            const isBusy = syncBusyId === c.id;
-
-            return (
-              <div
-                key={c.id}
-                className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 p-5 space-y-3.5  transition-all hover:border-zinc-300 dark:hover:border-zinc-700"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
-                    {meta.icon}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{c.name}</h4>
-                      {c.enabled ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          {c.connectedAccount || 'Connected'}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-medium text-zinc-400 shrink-0">Not connected</span>
-                      )}
-                    </div>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
-                      {meta.subtitle}
-                    </p>
-                  </div>
+      {activeTab === 'integrations' && (() => {
+        const visibleConnectors = connectors.filter((c) => c.id !== 'mail' && c.id !== 'n8n');
+        const visibleConnectedCount = visibleConnectors.filter((c) => c.enabled).length;
+        return (
+          <div className="space-y-8">
+            {/* Real Direct Integrations Grid */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                    Apps & Tools
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {visibleConnectedCount} of {visibleConnectors.length || 5} connected · Verified against live external APIs
+                  </p>
                 </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
-                  <span className="text-[11px] text-zinc-400 truncate">
-                    {c.enabled
-                      ? `${c.target ? `${c.target} · ` : ''}${c.eventsIngested} live records`
-                      : 'Requires real OAuth or API token'}
-                  </span>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {c.enabled && (
-                      <button
-                        type="button"
-                        onClick={() => openConnectModal(c)}
-                        title="Manage Connection"
-                        className="p-1.5 rounded-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-
-                    {c.enabled ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleSyncNow(c)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-                      >
-                        {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                        <span>{isBusy ? 'Syncing...' : 'Sync Now'}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openConnectModal(c)}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                      >
-                        <span>{meta.cta}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadAll()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh</span>
+                </button>
               </div>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Live Synced Activity */}
-      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-500" />
-              <span>Live Synced Updates</span>
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Real events pulled via API or received via webhook from your connected accounts.
-            </p>
-          </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
-            {signals.length} event(s)
-          </span>
-        </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {visibleConnectors.map((c) => {
+                  const meta = PROVIDER_META[c.id];
+                  const isBusy = syncBusyId === c.id;
 
-        {signals.length > 0 ? (
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {signals.slice(0, 8).map((sig) => (
-              <div key={sig.id} className="py-3 flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
-                    {PROVIDER_META[sig.provider]?.icon || <Workflow className="w-5 h-5 text-zinc-400" />}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold text-zinc-900 dark:text-white">{sig.title}</span>
-                      {sig.severity !== 'info' && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300">
-                          Needs Attention
+                  return (
+                    <div
+                      key={c.id}
+                      className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 p-5 space-y-3.5  transition-all hover:border-zinc-300 dark:hover:border-zinc-700"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                          {meta.icon}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{c.name}</h4>
+                            {c.enabled ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                {c.connectedAccount || 'Connected'}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-medium text-zinc-400 shrink-0">Not connected</span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                            {meta.subtitle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                        <span className="text-[11px] text-zinc-400 truncate">
+                          {c.enabled
+                            ? `${c.target ? `${c.target} · ` : ''}${c.eventsIngested} live records`
+                            : 'Requires real OAuth or API token'}
                         </span>
-                      )}
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {c.enabled && (
+                            <button
+                              type="button"
+                              onClick={() => openConnectModal(c)}
+                              title="Manage Connection"
+                              className="p-1.5 rounded-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {c.enabled ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleSyncNow(c)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                              {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                              <span>{isBusy ? 'Syncing...' : 'Sync Now'}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openConnectModal(c)}
+                              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                            >
+                              <span>{meta.cta}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">{sig.summary}</p>
-                  </div>
-                </div>
-                <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">{sig.timestamp}</span>
+                  );
+                })}
               </div>
-            ))}
+            </div>
+
+            {/* Upcoming & Other Integrations */}
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                  Other Integrations &amp; Auth
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Upcoming connectors in development — Jira, Linear, Notion, Figma &amp; Google Auth
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {UPCOMING_INTEGRATIONS.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3.5 opacity-90"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                        {item.icon}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-sm font-bold text-zinc-950 dark:text-white truncate">{item.name}</h4>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold shrink-0">
+                            Coming Soon
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                      <span className="text-[11px] text-zinc-400 truncate">{item.category}</span>
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-xs font-semibold cursor-not-allowed"
+                      >
+                        Coming Soon
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Live Synced Activity */}
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-500" />
+                    <span>Live Synced Updates</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Real events pulled via API or received via webhook from your connected accounts.
+                  </p>
+                </div>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                  {signals.length} event(s)
+                </span>
+              </div>
+
+              {signals.length > 0 ? (
+                <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                  {signals.slice(0, 8).map((sig) => (
+                    <div key={sig.id} className="py-3 flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                          {PROVIDER_META[sig.provider]?.icon || <Workflow className="w-5 h-5 text-zinc-400" />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-zinc-900 dark:text-white">{sig.title}</span>
+                            {sig.severity !== 'info' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                                Needs Attention
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">{sig.summary}</p>
+                        </div>
+                      </div>
+                      <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">{sig.timestamp}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-400 py-5 text-center">
+                  No live events synced yet. Connect a real account above (e.g., GitHub or Slack) to pull real data.
+                </p>
+              )}
+            </div>
           </div>
-        ) : (
-          <p className="text-xs text-zinc-400 py-5 text-center">
-            No live events synced yet. Connect a real account above (e.g., GitHub or Slack) to pull real data.
-          </p>
-        )}
-      </div>
-        </div>
-      )}
+        );
+      })()}
 
       {activeTab === 'account' && (
         <div className="space-y-6">
@@ -698,168 +795,167 @@ export const AppSettingsPage: React.FC = () => {
             </div>
           </div>
 
-      {/* Collapsible Advanced Settings */}
-      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
-              <Database className="w-4 h-4 text-indigo-500" />
-              <span>Workspace & System Details</span>
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Signed in as {user?.name} ({user?.role}) · {health?.status === 'ok' ? `Backend online :${health.port}` : 'Backend offline'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowGatewayAdvanced(!showGatewayAdvanced)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-          >
-            <span>{showGatewayAdvanced ? 'Hide Advanced' : 'Advanced Settings'}</span>
-            <ExternalLink className="w-3 h-3" />
-          </button>
-        </div>
-
-        {showGatewayAdvanced && (
-          <form onSubmit={handleSave} className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
-          {/* Microservice Endpoint Readout */}
-          <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+          {/* Collapsible Advanced Settings */}
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6  space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Backend Microservice Gateway (VITE_API_BASE_URL)
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleTestSmtp}
-                  disabled={isTesting}
-                  className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                >
-                  Test SMTP
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTestSlack}
-                  disabled={isTesting}
-                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  Test Slack Alert
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTestConnection}
-                  disabled={isTesting}
-                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
-                  <span>Test Microservice Health</span>
-                </button>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+                  <Database className="w-4 h-4 text-indigo-500" />
+                  <span>Workspace & System Details</span>
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Signed in as {user?.name} ({user?.role}) · {health?.status === 'ok' ? `Backend online :${health.port}` : 'Backend offline'}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowGatewayAdvanced(!showGatewayAdvanced)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+              >
+                <span>{showGatewayAdvanced ? 'Hide Advanced' : 'Advanced Settings'}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
             </div>
-            <div className="text-xs font-mono text-zinc-800 dark:text-zinc-200">{ApiService.API_BASE_URL}</div>
-            {health && (
-              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.supabaseConnected ? 'bg-emerald-500/10 text-emerald-600' : health.integrations.supabaseConfigured ? 'bg-amber-500/10 text-amber-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
-                  Supabase: {health.integrations.supabaseConnected ? 'Connected ✓' : health.integrations.supabaseConfigured ? 'Error (check key)' : 'Set service_role key in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.gasConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
-                  Apps Script: {health.integrations.gasConfigured ? 'Configured' : 'Unset in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.aiConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
-                  Agent Keys: {health.integrations.aiConfigured ? 'Configured' : 'Unset in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.audioConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
-                  Audio STT: {health.integrations.audioConfigured ? `Groq (${health.integrations.audioModel || 'whisper-large-v3'})` : 'Add GROQ_API_KEY in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.githubWebhookConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
-                  GitHub Webhook: {health.integrations.githubWebhookConfigured ? 'Configured ✓' : 'Unset in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.slackConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                  Slack Alerts: {health.integrations.slackConfigured ? 'Configured ✓' : 'Add SLACK_WEBHOOK_URL in backend/.env'}
-                </span>
-                <span className={`px-2 py-0.5 rounded-md ${health.integrations.smtpConfigured || health.integrations.mailConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                  Email ({health.integrations.smtpConfigured ? 'SMTP' : health.integrations.mailProvider || 'SMTP'}): {health.integrations.smtpConfigured || health.integrations.mailConfigured ? `${health.integrations.mailFrom || 'Configured'} ✓` : 'Add SMTP_HOST/USER/PASS in backend/.env'}
-                </span>
-              </div>
+
+            {showGatewayAdvanced && (
+              <form onSubmit={handleSave} className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
+                {/* Microservice Endpoint Readout */}
+                <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Backend Microservice Gateway (VITE_API_BASE_URL)
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleTestSmtp}
+                        disabled={isTesting}
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                      >
+                        Test SMTP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTestSlack}
+                        disabled={isTesting}
+                        className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        Test Slack Alert
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTestConnection}
+                        disabled={isTesting}
+                        className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+                        <span>Test Microservice Health</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="text-xs font-mono text-zinc-800 dark:text-zinc-200">{ApiService.API_BASE_URL}</div>
+                  {health && (
+                    <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.supabaseConnected ? 'bg-emerald-500/10 text-emerald-600' : health.integrations.supabaseConfigured ? 'bg-amber-500/10 text-amber-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                        Supabase: {health.integrations.supabaseConnected ? 'Connected ✓' : health.integrations.supabaseConfigured ? 'Error (check key)' : 'Set service_role key in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.gasConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                        Apps Script: {health.integrations.gasConfigured ? 'Configured' : 'Unset in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.aiConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                        Agent Keys: {health.integrations.aiConfigured ? 'Configured' : 'Unset in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.audioConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                        Audio STT: {health.integrations.audioConfigured ? `Groq (${health.integrations.audioModel || 'whisper-large-v3'})` : 'Add GROQ_API_KEY in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.githubWebhookConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500'}`}>
+                        GitHub Webhook: {health.integrations.githubWebhookConfigured ? 'Configured ✓' : 'Unset in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.slackConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                        Slack Alerts: {health.integrations.slackConfigured ? 'Configured ✓' : 'Add SLACK_WEBHOOK_URL in backend/.env'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md ${health.integrations.smtpConfigured || health.integrations.mailConfigured ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                        Email ({health.integrations.smtpConfigured ? 'SMTP' : health.integrations.mailProvider || 'SMTP'}): {health.integrations.smtpConfigured || health.integrations.mailConfigured ? `${health.integrations.mailFrom || 'Configured'} ✓` : 'Add SMTP_HOST/USER/PASS in backend/.env'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                      Google Apps Script URL (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={settings.webAppUrl}
+                      onChange={(e) => setSettings({ ...settings, webAppUrl: e.target.value })}
+                      placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                      n8n Webhook URL (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={settings.n8nWebhookUrl}
+                      onChange={(e) => setSettings({ ...settings, n8nWebhookUrl: e.target.value })}
+                      placeholder="https://n8n.company.com/webhook/questo-blocker"
+                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                {testResult && (
+                  <div className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${testResult.success
+                      ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
+                      : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20'
+                    }`}>
+                    {testResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                    <span>{testResult.message}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-2">
+                  {savedNotification ? (
+                    <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Saved
+                    </span>
+                  ) : <span />}
+                  {PERMISSIONS.canManageSettings(user) && (
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 cursor-pointer"
+                    >
+                      Save Overrides
+                    </button>
+                  )}
+                </div>
+              </form>
             )}
           </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-500 mb-1">
-                  Google Apps Script URL (Optional)
-                </label>
-                <input
-                  type="url"
-                  value={settings.webAppUrl}
-                  onChange={(e) => setSettings({ ...settings, webAppUrl: e.target.value })}
-                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-500 mb-1">
-                  n8n Webhook URL (Optional)
-                </label>
-                <input
-                  type="url"
-                  value={settings.n8nWebhookUrl}
-                  onChange={(e) => setSettings({ ...settings, n8nWebhookUrl: e.target.value })}
-                  placeholder="https://n8n.company.com/webhook/questo-blocker"
-                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+          {/* Sign Out Card */}
+          <div className="p-6 rounded-xl bg-rose-50/30 dark:bg-rose-950/10 border border-rose-200/50 dark:border-rose-500/10 flex items-center justify-between">
+            <div>
+              <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-rose-500" />
+                <span>Sign Out of Workspace</span>
+              </h4>
+              <p className="text-xs text-rose-700/80 dark:text-rose-400 mt-0.5">Terminates active session on this device.</p>
             </div>
-
-            {testResult && (
-              <div className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
-                testResult.success
-                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
-                  : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20'
-              }`}>
-                {testResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
-                <span>{testResult.message}</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-2">
-              {savedNotification ? (
-                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Saved
-                </span>
-              ) : <span />}
-              {PERMISSIONS.canManageSettings(user) && (
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold text-xs hover:opacity-90 cursor-pointer"
-                >
-                  Save Overrides
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-      </div>
-
-      {/* Sign Out Card */}
-      <div className="p-6 rounded-xl bg-rose-50/30 dark:bg-rose-950/10 border border-rose-200/50 dark:border-rose-500/10 flex items-center justify-between">
-        <div>
-          <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200 flex items-center gap-2">
-            <Shield className="w-4 h-4 text-rose-500" />
-            <span>Sign Out of Workspace</span>
-          </h4>
-          <p className="text-xs text-rose-700/80 dark:text-rose-400 mt-0.5">Terminates active session on this device.</p>
-        </div>
-        <button
-          type="button"
-          onClick={logout}
-          className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign Out</span>
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1115,8 +1211,8 @@ export const AppSettingsPage: React.FC = () => {
                           {isGoogle
                             ? 'Connect Google Workspace (Gmail, Calendar & Sheets)'
                             : modalConnector.id === 'teams'
-                            ? 'Microsoft Teams OAuth Setup (Azure AD App)'
-                            : `1-Click ${modalConnector.name} OAuth Setup`}
+                              ? 'Microsoft Teams OAuth Setup (Azure AD App)'
+                              : `1-Click ${modalConnector.name} OAuth Setup`}
                         </p>
                         <a
                           href={

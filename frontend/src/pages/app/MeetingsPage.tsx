@@ -1,15 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, Globe, Plus
+  Video, Calendar, Users, Copy, Check, Sparkles, Download, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus
 } from 'lucide-react';
-import { MeetingItem } from '../../types';
-import { ApiService, WorkspaceTeamGroup } from '../../services/api';
+import { MeetingItem, TaskItem } from '../../types';
+import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeHttpUrl } from '../../lib/url';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 function buildGoogleCalendarUrl(m: MeetingItem): string {
   const safeCalUrl = sanitizeHttpUrl(m.calendarEventUrl);
@@ -35,6 +36,9 @@ export const MeetingsPage: React.FC = () => {
 
   const [meetings, setMeetings] = useState<MeetingItem[]>([]);
   const [directory, setDirectory] = useState<Array<{ name: string; email: string; role: string }>>([]);
+  const [trackedPrs, setTrackedPrs] = useState<GitHubPrItem[]>([]);
+  const [trackedTasks, setTrackedTasks] = useState<TaskItem[]>([]);
+  const [recentEods, setRecentEods] = useState<InternEodItem[]>([]);
   const [allowMemberMeetings, setAllowMemberMeetings] = useState(false);
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -55,8 +59,10 @@ export const MeetingsPage: React.FC = () => {
 
   // Form state
   const [title, setTitle] = useState('1-on-1 Blocker Resolution & Mentorship');
+  const [agendaNotes, setAgendaNotes] = useState('');
   const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
   const [memberSearch, setMemberSearch] = useState('');
+  const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('');
   const [meetingType, setMeetingType] = useState<MeetingItem['type']>('1-on-1 Mentorship');
   const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [meetingTime, setMeetingTime] = useState('14:30');
@@ -67,21 +73,33 @@ export const MeetingsPage: React.FC = () => {
   >(null);
 
   const loadAll = async () => {
-    const [mtgs, policyData, teamData] = await Promise.all([
+    const [mtgs, policyData, tsks, eods, ghMetrics] = await Promise.all([
       ApiService.getMeetings(),
-      ApiService.getMeetingPolicy(user?.companyId),
-      ApiService.getWorkspaceTeams(user?.companyId),
+      ApiService.getMeetingPolicy(),
+      ApiService.getTasks(),
+      ApiService.getRecentEods(),
+      ApiService.getGitHubMetrics().catch(() => null),
     ]);
     setMeetings(mtgs);
     setAllowMemberMeetings(policyData.policy.allowMemberMeetings);
     setDirectory(policyData.directory);
-    setWorkspaceDomain(teamData.domain);
-    setWorkspaceTeams(teamData.teams);
+    setTrackedTasks(tsks);
+    setRecentEods(eods);
+    setTrackedPrs(Array.isArray(ghMetrics?.pullRequests) ? ghMetrics.pullRequests : []);
   };
 
   useEffect(() => {
     loadAll();
   }, [user?.companyId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMemberSearch(memberSearch);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [memberSearch]);
+
+  const isSearchingMembers = memberSearch.trim() !== debouncedMemberSearch.trim();
 
   // Only platform members matching hierarchy rule can be invited:
   // Executives can invite anyone; functional members can NEVER invite Leadership.
@@ -95,7 +113,7 @@ export const MeetingsPage: React.FC = () => {
   }, [directory, isExecutive, user?.email]);
 
   const filteredInvitees = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
+    const q = debouncedMemberSearch.trim().toLowerCase();
     if (!q) return eligibleInvitees;
     return eligibleInvitees.filter(
       (m) =>
@@ -103,7 +121,7 @@ export const MeetingsPage: React.FC = () => {
         m.email.toLowerCase().includes(q) ||
         m.role.toLowerCase().includes(q)
     );
-  }, [eligibleInvitees, memberSearch]);
+  }, [eligibleInvitees, debouncedMemberSearch]);
 
   const toggleRecipient = (email: string) => {
     setSelectedEmails((prev) =>
@@ -175,6 +193,82 @@ export const MeetingsPage: React.FC = () => {
     }
   };
 
+  const trackerSyncSuggestions = useMemo(() => {
+    const suggestions: Array<{
+      id: string;
+      kind: 'PR' | 'TASK' | 'BLOCKER';
+      badge: string;
+      label: string;
+      proposedTitle: string;
+      proposedType: MeetingItem['type'];
+      proposedAgenda: string;
+      targetEmail?: string;
+    }> = [];
+
+    for (const pr of trackedPrs.filter((p) => p.state !== 'merged' && p.state !== 'closed').slice(0, 3)) {
+      const matchedMember = eligibleInvitees.find(
+        (m) =>
+          m.name.toLowerCase().includes(pr.authorLogin.toLowerCase()) ||
+          m.email.toLowerCase().includes(pr.authorLogin.toLowerCase())
+      );
+      suggestions.push({
+        id: `pr-${pr.id}`,
+        kind: 'PR',
+        badge: `PR #${pr.prNumber} · ${pr.state}`,
+        label: pr.title,
+        proposedTitle: `PR #${pr.prNumber} Review: ${pr.title}`,
+        proposedType: pr.state === 'changes_requested' ? 'Incident Triage' : 'Demo / Review',
+        proposedAgenda: `1. Review PR #${pr.prNumber} (${pr.repo} · ${pr.branch})\n2. Verify checks & resolve review comments${pr.linkedTaskId ? `\n3. Validate quest ${pr.linkedTaskId} acceptance criteria` : ''}`,
+        targetEmail: matchedMember?.email,
+      });
+    }
+
+    for (const t of trackedTasks
+      .filter((x) => x.status !== 'Done' && (x.priority === 'P0 - Blocker' || Boolean(x.blockerDetails) || x.status === 'In Review'))
+      .slice(0, 3)) {
+      const matchedMember = eligibleInvitees.find(
+        (m) =>
+          (t.assigneeEmail && m.email.toLowerCase() === t.assigneeEmail.toLowerCase()) ||
+          (t.assignee && m.name.toLowerCase() === t.assignee.toLowerCase())
+      );
+      suggestions.push({
+        id: `task-${t.taskId}`,
+        kind: 'TASK',
+        badge: t.blockerDetails || t.priority === 'P0 - Blocker' ? `${t.taskId} · Blocker` : `${t.taskId} · ${t.status}`,
+        label: t.title,
+        proposedTitle: t.blockerDetails ? `Unblock ${t.taskId}: ${t.title}` : `Review ${t.taskId}: ${t.title}`,
+        proposedType: t.blockerDetails || t.priority === 'P0 - Blocker' ? 'Incident Triage' : '1-on-1 Mentorship',
+        proposedAgenda: `1. Diagnose status of ${t.taskId} (${t.title})\n2. ${t.blockerDetails || 'Clear open dependencies & align next deliverables'}${t.repo ? `\n3. Repo context: ${t.repo}` : ''}`,
+        targetEmail: matchedMember?.email,
+      });
+    }
+
+    for (const eod of recentEods.filter((e) => e.hasBlocker && !e.reviewStatus?.includes('Acknowledged')).slice(0, 2)) {
+      const matchedMember = eligibleInvitees.find((m) => m.email.toLowerCase() === eod.internEmail.toLowerCase());
+      suggestions.push({
+        id: `eod-${eod.updateId}`,
+        kind: 'BLOCKER',
+        badge: `EOD Blocker · ${eod.internName.split(' ')[0]}`,
+        label: eod.blockers || 'Needs CTO escalation',
+        proposedTitle: `Blocker Triage with ${eod.internName}`,
+        proposedType: 'Incident Triage',
+        proposedAgenda: `1. Unblock reported standup escalation: ${eod.blockers}\n2. Align immediate unblocking plan & timeline`,
+        targetEmail: matchedMember?.email,
+      });
+    }
+
+    return suggestions.slice(0, 4);
+  }, [trackedPrs, trackedTasks, recentEods, eligibleInvitees]);
+
+  const applyTrackerSyncSuggestion = (s: (typeof trackerSyncSuggestions)[number]) => {
+    setTitle(s.proposedTitle);
+    setMeetingType(s.proposedType);
+    setAgendaNotes(s.proposedAgenda);
+    if (s.targetEmail && !selectedEmails.includes(s.targetEmail)) {
+      setSelectedEmails((prev) => [...prev, s.targetEmail!]);
+    }
+  };
+
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorBanner(null);
@@ -185,6 +279,11 @@ export const MeetingsPage: React.FC = () => {
     setIsScheduling(true);
 
     try {
+      const parsedAgenda = agendaNotes
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
       const draftMeeting: MeetingItem = {
         meetingId: 'MTG-' + Math.floor(1003 + Math.random() * 8000),
         title,
@@ -193,12 +292,15 @@ export const MeetingsPage: React.FC = () => {
         scheduledAt: `${meetingDate} ${meetingTime}:00`,
         duration: Number(duration),
         type: meetingType,
-        agenda: [
-          `1. Active blocker diagnosis for ${selectedEmails[0] || 'team sync'}`,
-          '2. Technical architecture and dependency resolution',
-          '3. Milestone progress validation and next steps',
-        ],
-        createdBy: user?.email || '',
+        agenda:
+          parsedAgenda.length > 0
+            ? parsedAgenda
+            : [
+                `1. Sync & dependency check with ${selectedEmails.join(', ')}`,
+                '2. Review active PRs, quests & blockers',
+                '3. Align next milestone deliverables',
+              ],
+        createdBy: user?.email || 'cto@questo.app',
         status: 'Scheduled',
       };
 
@@ -212,8 +314,7 @@ export const MeetingsPage: React.FC = () => {
       await loadAll();
       setLastScheduled(saved);
       setSelectedEmails([]);
-      setSelectedTeamIds([]);
-      setCustomMeetLink('');
+      setAgendaNotes('');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Could not schedule meeting.');
     } finally {
@@ -506,6 +607,50 @@ export const MeetingsPage: React.FC = () => {
             </div>
           ) : (
             <form onSubmit={handleSchedule} className="space-y-3.5">
+              {/* Tracked PR & Work Suggestions */}
+              {trackerSyncSuggestions.length > 0 && (
+                <div className="p-3 rounded-2xl bg-zinc-50/80 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                      <GitPullRequest className="w-3 h-3 text-indigo-500" />
+                      <span>Suggested from PR &amp; Work Tracker</span>
+                    </span>
+                    <span className="text-[10px] text-zinc-400">1-click fill</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {trackerSyncSuggestions.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => applyTrackerSyncSuggestion(s)}
+                        className="w-full text-left p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/75 dark:border-zinc-800 hover:border-indigo-300 dark:hover:border-indigo-500/40 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase ${
+                              s.kind === 'PR'
+                                ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                                : s.kind === 'BLOCKER'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {s.kind === 'BLOCKER' ? <AlertTriangle className="w-2.5 h-2.5" /> : <Zap className="w-2.5 h-2.5" />}
+                            <span>{s.badge}</span>
+                          </span>
+                          <p className="text-[11px] font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+                            {s.label}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
+                          Use &rarr;
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Title</label>
                 <input
@@ -513,7 +658,7 @@ export const MeetingsPage: React.FC = () => {
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
 
@@ -586,44 +731,52 @@ export const MeetingsPage: React.FC = () => {
                   </label>
                   <UserPlus className="w-3.5 h-3.5 text-zinc-400" />
                 </div>
-                <input
-                  type="text"
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Search workspace members..."
-                  className="w-full px-3 py-1.5 mb-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                />
-                <div className="max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
-                  {filteredInvitees.length === 0 ? (
-                    <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
-                  ) : (
-                    filteredInvitees.map((member) => {
-                      const checked = selectedEmails.includes(member.email);
-                      return (
-                        <label
-                          key={member.email}
-                          className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleRecipient(member.email)}
-                              className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-                            />
-                            <div className="truncate">
-                              <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
-                              <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
-                            </div>
-                          </div>
-                          <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
-                            {member.role}
-                          </span>
-                        </label>
-                      );
-                    })
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Search workspace members..."
+                    className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  {isSearchingMembers && (
+                    <Loader2 className="w-3.5 h-3.5 text-indigo-500 animate-spin pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
+                {!isSearchingMembers && (filteredInvitees.length > 0 || debouncedMemberSearch.trim().length > 0) && (
+                  <div className="mt-2 max-h-40 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40">
+                    {filteredInvitees.length === 0 ? (
+                      <p className="p-3 text-xs text-zinc-400">No matching eligible platform members.</p>
+                    ) : (
+                      filteredInvitees.map((member) => {
+                        const checked = selectedEmails.includes(member.email);
+                        return (
+                          <label
+                            key={member.email}
+                            className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleRecipient(member.email)}
+                                className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <div className="truncate">
+                                <p className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{member.name}</p>
+                                <p className="text-[11px] text-zinc-400 truncate">{member.email}</p>
+                              </div>
+                            </div>
+                            <span className="ml-2 px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+                              {member.role}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
                 {!isExecutive && (
                   <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
                     CTO / Executive leadership accounts are hidden from member invites.
@@ -633,16 +786,19 @@ export const MeetingsPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Session Type</label>
-                <select
-                  value={meetingType}
-                  onChange={(e) => setMeetingType(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                >
-                  <option value="1-on-1 Mentorship">1-on-1 Mentorship & Blocker Triage</option>
-                  <option value="Incident Triage">Incident Triage (P0 Alert)</option>
-                  <option value="Sprint Planning">Sprint Planning</option>
-                  <option value="Demo / Review">Milestone Demo & Review</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={meetingType}
+                    onChange={(e) => setMeetingType(e.target.value as any)}
+                    className="w-full appearance-none pl-3 pr-10 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none cursor-pointer focus:ring-2 focus:ring-indigo-500/20"
+                  >
+                    <option value="1-on-1 Mentorship">1-on-1 Mentorship & Blocker Triage</option>
+                    <option value="Incident Triage">Incident Triage (P0 Alert)</option>
+                    <option value="Sprint Planning">Sprint Planning</option>
+                    <option value="Demo / Review">Milestone Demo & Review</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -661,32 +817,48 @@ export const MeetingsPage: React.FC = () => {
                     required
                     value={meetingTime}
                     onChange={(e) => setMeetingTime(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold uppercase text-zinc-500 mb-1">Duration</label>
-                <select
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none"
-                >
-                  <option value={15}>15 Minutes Quick Sync</option>
-                  <option value={30}>30 Minutes Standard 1-on-1</option>
-                  <option value={45}>45 Minutes Architecture Review</option>
-                  <option value={60}>60 Minutes Deep Dive</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={duration}
+                    onChange={(e) => setDuration(Number(e.target.value))}
+                    className="w-full appearance-none pl-3 pr-10 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none cursor-pointer focus:ring-2 focus:ring-indigo-500/20"
+                  >
+                    <option value={15}>15 Minutes Quick Sync</option>
+                    <option value={30}>30 Minutes Standard 1-on-1</option>
+                    <option value={45}>45 Minutes Architecture Review</option>
+                    <option value={60}>60 Minutes Deep Dive</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#EEF2FF] dark:bg-[rgba(129,140,248,0.12)] text-[#4F46E5] dark:text-[#818CF8] text-[11px] flex items-start gap-2">
-                <Sparkles className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <span>
-                  {isExecutive
-                    ? 'Leadership invites dispatch team-by-team via Hostinger Mail (tech@questo.sbs / team@questo.sbs) with live room links.'
-                    : `Peer invites send using your verified email (${user?.email || 'member@questo.sbs'}) via Questo Mail.`}
-                </span>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold uppercase text-zinc-500">
+                    Agenda &amp; Linked PR / Quest Notes (Optional)
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate"
+                    promptHint="Meeting agenda and PR or quest discussion notes."
+                    onTranscript={(t) =>
+                      setAgendaNotes((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                    }
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={agendaNotes}
+                  onChange={(e) => setAgendaNotes(e.target.value)}
+                  placeholder="Optional agenda items or PR/Quest context included in email invites..."
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none resize-none focus:ring-2 focus:ring-indigo-500/20"
+                />
               </div>
 
               <button

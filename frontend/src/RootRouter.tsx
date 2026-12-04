@@ -105,7 +105,7 @@ export const RootRouter: React.FC = () => {
           element={
             <RequireTenantWorkspace>
               <RequireRole 
-                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']} 
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']} 
                 permissionCheck={(u) => PERMISSIONS.canAccessTalent(u)}
                 featureTitle="Talent & Candidate Evaluation Pipeline"
               >
@@ -122,7 +122,7 @@ export const RootRouter: React.FC = () => {
           element={
             <RequireTenantWorkspace>
               <RequireRole
-                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'TEAM_LEAD']}
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD']}
                 permissionCheck={(u) => PERMISSIONS.canViewTeamAnalytics(u)}
                 featureTitle="Organization Velocity & Analytics"
               >
@@ -152,7 +152,7 @@ export const RootRouter: React.FC = () => {
           element={
             <RequireTenantWorkspace>
               <RequireRole 
-                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO']} 
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']} 
                 permissionCheck={(u) => PERMISSIONS.canAccessSettings(u)}
                 featureTitle="System Infrastructure & Integration Settings"
               >

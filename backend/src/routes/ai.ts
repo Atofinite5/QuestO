@@ -506,12 +506,199 @@ aiRouter.post('/standup/triage', async (req, res) => {
   });
 });
 
+/* ─── 3b. Autonomous Standup Copilot Synthesis ─────────────── */
+aiRouter.post('/standup/synthesize', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const { noteText, githubSummary, authorName, authorEmail } = req.body || {};
+  const rawNote = String(noteText || '').trim();
+  const cleanEmail = String(authorEmail || '').trim().toLowerCase();
+  const cleanName = String(authorName || '').trim().toLowerCase();
+
+  const orgTasks = await DataService.getTasks(orgId);
+  const myTasks = orgTasks.filter(
+    (t) =>
+      (cleanEmail && String(t.assigneeEmail || '').toLowerCase() === cleanEmail) ||
+      (cleanName && String(t.assignee || '').toLowerCase().includes(cleanName))
+  );
+  const relevantTasks = myTasks.length > 0 ? myTasks : orgTasks.slice(0, 10);
+
+  const completedTasks = relevantTasks.filter((t) => t.status === 'Done').slice(0, 5);
+  const activeTasks = relevantTasks
+    .filter((t) => t.status === 'In Progress' || t.status === 'In Review' || t.status === 'Ready')
+    .slice(0, 5);
+  const blockedTasks = relevantTasks.filter(
+    (t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
+  );
+
+  const ghPrs = store.pullRequests
+    .filter(
+      (p) =>
+        !cleanName ||
+        String(p.authorLogin || '')
+          .toLowerCase()
+          .includes(cleanName.split(' ')[0])
+    )
+    .slice(0, 6);
+
+  const ghText = [
+    String(githubSummary || '').trim(),
+    ...ghPrs.map((p) => `- PR #${p.prNumber} [${p.state}] ${p.title} (${p.repo})`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const taskContext = [
+    completedTasks.length
+      ? `Completed Quests:\n${completedTasks.map((t) => `- ${t.taskId}: ${t.title}`).join('\n')}`
+      : '',
+    activeTasks.length
+      ? `In-Progress / Planned Quests:\n${activeTasks.map((t) => `- ${t.taskId} [${t.status}]: ${t.title}`).join('\n')}`
+      : '',
+    blockedTasks.length
+      ? `Flagged Blockers:\n${blockedTasks.map((t) => `- ${t.taskId}: ${t.title} (${t.blockerDetails || 'P0 Blocker'})`).join('\n')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const sources: string[] = [];
+  if (ghText) sources.push('GitHub PRs');
+  if (relevantTasks.length > 0) sources.push('Sprint Quests');
+  if (rawNote) sources.push('Engineer Prompt / Voice');
+
+  if (!rawNote && !ghText && relevantTasks.length === 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'No GitHub activity, assigned quests, or prompt note found yet. Enter a short note or voice memo for the agent.',
+    });
+  }
+
+  const live = await AiService.generateJson<{
+    tasksCompleted?: string;
+    tomorrowPlan?: string;
+    blockers?: string;
+    isHardBlocker?: boolean;
+    sentiment?: 'High Velocity' | 'On Track' | 'Blocked' | 'Overloaded';
+  }>(
+    [
+      rawNote ? `Engineer Raw Update / Voice Note:\n"""\n${rawNote}\n"""` : '',
+      ghText ? `GitHub Activity:\n${ghText}` : '',
+      taskContext ? `Quest Board Telemetry:\n${taskContext}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    'You are an autonomous Engineering Standup Copilot. Synthesize an accurate, crisp, executive-ready daily EOD standup grounded strictly in the provided Engineer Note, GitHub Activity, and Quest Board Telemetry (never invent work or PRs). Return JSON with keys: tasksCompleted (bullet-formatted concise lines with "• "), tomorrowPlan (bullet-formatted concrete next priorities with "• "), blockers (concise blocker string or empty string if none), isHardBlocker (boolean), sentiment (exactly one of "High Velocity", "On Track", "Blocked", "Overloaded").',
+    (d) => Boolean(d && (d.tasksCompleted || d.tomorrowPlan))
+  );
+
+  const formatBullets = (val: unknown) =>
+    String(val || '')
+      .replace(/,\s*•\s*/g, '\n• ')
+      .replace(/\s+•\s+/g, '\n• ')
+      .trim();
+
+  if (live) {
+    return res.json({
+      status: 'success',
+      provider: live.provider,
+      tasksCompleted: formatBullets(live.data.tasksCompleted),
+      tomorrowPlan: formatBullets(live.data.tomorrowPlan),
+      blockers: formatBullets(live.data.blockers),
+      isHardBlocker: Boolean(live.data.isHardBlocker),
+      sentiment: live.data.sentiment || (live.data.isHardBlocker ? 'Blocked' : 'High Velocity'),
+      sources,
+    });
+  }
+
+  const fallbackDone = [
+    rawNote ? `• ${rawNote}` : '',
+    ghText,
+    ...completedTasks.map((t) => `• ${t.title} (${t.taskId})`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const fallbackTomorrow = activeTasks.map((t) => `• ${t.title} (${t.taskId})`).join('\n') || '• Continue sprint execution & PR verification';
+  const fallbackBlockers = blockedTasks.map((t) => `• ${t.title}: ${t.blockerDetails || 'Needs CTO review'}`).join('\n');
+  const hasBlocker = blockedTasks.length > 0 || /\b(block|blocked|stuck|waiting)\b/i.test(rawNote);
+
+  return res.json({
+    status: 'success',
+    provider: 'telemetry-sync',
+    tasksCompleted: fallbackDone || '• Synced active sprint deliverables',
+    tomorrowPlan: fallbackTomorrow,
+    blockers: fallbackBlockers,
+    isHardBlocker: hasBlocker,
+    sentiment: hasBlocker ? 'Blocked' : 'High Velocity',
+    sources,
+  });
+});
+
+function validateStrategicGoal(rawText: string): string | null {
+  const cleaned = rawText.trim();
+  if (cleaned.length < 12) {
+    return 'Please enter a clearer strategic goal (at least 12 characters and 3 meaningful words).';
+  }
+  const words = cleaned.match(/[a-zA-Z]{2,}/g) || [];
+  if (words.length < 3) {
+    return 'Please describe your goal in at least 3 meaningful words so we can understand or ask follow-up questions.';
+  }
+  const hasKeyboardMash = words.some((w) => {
+    if (/[bcdfghjklmnpqrstvwxyz]{6,}/i.test(w)) return true;
+    if (w.length >= 10) {
+      const vowels = (w.match(/[aeiouy]/gi) || []).length;
+      if (vowels / w.length < 0.2) return true;
+    }
+    return false;
+  });
+  if (hasKeyboardMash) {
+    return 'Your goal appears to contain gibberish or random characters. Please enter a real engineering or business objective.';
+  }
+  return null;
+}
+
+function buildFallbackFollowUpQuestions(visionText: string): string[] {
+  const lower = visionText.toLowerCase();
+  if (/\b(aws|cloud|infra|replica|deploy|vpc|ec2|s3|rds|kubernetes|docker)\b/.test(lower)) {
+    return [
+      'Which specific services or data stores are in scope (e.g. RDS Postgres, S3 buckets, EC2/ECS)?',
+      'What are the target regions, failover/RPO requirements, and IaC tooling (Terraform, CDK, CloudFormation)?',
+      'What security, IAM least-privilege, or budget guardrails must be enforced?',
+    ];
+  }
+  if (/\b(auth|login|oauth|sso|rbac|security|permission|user)\b/.test(lower)) {
+    return [
+      'Which authentication providers or protocols are required (e.g. OAuth2, OIDC, SAML, scrypt password)?',
+      'What roles, tenant isolation boundaries, and session/token expiry rules apply?',
+      'Are audit logs, MFA, or first-login password rotation required?',
+    ];
+  }
+  return [
+    'What specific system, API, or user-facing workflow should this deliver?',
+    'What technical stack, integrations, or constraints must the engineer follow?',
+    'How will completion be verified (benchmarks, tests, or acceptance criteria)?',
+  ];
+}
+
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
-  const visionText = String(req.body?.visionText || 'Build core platform milestone');
+  const visionText = String(req.body?.visionText || '').trim();
+  const validationError = validateStrategicGoal(visionText);
+  if (validationError) {
+    return res.status(400).json({ status: 'error', message: validationError });
+  }
   const internName = String(req.body?.internName || 'Team Member');
   const weeksCount = Math.min(6, Math.max(2, Number(req.body?.weeksCount || 4)));
+  const rawClarifications = Array.isArray(req.body?.clarifications) ? req.body.clarifications : [];
+  const clarifications: Array<{ question: string; answer: string }> = rawClarifications
+    .filter((c: any) => c && String(c.answer || '').trim().length > 0)
+    .map((c: any) => ({
+      question: String(c.question || '').trim(),
+      answer: String(c.answer || '').trim(),
+    }));
+
+  const wordCount = (visionText.match(/[a-zA-Z0-9_-]{2,}/g) || []).length;
+  const needsClarificationCheck = clarifications.length === 0 && wordCount < 14;
 
   const leavesList = await DataService.getLeaves(orgId);
   const leaveNote = leavesList
@@ -519,34 +706,82 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
     .map((l) => `${l.employeeName}: ${l.daysCount}d (${l.startDate})`)
     .join('; ');
 
+  const clarificationBlock =
+    clarifications.length > 0
+      ? `\nFollow-up Clarifications:\n${clarifications.map((c, i) => `${i + 1}. Q: ${c.question}\n   A: ${c.answer}`).join('\n')}`
+      : '';
+
   const live = await AiService.generateJson<{
-    milestones: Array<{
+    invalid?: boolean;
+    needsClarification?: boolean;
+    reason?: string;
+    followUpQuestions?: string[];
+    milestones?: Array<{
       week: number;
       title: string;
       deliverables: string[];
+      deliverableDetails?: Array<{ title: string; detail: string }>;
       xpBounty: number;
       tasks: Array<{ id: string; title: string; description: string; xp: number }>;
     }>;
   }>(
-    `Goal: ${visionText}\nAssignee: ${internName}\nHorizon: ${weeksCount} weeks\nUpcoming Leaves: ${leaveNote || 'None'}`,
-    `Decompose this engineering goal into exactly ${weeksCount} sequential weekly milestones. Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
+    `Goal: ${visionText}${clarificationBlock}\nAssignee: ${internName}\nHorizon: ${weeksCount} weeks\nUpcoming Leaves: ${leaveNote || 'None'}`,
+    `Evaluate the Goal${clarifications.length > 0 ? ' and Follow-up Clarifications' : ''}:
+1) If the Goal is gibberish or not an actionable objective, return { "invalid": true, "reason": "Please enter a clear, actionable strategic goal." }.
+2) ${needsClarificationCheck ? 'If the Goal is brief or underspecified (missing target services, stack, constraints, or acceptance criteria) and no Follow-up Clarifications were provided yet, return { "needsClarification": true, "reason": "A few details are needed to create concrete, unambiguous tasks.", "followUpQuestions": ["question 1", "question 2", "question 3"] } with 3 crisp technical follow-up questions.' : 'You have enough detail — do NOT ask for clarification.'}
+3) Otherwise decompose into exactly ${weeksCount} sequential weekly milestones where EVERY deliverable and EVERY task has concrete, unambiguous implementation details (specific files/components/configs, measurable acceptance criteria). Return JSON { "milestones": [{ "week": number, "title": string, "deliverables": string[], "deliverableDetails": [{ "title": string, "detail": string }], "xpBounty": number, "tasks": [{ "id": string, "title": string, "description": string, "xp": number }] }] }.`
   );
+
+  if (live?.data?.invalid) {
+    return res.status(400).json({
+      status: 'error',
+      message: live.data.reason || 'Please enter a clear, actionable strategic goal.',
+    });
+  }
+
+  if (needsClarificationCheck && (live?.data?.needsClarification || !live)) {
+    const questions =
+      Array.isArray(live?.data?.followUpQuestions) && live.data.followUpQuestions.length > 0
+        ? live.data.followUpQuestions.slice(0, 4).map((q) => String(q))
+        : buildFallbackFollowUpQuestions(visionText);
+    return res.json({
+      status: 'needs_clarification',
+      message:
+        live?.data?.reason ||
+        'Your goal is brief. Answer these quick follow-up questions so every deliverable and task is concrete and unambiguous.',
+      followUpQuestions: questions,
+    });
+  }
 
   if (live && Array.isArray(live.data?.milestones) && live.data.milestones.length > 0) {
     const normalizedMilestones = live.data.milestones.slice(0, weeksCount).map((m, idx) => {
       const normalizedTasks = (Array.isArray(m?.tasks) ? m.tasks : []).map((t, tIdx) => ({
         id: String(t?.id || `T-${idx + 1}0${tIdx + 1}`),
         title: String(t?.title || `Week ${idx + 1} Deliverable ${tIdx + 1}`),
-        description: String(t?.description || 'Execute engineering milestone deliverable'),
+        description: String(t?.description || 'Execute engineering milestone deliverable with tests and acceptance verification'),
         xp: Math.max(10, Number(t?.xp) || 50),
       }));
+      const rawDeliverables = Array.isArray(m?.deliverables)
+        ? m.deliverables.map((d) => String(d))
+        : normalizedTasks.map((t) => t.title);
+      const deliverableDetails = rawDeliverables.map((title, dIdx) => {
+        const llmDetail = Array.isArray(m?.deliverableDetails) ? m.deliverableDetails[dIdx] : undefined;
+        const fallbackTask = normalizedTasks[dIdx];
+        return {
+          title: String(llmDetail?.title || title),
+          detail: String(
+            llmDetail?.detail ||
+              fallbackTask?.description ||
+              `Implement ${title} with automated validation and documented acceptance criteria.`
+          ),
+        };
+      });
       const computedXp = normalizedTasks.reduce((sum, t) => sum + t.xp, 0);
       return {
         week: Number(m?.week) || idx + 1,
         title: String(m?.title || `Week ${idx + 1} Execution`),
-        deliverables: Array.isArray(m?.deliverables)
-          ? m.deliverables.map((d) => String(d))
-          : normalizedTasks.map((t) => t.title),
+        deliverables: rawDeliverables,
+        deliverableDetails,
         xpBounty: Number(m?.xpBounty) || computedXp || 150,
         tasks: normalizedTasks,
       };
@@ -645,6 +880,10 @@ aiRouter.post('/roadmap/deconstruct', async (req, res) => {
   const milestones = baseTemplates.slice(0, weeksCount).map((tpl, idx) => ({
     week: idx + 1,
     ...tpl,
+    deliverableDetails: tpl.deliverables.map((title, dIdx) => ({
+      title,
+      detail: tpl.tasks[dIdx]?.description || `Implement and verify ${title}`,
+    })),
   }));
 
   res.json({ status: 'success', provider: 'local-fallback', milestones });
@@ -1027,14 +1266,196 @@ aiRouter.post('/transcribe', async (req, res) => {
 });
 
 /* ─── 8. Industry ATS Resume Parser (PDF / DOCX / TXT + AI) ── */
-async function extractResumeText(params: {
+interface ParsedOtherLink {
+  url: string;
+  label: string;
+  description: string;
+}
+
+function normalizeCandidateUrl(raw: string): string {
+  let clean = String(raw || '')
+    .trim()
+    .replace(/[),.;]+$/g, '');
+  if (!clean || /^mailto:|^tel:/i.test(clean)) return '';
+  if (!/^https?:\/\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  try {
+    const parsed = new URL(clean);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname.includes('.')) return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function comparableUrlKey(url: string): string {
+  return String(url || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/\/+$/, '');
+}
+
+function extractUrlsFromText(text: string): string[] {
+  const fullUrls =
+    text.match(/https?:\/\/[^\s<>()[\]"',]+/gi) || [];
+  const barePlatformUrls =
+    text.match(
+      /\b(?:www\.)?(?:linkedin\.com|github\.com|leetcode\.com|codeforces\.com|codechef\.com|hackerrank\.com|kaggle\.com|medium\.com|dev\.to|hashnode\.dev|behance\.net|dribbble\.com|figma\.com|coursera\.org|udemy\.com|credly\.com|edx\.org|x\.com|twitter\.com|youtube\.com)\/[^\s<>()[\]"',]+/gi
+    ) || [];
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...fullUrls, ...barePlatformUrls]) {
+    const norm = normalizeCandidateUrl(raw);
+    if (!norm) continue;
+    const key = comparableUrlKey(norm);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function describeCandidateLink(url: string): ParsedOtherLink {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const pathParts = u.pathname.split('/').filter(Boolean);
+    const handle = pathParts[pathParts.length - 1] || '';
+
+    if (host === 'github.com' && pathParts.length >= 2) {
+      return {
+        url,
+        label: 'Project Repo',
+        description: `GitHub repository for ${pathParts[0]}/${pathParts[1]} project`,
+      };
+    }
+    if (
+      host.includes('coursera.org') ||
+      host.includes('udemy.com') ||
+      host.includes('credly.com') ||
+      host.includes('edx.org') ||
+      host.includes('badgr.') ||
+      host.includes('cloudskillsboost.google') ||
+      host.includes('learn.microsoft.com') ||
+      host.startsWith('certificates.') ||
+      host.startsWith('verify.') ||
+      host.startsWith('credential.') ||
+      /certif|credential|badge|verify/i.test(u.pathname)
+    ) {
+      return {
+        url,
+        label: 'Certification',
+        description: `Verified certification or credential hosted on ${host}`,
+      };
+    }
+    if (host.includes('figma.com')) {
+      return {
+        url,
+        label: 'Figma Design',
+        description: `UI/UX prototype or Figma design file`,
+      };
+    }
+    if (host.includes('leetcode.com')) {
+      return {
+        url,
+        label: 'LeetCode',
+        description: `DSA & competitive coding profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('codeforces.com') || host.includes('codechef.com') || host.includes('atcoder.jp')) {
+      return {
+        url,
+        label: host.includes('codeforces') ? 'Codeforces' : host.includes('codechef') ? 'CodeChef' : 'AtCoder',
+        description: `Competitive programming profile & contest ratings${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('hackerrank.com') || host.includes('hackerearth.com')) {
+      return {
+        url,
+        label: host.includes('hackerrank') ? 'HackerRank' : 'HackerEarth',
+        description: `Coding challenge & skill assessment profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host.includes('kaggle.com')) {
+      return {
+        url,
+        label: 'Kaggle',
+        description: `ML competitions, datasets & notebooks profile${handle ? ` (${handle})` : ''}`,
+      };
+    }
+    if (host === 'x.com' || host.includes('twitter.com')) {
+      return {
+        url,
+        label: 'X / Twitter',
+        description: `Social & developer microblogging profile${handle ? ` (@${handle})` : ''}`,
+      };
+    }
+    if (host.includes('medium.com') || host === 'dev.to' || host.includes('hashnode') || host.includes('substack.com')) {
+      return {
+        url,
+        label: 'Tech Blog',
+        description: `Technical writing & engineering articles on ${host}`,
+      };
+    }
+    if (host.includes('behance.net') || host.includes('dribbble.com') || host.includes('figma.com')) {
+      return {
+        url,
+        label: 'Design Showcase',
+        description: `UI/UX design work & visual portfolio on ${host}`,
+      };
+    }
+    if (host.includes('youtube.com') || host === 'youtu.be' || host.includes('loom.com')) {
+      return {
+        url,
+        label: 'Video Demo',
+        description: `Project walkthrough or technical video on ${host}`,
+      };
+    }
+    if (host.includes('npmjs.com') || host.includes('pypi.org') || host.includes('crates.io')) {
+      return {
+        url,
+        label: 'Package Registry',
+        description: `Published open-source package on ${host}`,
+      };
+    }
+    if (host.includes('scholar.google') || host.includes('arxiv.org') || host.includes('orcid.org')) {
+      return {
+        url,
+        label: 'Research / Papers',
+        description: `Academic publication or researcher profile on ${host}`,
+      };
+    }
+    if (host.endsWith('.vercel.app') || host.endsWith('.netlify.app') || host.endsWith('.github.io') || host.endsWith('.pages.dev') || host.endsWith('.onrender.com')) {
+      return {
+        url,
+        label: 'Live Deployment',
+        description: `Live deployed project or personal site hosted on ${host}`,
+      };
+    }
+    return {
+      url,
+      label: host,
+      description: pathParts.length > 0 ? `External profile / project link at ${host}/${pathParts[0]}` : `Personal website or portfolio at ${host}`,
+    };
+  } catch {
+    return { url, label: 'External Link', description: 'Additional link referenced in resume' };
+  }
+}
+
+async function extractResumeContent(params: {
   fileBase64?: string;
   fileName?: string;
   mimeType?: string;
   rawText?: string;
-}): Promise<string> {
+}): Promise<{ text: string; extractedUrls: string[] }> {
   if (params.rawText && params.rawText.trim().length > 0) {
-    return params.rawText.trim();
+    const text = params.rawText.trim();
+    return { text, extractedUrls: extractUrlsFromText(text) };
   }
   if (!params.fileBase64 || typeof params.fileBase64 !== 'string') {
     throw new Error('Provide either a resume file or pasted resume text.');
@@ -1050,18 +1471,43 @@ async function extractResumeText(params: {
   const lowerMime = (params.mimeType || '').toLowerCase();
 
   if (lowerName.endsWith('.pdf') || lowerMime.includes('pdf')) {
-    const { extractText } = await import('unpdf');
-    const out = await extractText(new Uint8Array(buf), { mergePages: true });
-    return String(out?.text || '').trim();
+    const { extractText, extractLinks } = await import('unpdf');
+    const [out, linkRes] = await Promise.all([
+      extractText(new Uint8Array(buf), { mergePages: true }),
+      extractLinks(new Uint8Array(buf)).catch(() => ({ links: [] as string[] })),
+    ]);
+    const text = String(out?.text || '').trim();
+    const rawAnnotationUrls = Array.isArray(linkRes?.links)
+      ? (linkRes.links as unknown[]).flat().map((x) => String(x || ''))
+      : [];
+    const combinedUrls = Array.from(
+      new Set([
+        ...rawAnnotationUrls.map(normalizeCandidateUrl).filter(Boolean),
+        ...extractUrlsFromText(text),
+      ])
+    );
+    return { text, extractedUrls: combinedUrls };
   }
 
   if (lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml')) {
     const mammoth = await import('mammoth');
-    const out = await mammoth.extractRawText({ buffer: buf });
-    return String(out?.value || '').trim();
+    const [out, htmlOut] = await Promise.all([
+      mammoth.extractRawText({ buffer: buf }),
+      mammoth.convertToHtml({ buffer: buf }).catch(() => ({ value: '' })),
+    ]);
+    const text = String(out?.value || '').trim();
+    const hrefMatches = Array.from(String(htmlOut?.value || '').matchAll(/href="([^"]+)"/gi)).map((m) => m[1]);
+    const combinedUrls = Array.from(
+      new Set([
+        ...hrefMatches.map(normalizeCandidateUrl).filter(Boolean),
+        ...extractUrlsFromText(text),
+      ])
+    );
+    return { text, extractedUrls: combinedUrls };
   }
 
-  return buf.toString('utf8').trim();
+  const text = buf.toString('utf8').trim();
+  return { text, extractedUrls: extractUrlsFromText(text) };
 }
 
 const KNOWN_TECH_SKILLS = [
@@ -1071,10 +1517,96 @@ const KNOWN_TECH_SKILLS = [
   'Go', 'Java', 'C++', 'SQL', 'Git', 'FastAPI', 'Express', 'n8n', 'Figma',
 ];
 
-function regexFallbackResumeParse(text: string) {
+function reconcileResumeLinks(
+  discoveredUrls: string[],
+  aiResumeUrl?: string,
+  aiGithubUrl?: string,
+  aiOtherLinks?: Array<{ url?: string; label?: string; description?: string }>
+): { resumeUrl: string; githubUrl: string; otherLinks: ParsedOtherLink[] } {
+  const pool: string[] = [];
+  const seen = new Set<string>();
+  const addUrl = (raw?: string) => {
+    const norm = normalizeCandidateUrl(raw || '');
+    if (!norm) return;
+    const key = comparableUrlKey(norm);
+    if (!seen.has(key)) {
+      seen.add(key);
+      pool.push(norm);
+    }
+  };
+
+  addUrl(aiResumeUrl);
+  addUrl(aiGithubUrl);
+  if (Array.isArray(aiOtherLinks)) {
+    for (const item of aiOtherLinks) addUrl(item?.url);
+  }
+  for (const u of discoveredUrls) addUrl(u);
+
+  const isGithub = (u: string) => /^https?:\/\/(?:www\.)?github\.com\//i.test(u);
+  const isGithubMainProfile = (u: string) => {
+    if (!isGithub(u)) return false;
+    try {
+      const parts = new URL(u).pathname.split('/').filter(Boolean);
+      return parts.length <= 1;
+    } catch {
+      return false;
+    }
+  };
+  const isLinkedin = (u: string) => /^https?:\/\/(?:[\w-]+\.)?linkedin\.com\//i.test(u);
+  const isDocResume = (u: string) => /drive\.google\.com|dropbox\.com|docs\.google\.com|\.pdf($|\?)/i.test(u);
+
+  const githubCandidates = pool.filter(isGithub);
+  const githubProfile = githubCandidates.find(isGithubMainProfile);
+  const aiCleanGithub = normalizeCandidateUrl(aiGithubUrl || '');
+  const githubUrl =
+    githubProfile ||
+    (aiCleanGithub && isGithub(aiCleanGithub) ? aiCleanGithub : '') ||
+    githubCandidates[0] ||
+    '';
+
+  const aiCleanResume = normalizeCandidateUrl(aiResumeUrl || '');
+  const resumeUrl =
+    pool.find(isLinkedin) ||
+    (aiCleanResume && !isGithub(aiCleanResume) ? aiCleanResume : '') ||
+    pool.find(isDocResume) ||
+    '';
+
+  const usedKeys = new Set([githubUrl, resumeUrl].filter(Boolean).map(comparableUrlKey));
+
+  const aiMetaByKey = new Map<string, { label: string; description: string }>();
+  if (Array.isArray(aiOtherLinks)) {
+    for (const item of aiOtherLinks) {
+      const norm = normalizeCandidateUrl(item?.url || '');
+      if (!norm) continue;
+      aiMetaByKey.set(comparableUrlKey(norm), {
+        label: String(item?.label || '').trim(),
+        description: String(item?.description || '').trim(),
+      });
+    }
+  }
+
+  const otherLinks: ParsedOtherLink[] = [];
+  for (const url of pool) {
+    const key = comparableUrlKey(url);
+    // Exclude main LinkedIn profile, main GitHub profile, and any URL already assigned above
+    if (usedKeys.has(key) || isLinkedin(url) || isGithubMainProfile(url)) continue;
+    const base = describeCandidateLink(url);
+    const aiMeta = aiMetaByKey.get(key);
+    otherLinks.push({
+      url,
+      label: aiMeta?.label || base.label,
+      description: aiMeta?.description || base.description,
+    });
+    if (otherLinks.length >= 10) break;
+  }
+
+  return { resumeUrl, githubUrl, otherLinks };
+}
+
+function regexFallbackResumeParse(text: string, extractedUrls: string[] = []) {
   const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   const phoneMatch = text.match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/);
-  const urlMatch = text.match(/https?:\/\/(?:www\.)?(?:linkedin\.com|github\.com|drive\.google\.com|[\w.-]+)[^\s),>]+/i);
+  const { resumeUrl, githubUrl, otherLinks } = reconcileResumeLinks(extractedUrls);
   const firstLines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -1089,7 +1621,9 @@ function regexFallbackResumeParse(text: string) {
     email: emailMatch?.[0] || '',
     phone: phoneMatch?.[0]?.trim() || '',
     location: '',
-    resumeUrl: urlMatch?.[0] || '',
+    resumeUrl,
+    githubUrl,
+    otherLinks,
     role: skills.some((s) => ['PyTorch', 'TensorFlow', 'LangChain'].includes(s))
       ? 'AI Systems Engineering Intern'
       : 'Full-Stack Engineering Intern',
@@ -1103,8 +1637,11 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
   const { fileBase64, fileName, mimeType, rawText } = req.body || {};
 
   let extractedText = '';
+  let extractedUrls: string[] = [];
   try {
-    extractedText = await extractResumeText({ fileBase64, fileName, mimeType, rawText });
+    const content = await extractResumeContent({ fileBase64, fileName, mimeType, rawText });
+    extractedText = content.text;
+    extractedUrls = content.extractedUrls;
   } catch (err) {
     return res.status(400).json({
       status: 'error',
@@ -1121,27 +1658,39 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
   }
 
   const snippet = trimmed.slice(0, 12000);
+  const linksHint = extractedUrls.length
+    ? `\n\nExtracted Hyperlinks / URLs from document:\n${extractedUrls.slice(0, 20).map((u) => `- ${u}`).join('\n')}`
+    : '';
+
   const live = await AiService.generateJson<{
     name?: string;
     email?: string;
     phone?: string;
     location?: string;
     resumeUrl?: string;
+    githubUrl?: string;
+    otherLinks?: Array<{ url?: string; label?: string; description?: string }>;
     role?: string;
     experienceYears?: string;
     skills?: string[];
     summary?: string;
   }>(
-    `Resume Text:\n"""\n${snippet}\n"""`,
-    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and return JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn, GitHub, or portfolio URL if present, else empty string), role (best-fit engineering or product role title inferred from resume), experienceYears (concise string like "Intern", "1-2 yrs", "3-5 yrs"), skills (array of up to 10 concise technical/domain skill strings), summary (1-2 sentence objective candidate highlight grounded strictly in the resume). Never invent facts not present in the resume.',
+    `Resume Text:\n"""\n${snippet}\n"""${linksHint}`,
+    'You are an industry ATS resume parser (like Greenhouse / Ashby). Extract structured fields strictly from the resume text and extracted URLs, returning JSON with keys: name (full name string), email (string), phone (string), location (city/country string), resumeUrl (LinkedIn profile or resume PDF/Drive URL ONLY — do NOT put GitHub or portfolio here), githubUrl (main GitHub profile URL https://github.com/<username> if present, else empty string), otherLinks (array of objects { url, label, description } ONLY for links OTHER than LinkedIn and main GitHub profile — e.g. LeetCode, Figma, personal portfolio websites, certification links, live project demos, or specific GitHub project repository links github.com/<owner>/<repo>, where label is 1-3 words and description clearly states which project/certification/profile it belongs to), role (best-fit role title), experienceYears (concise string like "Intern", "0-1 yr", "3-5 yrs"), skills (array of up to 10 concise technical/domain skills), summary (1-2 sentence candidate highlight grounded strictly in the resume). Never invent URLs or facts.',
     (d) => Boolean(d && (d.name || d.email || Array.isArray(d.skills)))
   );
 
-  const fallback = regexFallbackResumeParse(snippet);
+  const fallback = regexFallbackResumeParse(snippet, extractedUrls);
   if (live) {
     const parsedSkills = Array.isArray(live.data.skills)
       ? Array.from(new Set(live.data.skills.map((s) => String(s).trim()).filter(Boolean))).slice(0, 10)
       : fallback.skills;
+    const links = reconcileResumeLinks(
+      extractedUrls,
+      live.data.resumeUrl,
+      live.data.githubUrl,
+      live.data.otherLinks
+    );
 
     return res.json({
       status: 'success',
@@ -1150,7 +1699,9 @@ aiRouter.post('/talent/parse-resume', async (req, res) => {
       email: String(live.data.email || fallback.email || '').trim(),
       phone: String(live.data.phone || fallback.phone || '').trim(),
       location: String(live.data.location || '').trim(),
-      resumeUrl: String(live.data.resumeUrl || fallback.resumeUrl || '').trim(),
+      resumeUrl: links.resumeUrl,
+      githubUrl: links.githubUrl,
+      otherLinks: links.otherLinks,
       role: String(live.data.role || fallback.role || 'Full-Stack Engineering Intern').trim(),
       experienceYears: String(live.data.experienceYears || 'Entry / Intern').trim(),
       skills: parsedSkills,
