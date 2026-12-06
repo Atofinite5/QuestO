@@ -1768,7 +1768,8 @@ export async function joinOrLoginViaSlackOAuth(params: {
   }
 
   const cleanCompanyId = params.companyId.trim();
-  let ws = db.workspaces.find((w) => w.workspaceId === cleanCompanyId);
+  // Slack OAuth lowercases the id it carries (ws-51709a); workspace ids are uppercase (WS-51709A).
+  let ws = db.workspaces.find((w) => w.workspaceId.toLowerCase() === cleanCompanyId.toLowerCase());
   if (!ws && params.connectedByEmail) {
     const ownerLow = params.connectedByEmail.trim().toLowerCase();
     ws = db.workspaces.find((w) => w.ownerEmail.toLowerCase() === ownerLow);
