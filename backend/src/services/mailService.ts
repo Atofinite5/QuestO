@@ -363,9 +363,9 @@ export async function listHostingerInboxMessages(limit = 5): Promise<{
   return { address: mailbox.address, messages: msgs };
 }
 
-export async function getHostingerInboxMessageText(uid: string | number): Promise<{ uid: string; text: string }> {
+export async function getHostingerInboxMessageText(uid: string | number): Promise<{ uid: string; text: string; html?: string }> {
   const cleanUid = String(uid || '').trim();
-  if (!cleanUid || !/^[a-zA-Z0-9_-]+$/.test(cleanUid)) {
+  if (!cleanUid || cleanUid.includes('..') || !/^[a-zA-Z0-9_.:-]+$/.test(cleanUid)) {
     throw new Error('Invalid message id.');
   }
   const token = getMailToken();
@@ -380,11 +380,16 @@ export async function getHostingerInboxMessageText(uid: string | number): Promis
       signal: AbortSignal.timeout(8000),
     }
   );
-  const json = (await res.json().catch(() => ({}))) as { data?: { text?: string }; message?: string };
+  const json = (await res.json().catch(() => ({}))) as {
+    data?: { text?: string; html?: string; plain?: string };
+    message?: string;
+  };
   if (!res.ok) {
     throw new Error(json.message || `Could not load email body (HTTP ${res.status})`);
   }
-  return { uid: cleanUid, text: String(json.data?.text || '') };
+  const text = String(json.data?.text ?? json.data?.plain ?? '');
+  const html = typeof json.data?.html === 'string' && json.data.html.trim() ? json.data.html : undefined;
+  return { uid: cleanUid, text, ...(html ? { html } : {}) };
 }
 
 export async function sendHostingerEmail(params: {

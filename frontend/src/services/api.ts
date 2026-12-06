@@ -1712,13 +1712,16 @@ export class ApiService {
     };
   }
 
-  public static async getHrInboxMessageBody(uid: string): Promise<{ text: string }> {
-    const r = await this.requestJsonStrict<{ uid: string; text: string }>(
+  public static async getHrInboxMessageBody(uid: string): Promise<{ text: string; html?: string }> {
+    const r = await this.requestJsonStrict<{ uid: string; text: string; html?: string }>(
       `/api/hr-mail/inbox/${encodeURIComponent(uid)}`,
       { signal: AbortSignal.timeout(12000) }
     );
     if (!r.ok || !r.data) throw new Error(r.message || 'Could not load email body');
-    return { text: r.data.text || '' };
+    return {
+      text: r.data.text || '',
+      html: typeof r.data.html === 'string' && r.data.html.trim() ? r.data.html : undefined,
+    };
   }
 
   // ── Enterprise User Management & Auth (IAM / RBAC) ────────────────────────

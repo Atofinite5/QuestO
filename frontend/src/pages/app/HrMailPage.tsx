@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Database, Inbox, Loader2, Paperclip, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Undo2, X,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, ExternalLink, Inbox, Loader2, Paperclip, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Undo2, X,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
@@ -22,6 +22,87 @@ function readAsBase64(file: File): Promise<string> {
     r.readAsDataURL(file);
   });
 }
+
+function buildSafeEmailSrcDoc(rawHtml: string): string {
+  const cleaned = rawHtml
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, 'blocked:');
+
+  const headInject = `<base target="_blank" rel="noopener noreferrer" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #18181b;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  body { padding: 20px; }
+  img { max-width: 100%; height: auto; }
+  table { max-width: 100%; }
+  a { color: #4f46e5; }
+</style>`;
+
+  if (/<head[\s>]/i.test(cleaned)) {
+    return cleaned.replace(/<head([^>]*)>/i, `<head$1>${headInject}`);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" />${headInject}</head><body>${cleaned}</body></html>`;
+}
+
+function formatDisplayUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const shortPath = u.pathname && u.pathname !== '/' ? u.pathname : '';
+    const combined = `${u.hostname}${shortPath}`;
+    return combined.length > 48 ? `${combined.slice(0, 45)}…` : combined;
+  } catch {
+    return rawUrl.length > 52 ? `${rawUrl.slice(0, 49)}…` : rawUrl;
+  }
+}
+
+function FormattedEmailText({ text }: { text: string }) {
+  const lines = (text || '').split(/\r?\n/);
+  const tokenRe = /(https?:\/\/[^\s)<>\]"']+)/g;
+
+  return (
+    <div className="space-y-1.5 text-[13.5px] leading-6 text-zinc-700 dark:text-zinc-200 break-words">
+      {lines.map((line, lineIdx) => {
+        if (!line.trim()) {
+          return <div key={lineIdx} className="h-2.5" />;
+        }
+        const parts = line.split(tokenRe);
+        return (
+          <p key={lineIdx} className="min-w-0">
+            {parts.map((part, idx) => {
+              if (/^https?:\/\//i.test(part)) {
+                return (
+                  <a
+                    key={idx}
+                    href={part}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={part}
+                    className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline font-medium break-all"
+                  >
+                    <span>{formatDisplayUrl(part)}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0 inline" />
+                  </a>
+                );
+              }
+              return <React.Fragment key={idx}>{part}</React.Fragment>;
+            })}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+type CachedInboxBody = { text: string; html?: string; error?: string };
 
 /** Address field with chips and suggestions from the workspace directory. */
 function RecipientField({
@@ -181,11 +262,12 @@ export const HrMailPage: React.FC = () => {
   const [inboxUnread, setInboxUnread] = useState(0);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
-  const [inboxBodies, setInboxBodies] = useState<Record<string, string>>({});
+  const [inboxBodies, setInboxBodies] = useState<Record<string, CachedInboxBody>>({});
   const [loadingBodyUid, setLoadingBodyUid] = useState<string | null>(null);
   const [mailTab, setMailTab] = useState<'received' | 'sent'>('received');
   const [mailer, setMailer] = useState<{ configured: boolean; provider: string; sender: string } | undefined>();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [selectedMail, setSelectedMail] = useState<{ kind: 'received'; uid: string } | { kind: 'sent'; id: string } | null>(null);
+  const [viewerMode, setViewerMode] = useState<'html' | 'text'>('html');
   const fileInput = useRef<HTMLInputElement>(null);
 
   const refreshSent = async () => {
@@ -208,33 +290,52 @@ export const HrMailPage: React.FC = () => {
     }
   };
 
-  const toggleReceived = async (uid: string) => {
-    if (openId === `in:${uid}`) {
-      setOpenId(null);
-      return;
-    }
-    setOpenId(`in:${uid}`);
-    if (inboxBodies[uid] !== undefined) return;
+  const openReceivedMail = async (uid: string) => {
+    setSelectedMail({ kind: 'received', uid });
+    setViewerMode('html');
+    const cached = inboxBodies[uid];
+    if (cached && !cached.error) return;
     setLoadingBodyUid(uid);
     try {
-      const { text } = await ApiService.getHrInboxMessageBody(uid);
-      setInboxBodies((prev) => ({ ...prev, [uid]: text || '(Empty message)' }));
+      const { text, html } = await ApiService.getHrInboxMessageBody(uid);
+      setInboxBodies((prev) => ({
+        ...prev,
+        [uid]: { text: text || '(Empty message)', html },
+      }));
     } catch (err) {
       setInboxBodies((prev) => ({
         ...prev,
-        [uid]: err instanceof Error ? err.message : 'Could not load message body.',
+        [uid]: {
+          text: '',
+          error: err instanceof Error ? err.message : 'Could not load message body.',
+        },
       }));
     } finally {
       setLoadingBodyUid((curr) => (curr === uid ? null : curr));
     }
   };
 
+  const openSentMail = (id: string) => {
+    setSelectedMail({ kind: 'sent', id });
+    setViewerMode('text');
+  };
+
   const startReply = (m: HrReceivedMail) => {
     const addr = m.from.trim().toLowerCase();
     if (EMAIL_RE.test(addr)) setTo([addr]);
     setSubject(m.subject.toLowerCase().startsWith('re:') ? m.subject : `Re: ${m.subject}`);
+    setSelectedMail(null);
     setBanner({ tone: 'ok', text: `Replying to ${m.fromName || m.from}.` });
   };
+
+  useEffect(() => {
+    if (!selectedMail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedMail(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedMail]);
 
   useEffect(() => {
     void ApiService.getTeam().then(setDirectory);
@@ -442,13 +543,13 @@ export const HrMailPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800">
-          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
+        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-zinc-100 dark:border-zinc-800">
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => { setMailTab('received'); setOpenId(null); }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                onClick={() => { setMailTab('received'); setSelectedMail(null); }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
                   mailTab === 'received'
                     ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -465,8 +566,8 @@ export const HrMailPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => { setMailTab('sent'); setOpenId(null); }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                onClick={() => { setMailTab('sent'); setSelectedMail(null); }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
                   mailTab === 'sent'
                     ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -484,7 +585,7 @@ export const HrMailPage: React.FC = () => {
               onClick={() => { void refreshInbox(); void refreshSent(); }}
               disabled={inboxLoading}
               title={inboxAddress ? `Refresh ${inboxAddress}` : 'Refresh mail'}
-              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${inboxLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -492,108 +593,369 @@ export const HrMailPage: React.FC = () => {
 
           {mailTab === 'received' ? (
             inboxLoading && inbox.length === 0 ? (
-              <div className="px-4 py-6 flex items-center gap-2 text-[12px] text-zinc-500">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading inbox…
+              <div className="px-4 py-8 flex items-center justify-center gap-2 text-[12px] text-zinc-500">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading inbox…
               </div>
             ) : inboxError ? (
               <p className="px-4 py-6 text-[12px] text-rose-700 dark:text-rose-300">{inboxError}</p>
             ) : inbox.length === 0 ? (
-              <p className="px-4 py-6 text-[12px] text-zinc-500">
+              <p className="px-4 py-8 text-center text-[12px] text-zinc-500">
                 No received emails in {inboxAddress || 'the inbox'} yet.
               </p>
             ) : (
               <ul className="divide-y divide-zinc-100 dark:divide-zinc-800 max-h-[640px] overflow-y-auto">
                 {inbox.map((m) => {
-                  const key = `in:${m.uid}`;
-                  const isOpen = openId === key;
+                  const isActive = selectedMail?.kind === 'received' && selectedMail.uid === m.uid;
+                  const senderLabel = m.fromName || m.from || 'Unknown';
+                  const initial = senderLabel.trim().charAt(0).toUpperCase() || '?';
                   return (
                     <li key={m.uid}>
                       <button
                         type="button"
-                        onClick={() => void toggleReceived(m.uid)}
-                        className="w-full text-left px-4 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                        onClick={() => void openReceivedMail(m.uid)}
+                        className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-indigo-50/75 dark:bg-indigo-500/10'
+                            : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-[13px] truncate ${m.unseen ? 'font-semibold text-zinc-950 dark:text-white' : 'font-medium text-zinc-900 dark:text-zinc-100'}`}>
-                            {m.subject}
-                          </span>
-                          <span className="text-[11px] text-zinc-400 shrink-0">
-                            {m.date ? new Date(m.date).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
-                          </span>
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5 ${
+                          m.unseen
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
+                        }`}>
+                          {initial}
                         </div>
-                        <div className="flex items-center justify-between gap-2 mt-0.5">
-                          <span className="text-[11px] text-zinc-500 truncate">
-                            From {m.fromName ? `${m.fromName} <${m.from}>` : m.from}
-                            {m.attachmentsCount ? ` · ${m.attachmentsCount} file${m.attachmentsCount === 1 ? '' : 's'}` : ''}
-                          </span>
-                          <span className="text-zinc-400 shrink-0">
-                            {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          </span>
-                        </div>
-                      </button>
-                      {isOpen && (
-                        <div className="px-4 pb-3 text-[12px] text-zinc-700 dark:text-zinc-200 space-y-2">
-                          {loadingBodyUid === m.uid ? (
-                            <div className="flex items-center gap-1.5 text-zinc-500">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading message…
-                            </div>
-                          ) : (
-                            <p className="whitespace-pre-wrap leading-5 break-words">{inboxBodies[m.uid] || ''}</p>
-                          )}
-                          <div className="flex items-center justify-between pt-1">
-                            <span className="text-[11px] text-zinc-400 truncate">
-                              To {m.to.join(', ') || inboxAddress}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[13px] truncate ${m.unseen ? 'font-semibold text-zinc-950 dark:text-white' : 'font-medium text-zinc-900 dark:text-zinc-100'}`}>
+                              {m.subject}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => startReply(m)}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
-                            >
-                              <Reply className="w-3 h-3" /> Reply
-                            </button>
+                            <span className="text-[11px] text-zinc-400 shrink-0 tabular-nums">
+                              {m.date ? new Date(m.date).toLocaleString([], { month: 'short', day: 'numeric' }) : ''}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                            <span className="text-[11.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {m.fromName ? `${m.fromName} · ${m.from}` : m.from}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {m.attachmentsCount > 0 && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-500 font-medium">
+                                  <Paperclip className="w-2.5 h-2.5" /> {m.attachmentsCount}
+                                </span>
+                              )}
+                              {m.unseen && <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />}
+                            </div>
                           </div>
                         </div>
-                      )}
+                      </button>
                     </li>
                   );
                 })}
               </ul>
             )
           ) : sent.length === 0 ? (
-            <p className="px-4 py-6 text-[12px] text-zinc-500">Emails you send from here appear in this list.</p>
+            <p className="px-4 py-8 text-center text-[12px] text-zinc-500">Emails you send from here appear in this list.</p>
           ) : (
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800 max-h-[640px] overflow-y-auto">
-              {sent.map((m) => (
-                <li key={m.id}>
-                  <button type="button" onClick={() => setOpenId(openId === m.id ? null : m.id)} className="w-full text-left px-4 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.subject}</span>
-                      <span className="text-[11px] text-zinc-400 shrink-0">{new Date(m.sentAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <span className="text-[11px] text-zinc-500 truncate">To {m.to.join(', ')}{m.cc.length ? ` · Cc ${m.cc.length}` : ''}{m.attachments.length ? ` · ${m.attachments.length} file${m.attachments.length === 1 ? '' : 's'}` : ''}</span>
-                      {m.status === 'failed' ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-rose-700 dark:text-rose-300 shrink-0"><AlertTriangle className="w-3 h-3" />Failed</span>
-                      ) : (
-                        <span className="text-zinc-400 shrink-0">{openId === m.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}</span>
-                      )}
-                    </div>
-                  </button>
-                  {openId === m.id && (
-                    <div className="px-4 pb-3 text-[12px] text-zinc-700 dark:text-zinc-200 space-y-2">
-                      {m.error && <p className="text-rose-700 dark:text-rose-300">{m.error}</p>}
-                      <p className="whitespace-pre-wrap leading-5">{m.body}</p>
-                      {m.attachments.length > 0 && (
-                        <p className="text-[11px] text-zinc-500">Attachments: {m.attachments.map((a) => `${a.filename} (${kb(a.size)})`).join(', ')}</p>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
+              {sent.map((m) => {
+                const isActive = selectedMail?.kind === 'sent' && selectedMail.id === m.id;
+                const recipientLabel = m.to[0] || 'Recipient';
+                const initial = recipientLabel.trim().charAt(0).toUpperCase() || '?';
+                return (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      onClick={() => openSentMail(m.id)}
+                      className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-indigo-50/75 dark:bg-indigo-500/10'
+                          : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
+                      }`}
+                    >
+                      <div className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5">
+                        {initial}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.subject}</span>
+                          <span className="text-[11px] text-zinc-400 shrink-0 tabular-nums">
+                            {new Date(m.sentAt).toLocaleString([], { month: 'short', day: 'numeric' })}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <span className="text-[11.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                            To {m.to.join(', ')}{m.cc.length ? ` · Cc ${m.cc.length}` : ''}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {m.attachments.length > 0 && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-500 font-medium">
+                                <Paperclip className="w-2.5 h-2.5" /> {m.attachments.length}
+                              </span>
+                            )}
+                            {m.status === 'failed' && (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] text-rose-700 dark:text-rose-300 font-medium">
+                                <AlertTriangle className="w-3 h-3" /> Failed
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
       </div>
+
+      {/* Email Reader Modal */}
+      {selectedMail && (() => {
+        if (selectedMail.kind === 'received') {
+          const idx = inbox.findIndex((m) => m.uid === selectedMail.uid);
+          const mail = idx >= 0 ? inbox[idx] : undefined;
+          if (!mail) return null;
+          const prevMail = idx > 0 ? inbox[idx - 1] : undefined;
+          const nextMail = idx < inbox.length - 1 ? inbox[idx + 1] : undefined;
+          const cached = inboxBodies[mail.uid];
+          const isLoading = loadingBodyUid === mail.uid && !cached;
+          const hasHtml = Boolean(cached?.html);
+          const showHtml = hasHtml && viewerMode === 'html';
+
+          return (
+            <div
+              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+              onClick={() => setSelectedMail(null)}
+            >
+              <div
+                className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Modal Toolbar */}
+                <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-zinc-50/70 dark:bg-zinc-950/50">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!prevMail}
+                      onClick={() => prevMail && void openReceivedMail(prevMail.uid)}
+                      title="Newer email"
+                      className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!nextMail}
+                      onClick={() => nextMail && void openReceivedMail(nextMail.uid)}
+                      title="Previous email"
+                      className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <span className="text-[11px] text-zinc-400 ml-1 tabular-nums">
+                      {idx + 1} of {inbox.length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {hasHtml && (
+                      <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-700 p-0.5 bg-white dark:bg-zinc-900 text-[11px] font-medium">
+                        <button
+                          type="button"
+                          onClick={() => setViewerMode('html')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer ${viewerMode === 'html' ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-500'}`}
+                        >
+                          Rich View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewerMode('text')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer ${viewerMode === 'text' ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-500'}`}
+                        >
+                          Plain Text
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => startReply(mail)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold cursor-pointer"
+                    >
+                      <Reply className="w-3.5 h-3.5" /> Reply
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMail(null)}
+                      aria-label="Close email"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Email Header Metadata */}
+                <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 space-y-2">
+                  <h2 className="text-base font-semibold text-zinc-950 dark:text-white leading-snug">
+                    {mail.subject}
+                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-semibold text-xs shrink-0">
+                        {(mail.fromName || mail.from || '?').trim().charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                          {mail.fromName ? `${mail.fromName} ` : ''}
+                          <span className="font-normal text-zinc-500">&lt;{mail.from}&gt;</span>
+                        </p>
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          To: {mail.to.join(', ') || inboxAddress}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-400 shrink-0">
+                      {mail.attachmentsCount > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium">
+                          <Paperclip className="w-3 h-3" /> {mail.attachmentsCount} attachment{mail.attachmentsCount === 1 ? '' : 's'}
+                        </span>
+                      )}
+                      <span>
+                        {mail.date ? new Date(mail.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Email Body */}
+                <div className="flex-1 overflow-y-auto px-6 py-5 bg-white dark:bg-zinc-900">
+                  {isLoading ? (
+                    <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500">
+                      <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
+                      <span>Loading email content…</span>
+                    </div>
+                  ) : cached?.error ? (
+                    <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3">
+                      <span>{cached.error}</span>
+                      <button
+                        type="button"
+                        onClick={() => void openReceivedMail(mail.uid)}
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-500/30 font-semibold cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : showHtml && cached?.html ? (
+                    <iframe
+                      title={mail.subject}
+                      sandbox="allow-popups allow-popups-to-escape-sandbox"
+                      srcDoc={buildSafeEmailSrcDoc(cached.html)}
+                      className="w-full h-[58vh] min-h-[380px] rounded-xl border border-zinc-200/80 dark:border-zinc-700 bg-white"
+                    />
+                  ) : (
+                    <FormattedEmailText text={cached?.text || '(Empty message)'} />
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        const idx = sent.findIndex((m) => m.id === selectedMail.id);
+        const mail = idx >= 0 ? sent[idx] : undefined;
+        if (!mail) return null;
+        const prevSent = idx > 0 ? sent[idx - 1] : undefined;
+        const nextSent = idx < sent.length - 1 ? sent[idx + 1] : undefined;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => setSelectedMail(null)}
+          >
+            <div
+              className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-zinc-50/70 dark:bg-zinc-950/50">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!prevSent}
+                    onClick={() => prevSent && openSentMail(prevSent.id)}
+                    title="Newer sent email"
+                    className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nextSent}
+                    onClick={() => nextSent && openSentMail(nextSent.id)}
+                    title="Previous sent email"
+                    className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <span className="text-[11px] text-zinc-400 ml-1 tabular-nums">
+                    {idx + 1} of {sent.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMail(null)}
+                  aria-label="Close email"
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-zinc-950 dark:text-white leading-snug">
+                    {mail.subject}
+                  </h2>
+                  {mail.status === 'failed' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[11px] font-medium shrink-0">
+                      <AlertTriangle className="w-3 h-3" /> Failed
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+                  <div className="space-y-0.5">
+                    <p>To: <span className="text-zinc-800 dark:text-zinc-200">{mail.to.join(', ')}</span></p>
+                    {mail.cc.length > 0 && <p>Cc: {mail.cc.join(', ')}</p>}
+                    {mail.bcc.length > 0 && <p>Bcc: {mail.bcc.join(', ')}</p>}
+                  </div>
+                  <span className="text-[11px] text-zinc-400">
+                    {new Date(mail.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                  </span>
+                </div>
+                {mail.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {mail.attachments.map((a) => (
+                      <span key={a.filename} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300">
+                        <Paperclip className="w-3 h-3" /> {a.filename} ({kb(a.size)})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-6 py-5 bg-white dark:bg-zinc-900 space-y-3">
+                {mail.error && (
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                    {mail.error}
+                  </div>
+                )}
+                <FormattedEmailText text={mail.body} />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
