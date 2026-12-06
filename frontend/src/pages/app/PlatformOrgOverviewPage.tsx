@@ -121,7 +121,7 @@ export const PlatformOrgOverviewPage: React.FC = () => {
 
   const handleImpersonate = (member: OrgMemberRow) => {
     if (!org || org.status === 'SUSPENDED') return;
-    setImpersonateVisitAll(true);
+    setImpersonateVisitAll(false);
     enterTenantOrg(org);
     impersonateMember(
       {

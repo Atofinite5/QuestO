@@ -281,16 +281,17 @@ async function resolveMemberPermissions(ws: WorkspaceRecord, member: WorkspaceMe
 }> {
   const emailLow = member.email.toLowerCase();
   const isCreator = ws.ownerEmail.toLowerCase() === emailLow;
-  const iam = await DataService.getWorkspaceUserByEmail(emailLow);
+  const iam = await DataService.getWorkspaceUserByEmail(emailLow, ws.workspaceId);
+  const effectiveIam = iam && (!iam.orgId || iam.orgId.toLowerCase() === ws.workspaceId.toLowerCase()) ? iam : undefined;
   const perms = computeEffectivePermissions(
-    iam?.role || member.role,
-    iam?.permissionGrants || [],
-    iam?.permissionRevokes || [],
-    isCreator || Boolean(iam?.isCreator)
+    effectiveIam?.role || member.role,
+    effectiveIam?.permissionGrants || [],
+    effectiveIam?.permissionRevokes || [],
+    isCreator || Boolean(effectiveIam?.isCreator)
   );
   return {
     permissions: perms,
-    mustChangePassword: Boolean(iam?.mustChangePassword),
+    mustChangePassword: Boolean(effectiveIam?.mustChangePassword),
     isCreator,
   };
 }
@@ -321,7 +322,7 @@ export async function resolveWorkspaceActor(orgId: string | undefined, email: st
   const emailLow = String(email || '').trim().toLowerCase();
   if (!emailLow) return null;
   const cleanOrg = normalizeOrgId(orgId) || '';
-  const iam = await DataService.getWorkspaceUserByEmail(emailLow);
+  const iam = await DataService.getWorkspaceUserByEmail(emailLow, cleanOrg || undefined);
   if (iam?.role === 'SUPER_ADMIN') {
     return {
       email: emailLow,
@@ -683,7 +684,7 @@ export async function backfillTeamDirectory(): Promise<{ stamped: number; create
         member.role = ws.ownerRole;
         member.department = departmentForRole(ws.ownerRole);
         saveDb();
-        const iam = await DataService.getWorkspaceUserByEmail(emailLow);
+        const iam = await DataService.getWorkspaceUserByEmail(emailLow, ws.workspaceId);
         if (iam && normalizeOrgId(iam.orgId) === ws.workspaceId && iam.role !== ws.ownerRole) {
           await DataService.upsertWorkspaceUser({ ...iam, role: ws.ownerRole, isCreator: true });
         }
@@ -1263,17 +1264,18 @@ export async function ensureWorkspaceInviteForIamUser(params: {
 
   if (!ws && orgId) {
     const orgs = await DataService.getOrgs();
-    const org = orgs.find((o) => o.id === orgId);
+    const org = orgs.find((o) => o.id.toLowerCase() === orgId.toLowerCase());
     const nowIso = new Date().toISOString();
+    const ownerEmail = (org?.rootAdminEmail || params.actorEmail).trim().toLowerCase();
     ws = {
       workspaceId: orgId,
       name: org?.name || 'QuestO Workspace',
       slug: org?.slug || makeSlug(org?.name || 'questo'),
-      domain: deriveDomainFromEmail(params.actorEmail, 'questo'),
+      domain: deriveDomainFromEmail(ownerEmail, 'questo'),
       inviteCode: makeInviteCode(),
-      ownerEmail: params.actorEmail.trim().toLowerCase(),
-      ownerName: params.actorEmail.split('@')[0],
-      ownerRole: 'CTO',
+      ownerEmail,
+      ownerName: ownerEmail.split('@')[0],
+      ownerRole: org?.rootAdminEmail ? 'CEO' : 'CTO',
       createdAt: org?.createdAt || nowIso,
       members: [],
       invites: [],
@@ -1396,7 +1398,8 @@ export async function inviteToWorkspace(params: {
     acc.workspaceIds.push(ws.workspaceId);
   }
 
-  if (!ws.members.some((m) => m.email.toLowerCase() === targetEmail)) {
+  const existingMemberIdx = ws.members.findIndex((m) => m.email.toLowerCase() === targetEmail);
+  if (existingMemberIdx < 0) {
     ws.members.push({
       email: targetEmail,
       name: targetName,
@@ -1405,6 +1408,13 @@ export async function inviteToWorkspace(params: {
       joinedAt: new Date().toISOString().slice(0, 10),
       invitedBy: actor.email,
     });
+  } else {
+    ws.members[existingMemberIdx] = {
+      ...ws.members[existingMemberIdx],
+      name: targetName,
+      role: requestedRole,
+      department: departmentForRole(requestedRole),
+    };
   }
 
   const invite: WorkspaceInviteEntry = {

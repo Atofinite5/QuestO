@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   ShieldCheck, UserPlus, Search, X, Check, Copy, KeyRound, Mail,
   RefreshCw, PauseCircle, PlayCircle, Trash2, SlidersHorizontal,
@@ -73,6 +74,7 @@ function computeOverridesFromEffective(
 
 export const UserManagementPage: React.FC = () => {
   const { user, baseUser } = useAuth();
+  const location = useLocation();
   const isRootAdmin = baseUser?.role === 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN';
 
   const [activeTab, setActiveTab] = useState<'users' | 'matrix' | 'audit'>(() => {
@@ -82,6 +84,13 @@ export const UserManagementPage: React.FC = () => {
     }
     return 'users';
   });
+
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get('tab');
+    if (t === 'audit' || t === 'matrix' || t === 'users') {
+      setActiveTab(t);
+    }
+  }, [location.search]);
   const [users, setUsers] = useState<WorkspaceUserItem[]>([]);
   const [auditEvents, setAuditEvents] = useState<PlatformAuditEvent[]>([]);
   const [auditQuery, setAuditQuery] = useState('');
@@ -112,6 +121,7 @@ export const UserManagementPage: React.FC = () => {
   const [customizeInvitePerms, setCustomizeInvitePerms] = useState(false);
   const [inviteNote, setInviteNote] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [inviteError, setInviteError] = useState('');
 
   // Edit Permissions Slide-Over Drawer
   const [editingUser, setEditingUser] = useState<WorkspaceUserItem | null>(null);
@@ -120,6 +130,7 @@ export const UserManagementPage: React.FC = () => {
   const [editDept, setEditDept] = useState('');
   const [editPerms, setEditPerms] = useState<Set<PermissionKey>>(new Set());
   const [savingPerms, setSavingPerms] = useState(false);
+  const [permError, setPermError] = useState('');
 
   // Confirm Remove Modal
   const [removingUser, setRemovingUser] = useState<WorkspaceUserItem | null>(null);
@@ -236,6 +247,7 @@ export const UserManagementPage: React.FC = () => {
     if (!inviteName.trim() || !inviteEmail.trim() || inviting) return;
     setInviting(true);
     setBanner(null);
+    setInviteError('');
 
     try {
       const overrides = computeOverridesFromEffective(inviteRole, invitePerms);
@@ -250,7 +262,9 @@ export const UserManagementPage: React.FC = () => {
       });
 
       if (!res.ok) {
-        setBanner({ ok: false, text: res.message || 'Could not provision user.' });
+        const msg = res.message || 'Could not provision user.';
+        setInviteError(msg);
+        setBanner({ ok: false, text: msg });
         return;
       }
 
@@ -276,6 +290,7 @@ export const UserManagementPage: React.FC = () => {
   };
 
   const openPermissionDrawer = (target: WorkspaceUserItem) => {
+    setPermError('');
     setEditingUser(target);
     setEditRole(target.role);
     setEditPosition(target.position || target.role.replace('_', ' '));
@@ -292,6 +307,7 @@ export const UserManagementPage: React.FC = () => {
     if (!editingUser || savingPerms) return;
     setSavingPerms(true);
     setBanner(null);
+    setPermError('');
     try {
       const { permissionGrants, permissionRevokes } = computeOverridesFromEffective(editRole, editPerms);
       const res = await ApiService.updateWorkspaceUserPermissions(editingUser.email, {
@@ -302,7 +318,9 @@ export const UserManagementPage: React.FC = () => {
         permissionRevokes,
       });
       if (!res.ok) {
-        setBanner({ ok: false, text: res.message || 'Could not update access policy.' });
+        const msg = res.message || 'Could not update access policy.';
+        setPermError(msg);
+        setBanner({ ok: false, text: msg });
         return;
       }
       setBanner({
@@ -733,7 +751,11 @@ export const UserManagementPage: React.FC = () => {
                               setInviteName('');
                               setInviteEmail('');
                               setInvitePosition('');
+                              setInviteDept('Engineering');
+                              setInviteRole('ENGINEER');
+                              setInvitePerms(new Set(DEFAULT_ROLE_PERMISSIONS.ENGINEER));
                               setInviteNote('');
+                              setInviteError('');
                               setCustomizeInvitePerms(false);
                               setShowInviteModal(true);
                             }}
@@ -860,10 +882,14 @@ export const UserManagementPage: React.FC = () => {
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={isBusy}
+                                  disabled={isBusy || (Boolean(item.isCreator) && !user?.isCreator && !isRootAdmin)}
                                   onClick={() => openPermissionDrawer(item)}
-                                  title="Edit role & permissions"
-                                  className="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                  title={
+                                    item.isCreator && !user?.isCreator && !isRootAdmin
+                                      ? 'Only the Workspace Creator can modify Creator access policy'
+                                      : 'Edit role & permissions'
+                                  }
+                                  className="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   Permissions
                                 </button>
@@ -1413,6 +1439,13 @@ export const UserManagementPage: React.FC = () => {
                 </span>
               </div>
 
+              {inviteError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{inviteError}</span>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -1587,6 +1620,13 @@ export const UserManagementPage: React.FC = () => {
                 })}
               </div>
             </div>
+
+            {permError && (
+              <div className="mx-6 mt-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{permError}</span>
+              </div>
+            )}
 
             <div className="px-6 py-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-2 bg-zinc-50/60 dark:bg-zinc-950/60">
               <span className="text-[11px] text-zinc-400 tabular-nums">

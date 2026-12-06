@@ -579,9 +579,12 @@ githubApiRouter.get('/verifications', (req: Request, res: Response) => {
         return !task?.orgId || task.orgId.toLowerCase() === orgId.toLowerCase();
       })
     : entries;
+  const verificationsMap = Object.fromEntries(
+    filtered.map((v) => [`${v.targetType}:${v.targetId}`, v])
+  );
   res.json({
     status: 'success',
-    verifications: store.workVerifications,
+    verifications: verificationsMap,
     list: filtered,
   });
 });

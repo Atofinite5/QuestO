@@ -855,11 +855,7 @@ app.patch('/api/meetings/:id', async (req, res) => {
 
   const scopedWsId = req.body?.workspaceId ? String(req.body.workspaceId) : orgId;
   const directory = await getWorkspaceDirectory(scopedWsId);
-  let actor = directory.find((u) => u.email.toLowerCase() === actorEmail);
-  if (!actor && scopedWsId) {
-    const globalDir = await getWorkspaceDirectory(undefined);
-    actor = globalDir.find((u) => u.email.toLowerCase() === actorEmail);
-  }
+  const actor = directory.find((u) => u.email.toLowerCase() === actorEmail);
   if (!actor) {
     console.warn(`[meetings] PATCH 401: unknown actor ${actorEmail}`);
     return res.status(401).json({ status: 'error', message: 'Actor account is not authenticated in this QuestO workspace.' });
@@ -1562,7 +1558,14 @@ const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) =
   });
   if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
 };
-app.get('/api/orgs', async (_req, res) => {
+app.get('/api/orgs', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers);
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can list all tenant organizations.',
+    });
+  }
   const [orgs, team, workspaceUsers] = await Promise.all([
     DataService.getOrgs(),
     DataService.getTeam(),
@@ -1999,6 +2002,13 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
 });
 
 app.post('/api/orgs', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers);
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can provision new tenant organizations.',
+    });
+  }
   const { name, plan, region, rootAdminEmail } = req.body || {};
   const trimmedName = String(name || '').trim();
   if (!trimmedName) {
@@ -2070,6 +2080,13 @@ app.post('/api/orgs', async (req, res) => {
 });
 
 app.patch('/api/orgs/:id', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers, req.params.id);
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can modify tenant plan or suspension status.',
+    });
+  }
   const { id } = req.params;
   const { plan, status, memberCount } = req.body || {};
   const allowedPlans = ['Enterprise 2.0', 'Growth Scale', 'Starter'];
@@ -2168,7 +2185,14 @@ app.get('/api/security/events', async (_req, res) => {
   res.json({ status: 'success', events });
 });
 
-app.get('/api/platform/audit', async (_req, res) => {
+app.get('/api/platform/audit', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers);
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can access the cross-tenant platform audit log.',
+    });
+  }
   const [orgs, eods, leaves, applicants, tasks, securityEvents] = await Promise.all([
     DataService.getOrgs(),
     DataService.getEods(),

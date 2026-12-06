@@ -666,7 +666,7 @@ export const WorkVerificationService = {
       m[1] && m[2] ? `${m[1]}#${m[2]}` : `#${m[3]}`
     );
 
-    const allTasks = await DataService.getTasks();
+    const allTasks = await DataService.getTasks(standup.orgId);
     const firstName = standup.internName.toLowerCase().split(/\s+/)[0] || '';
     const emailPrefix = standup.internEmail.toLowerCase().split('@')[0] || '';
     const devGh = resolveDeveloperGitHub(standup.internEmail, undefined, standup.orgId);

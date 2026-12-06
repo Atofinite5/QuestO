@@ -175,6 +175,7 @@ export const AppSettingsPage: React.FC = () => {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connectBusy, setConnectBusy] = useState(false);
   const [showSmtpFallback, setShowSmtpFallback] = useState(false);
+  const [showGithubFallback, setShowGithubFallback] = useState(false);
   const [googleAuthReady, setGoogleAuthReady] = useState(false);
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('587');
@@ -263,6 +264,7 @@ export const AppSettingsPage: React.FC = () => {
     setTargetInput(c.target || PROVIDER_META[c.id].targetPlaceholder);
     setConnectError(null);
     setShowSmtpFallback(false);
+    setShowGithubFallback(false);
     const [existingHost, existingPort] = (c.id === 'mail' && c.target ? c.target : '').split(':');
     setSmtpHost(existingHost && existingHost.includes('.') ? existingHost : '');
     setSmtpPort(existingPort && /^\d+$/.test(existingPort) ? existingPort : '587');
@@ -963,6 +965,50 @@ export const AppSettingsPage: React.FC = () => {
                   <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] text-center leading-relaxed">
                     Opens GitHub OAuth and automatically pulls your repositories, pull requests, and commit activity.
                   </p>
+                  <div className="pt-1 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowGithubFallback((v) => !v)}
+                      className="text-[11px] font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      {showGithubFallback ? 'Hide repository / PAT config' : 'Or set default repo (owner/repo) or Personal Access Token'}
+                    </button>
+                  </div>
+                  {showGithubFallback && (
+                    <form onSubmit={handleVerifyAndConnect} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                          {meta.targetLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={targetInput}
+                          onChange={(e) => setTargetInput(e.target.value)}
+                          placeholder={meta.targetPlaceholder}
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                          {meta.tokenLabel} (optional if changing repo)
+                        </label>
+                        <input
+                          type="password"
+                          value={tokenInput}
+                          onChange={(e) => setTokenInput(e.target.value)}
+                          placeholder={meta.tokenPlaceholder}
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={connectBusy}
+                        className="w-full py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {connectBusy ? 'Saving...' : 'Save Repository / Connect GitHub'}
+                      </button>
+                    </form>
+                  )}
                 </div>
               ) : modalConnector.id === 'slack' ? (
                 <div className="space-y-3">
