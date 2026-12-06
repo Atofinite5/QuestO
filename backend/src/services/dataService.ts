@@ -986,7 +986,11 @@ export class DataService {
     const cleanOrg = normalizeOrgId(orgId);
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!cleanOrg || !cleanEmail) return false;
-    return (store.removedOrgMembers[cleanOrg] || []).includes(cleanEmail);
+    if ((store.removedOrgMembers[cleanOrg] || []).includes(cleanEmail)) return true;
+    const targetLow = cleanOrg.toLowerCase();
+    return Object.entries(store.removedOrgMembers).some(
+      ([k, list]) => k.toLowerCase() === targetLow && (list || []).includes(cleanEmail)
+    );
   }
 
   public static markMemberRemovedFromOrg(orgId: string | undefined, email: string): void {
@@ -1189,14 +1193,14 @@ export class DataService {
       const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).limit(10);
       if (!error && Array.isArray(data) && data.length > 0) {
         const mapped = data.map(mapWorkspaceUserFromDb);
-        const hit = cleanOrg ? mapped.find((u) => (u.orgId || '') === cleanOrg) : mapped[0];
+        const hit = cleanOrg ? mapped.find((u) => (u.orgId || '').toLowerCase() === cleanOrg.toLowerCase()) : mapped[0];
         if (hit) return hit;
         if (!cleanOrg && mapped[0]) return mapped[0];
       }
     }
     const localMatches = store.workspaceUsers.filter((u) => u.email.toLowerCase() === cleanEmail);
     const localHit = cleanOrg
-      ? localMatches.find((u) => (u.orgId || '') === cleanOrg) || localMatches.find((u) => !u.orgId)
+      ? localMatches.find((u) => (u.orgId || '').toLowerCase() === cleanOrg.toLowerCase()) || localMatches.find((u) => !u.orgId)
       : localMatches[0];
     if (localHit) return localHit;
     if (sb) {

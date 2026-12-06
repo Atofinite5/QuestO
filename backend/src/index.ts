@@ -1573,27 +1573,49 @@ app.get('/api/orgs', async (_req, res) => {
       ),
     ]),
   ]);
+
+  // Include canonical per-org workspace roster (db.workspaces) because shared global Postgres
+  // tables (team_members) store at most one row per email across all organizations.
+  const directoryResults = await Promise.all(
+    orgs.map(async (org) => ({
+      orgIdLow: org.id.toLowerCase(),
+      orgId: org.id,
+      roster: await getWorkspaceTeamDirectory(org.id).catch(() => []),
+    }))
+  );
+
   const emailsByOrg = new Map<string, Set<string>>();
+  const addMember = (orgIdRaw: string, emailRaw: string) => {
+    const cleanOrig = String(orgIdRaw || '').trim();
+    const keyLow = cleanOrig.toLowerCase();
+    const email = String(emailRaw || '').trim().toLowerCase();
+    if (!keyLow || !email || DataService.isMemberRemovedFromOrg(cleanOrig, email)) return;
+    if (!emailsByOrg.has(keyLow)) emailsByOrg.set(keyLow, new Set());
+    emailsByOrg.get(keyLow)!.add(email);
+  };
+
+  for (const entry of directoryResults) {
+    for (const m of entry.roster) {
+      addMember(entry.orgId, m.email);
+    }
+  }
   for (const m of team) {
-    const key = String(m.orgId || '').trim();
-    const email = String(m.email || '').trim().toLowerCase();
-    if (!key || !email || DataService.isMemberRemovedFromOrg(key, email)) continue;
-    if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
-    emailsByOrg.get(key)!.add(email);
+    addMember(m.orgId || '', m.email);
   }
   for (const u of workspaceUsers) {
-    const key = String(u.orgId || '').trim();
-    const email = String(u.email || '').trim().toLowerCase();
-    if (!key || !email || DataService.isMemberRemovedFromOrg(key, email)) continue;
-    if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
-    emailsByOrg.get(key)!.add(email);
+    addMember(u.orgId || '', u.email);
   }
+
   const enriched = orgs.map((org) => {
-    const liveCount = emailsByOrg.get(org.id)?.size || 0;
+    const liveCount = emailsByOrg.get(org.id.toLowerCase())?.size || 0;
+    const nextCount = liveCount > 0 ? liveCount : Math.max(org.memberCount || 1, liveCount);
+    if (liveCount > 0 && liveCount !== Number(org.memberCount || 0)) {
+      void DataService.updateOrg(org.id, { memberCount: liveCount });
+    }
     return {
       ...org,
       parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
-      memberCount: liveCount > 0 ? liveCount : Math.max(org.memberCount || 1, liveCount),
+      memberCount: nextCount,
     };
   });
   res.json({
@@ -1625,7 +1647,7 @@ app.get('/api/orgs/:id/members', async (req, res) => {
     DataService.getWorkspaceUsers(orgId),
     DataService.getOrgs(),
   ]);
-  const org = orgs.find((o) => o.id === orgId);
+  const org = orgs.find((o) => o.id.toLowerCase() === orgId.toLowerCase());
   const byEmail = new Map<
     string,
     {
