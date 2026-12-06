@@ -242,6 +242,20 @@ export interface SlackWorkspaceAuthRecord {
   connectedAt: string;
 }
 
+export interface WorkspaceSheetsAuthRecord {
+  orgId: string;
+  account: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  spreadsheetTitle: string;
+  connectedAt: string;
+  lastSyncAt: string;
+  rowsSynced: number;
+}
+
 export interface WorkVerificationRecord {
   key: string;
   targetType: 'task' | 'standup';
@@ -399,6 +413,7 @@ export const store = {
   workVerifications: {} as Record<string, WorkVerificationRecord>,
   developerGithubAuth: {} as Record<string, DeveloperGithubAuthRecord>,
   workspaceSlackAuth: {} as Record<string, SlackWorkspaceAuthRecord>,
+  workspaceSheetsAuth: {} as Record<string, WorkspaceSheetsAuthRecord>,
   integrationSecrets: {} as Partial<
     Record<
       IntegrationProviderId,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { env } from '../config/env.js';
+import { n8nOrgContext } from './slackService.js';
 import {
   store,
   PermissionKey,
@@ -196,6 +197,16 @@ function loadRuntimeStore(): void {
   }
 }
 
+let workspaceMutationHook: ((orgId: string | undefined, label: string) => void) | null = null;
+export function registerWorkspaceMutationHook(fn: (orgId: string | undefined, label: string) => void): void {
+  workspaceMutationHook = fn;
+}
+
+function notifyWorkspaceMutation(orgId: string | undefined, label: string): void {
+  if (!workspaceMutationHook || label === 'security_audit_logs' || label === 'insert-security-event') return;
+  workspaceMutationHook(orgId || n8nOrgContext.getStore()?.orgId, label);
+}
+
 function saveRuntimeStore(): void {
   try {
     fs.writeFileSync(
@@ -215,6 +226,7 @@ function saveRuntimeStore(): void {
   } catch {
     /* ignore read-only environments */
   }
+  notifyWorkspaceMutation(undefined, 'runtime_store');
 }
 
 loadRuntimeStore();
@@ -259,6 +271,7 @@ export function resolveRequestOrgId(req: {
 const recordOrgCache = new Map<string, string>();
 function rememberRecordOrg(table: string, pk: string, orgId?: string): void {
   const clean = normalizeOrgId(orgId);
+  notifyWorkspaceMutation(clean, table);
   if (!clean || !pk) return;
   const key = `${table}:${pk.toLowerCase()}`;
   if (recordOrgCache.size >= 2000 && !recordOrgCache.has(key)) {
@@ -654,6 +667,7 @@ async function execDbWrite(label: string, op: PromiseLike<{ error: { message: st
     console.warn(`[supabase:${label}] write warning:`, error.message);
     return false;
   }
+  notifyWorkspaceMutation(undefined, label);
   return true;
 }
 
