@@ -9,6 +9,7 @@ import { SecurityWatcher } from './components/SecurityWatcher';
 // Public & layout routes (lazy-loaded for fast initial bundle)
 const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
 const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const LegalPage = lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })));
 const DashboardLayout = lazy(() => import('./layouts/DashboardLayout').then((m) => ({ default: m.DashboardLayout })));
 
 // Internal app pages
@@ -104,6 +105,8 @@ export const RootRouter: React.FC = () => {
       {/* Public Pages */}
       <Route path="/" element={<App />} />
       <Route path="/login" element={<RedirectIfAuthed><LoginPage /></RedirectIfAuthed>} />
+      <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+      <Route path="/terms" element={<LegalPage kind="terms" />} />
 
       {/* Protected Internal Dashboard */}
       <Route

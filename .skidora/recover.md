@@ -3,8 +3,7 @@
 - [2026-11-20] Made DashboardHome KPI metrics dynamic via ApiService (active tasks, team XP pool, standup rate, blockers).
 - [2026-11-20] Connected RoadmapsPage "Accept & Provision" to ApiService.saveTasksBatch for atomic quest generation.
 - [2026-11-20] Implemented Gamification Loop (XP, level, Team Leaderboard) and fixed duplicate submitApplication in api.ts.
-- [2026-11-20] Implemented Role-Based Views: tailored Dashboard and Leaves workflows for Intern vs CTO/Execs.
-- [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
+- [2026-11-20] Implemented Role-Based Views (Intern vs CTO/Execs) and native Google Sheets visual charts in GAS AnalyticsService.
 - [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
 - [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)
 - [2026-11-28] Added HMAC-SHA256 GitHub webhook engine (`POST /api/webhooks/github`), PR->Task/XP auto-sync, `/api/github/metrics`, `/api/github/standup-autofill`, and Supabase telemetry migration.
@@ -37,3 +36,4 @@
 - [2026-12-06] Locked down integration mutation routes (`POST /api/integrations/:id/connect`, `/:id/oauth/config`, `/:id/pull`, `/slack/channel`) to Hierarchy admins with `manage_settings`/`manage_users` (`401`/`403`/`200` verified) + sent Bearer headers in `frontend/src/services/api.ts`; pushed `feat/pulse-mail-integrations-auth` -> `develop` -> `main` (Vercel auto-deploy). Oracle VM `130.210.99.164` deployed & verified live.
 - [2026-12-06] Added Received Mail inbox (`GET /api/hr-mail/inbox`, `GET /api/hr-mail/inbox/:uid` via Hostinger Mail Contents API) + Received/Sent tabs with counts, lazy body viewer, refresh, and Reply in `HrMailPage.tsx`; `401`/`200` verified.
 - [2026-12-06] Built 1-click Google Sheets auto-create & live 7-tab sync (`googleSheetsService.ts`, non-sensitive `drive.file` scope, `DataService` live mutation hook, `POST /api/integrations/sheets/webhook`, `Open Live Sheet` UI link) + deployed & activated rotated n8n Master Orchestrator (`WtdCAE1S4Uj6rw2j`) & Hourly Sheets Sync (`0xK1e3xTjSMtvibe`) on `quest01.app.n8n.cloud`.
+- [2026-12-06] Added public `/privacy` and `/terms` pages (`privacy.html`, `terms.html`, `LegalPage.tsx`, `Footer.tsx`, `vercel.json`) for Google OAuth Branding & `Publish App` verification.
