@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { callGasGateway } from '../services/gasGateway.js';
-import { handleGoogleAuthCallback, joinOrLoginViaSlackOAuth } from '../services/workspaceService.js';
+import { handleGoogleAuthCallback, isWorkspaceCreator, joinOrLoginViaSlackOAuth } from '../services/workspaceService.js';
+import { computeEffectivePermissions, verifyAuthToken } from '../services/userAuthService.js';
 import {
   clearCachedMailbox,
   getSmtpConfig,
@@ -30,9 +31,64 @@ import {
   IntegrationSignalRecord,
   PullRequestRecord,
   store,
+  TaskRecord,
 } from '../store/memoryStore.js';
+import { ActivityLedger, resolveSlackOrg } from '../services/activityLedger.js';
+import { isInternalIntegration, n8nOrgContext, SlackService } from '../services/slackService.js';
+import { DataService } from '../services/dataService.js';
 
 export const integrationsRouter = Router();
+
+const INTEGRATION_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']);
+
+async function requireIntegrationAdmin(req: Request, res: Response): Promise<boolean> {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearer) {
+    res.status(401).json({ status: 'error', message: 'Authentication token is required.' });
+    return false;
+  }
+  const payload = verifyAuthToken(bearer);
+  if (!payload) {
+    res.status(401).json({ status: 'error', message: 'Invalid or expired session token.' });
+    return false;
+  }
+  const dbUser = await DataService.getWorkspaceUserByEmail(payload.email);
+  if (dbUser) {
+    if (dbUser.status === 'Suspended') {
+      res.status(403).json({ status: 'error', message: 'Your account is suspended.' });
+      return false;
+    }
+    const creator = Boolean(dbUser.isCreator) || isWorkspaceCreator(dbUser.orgId, dbUser.email);
+    const perms = computeEffectivePermissions(dbUser.role, dbUser.permissionGrants, dbUser.permissionRevokes, creator);
+    const isHierarchy = INTEGRATION_ADMIN_ROLES.has(dbUser.role) || creator;
+    const canManage =
+      isHierarchy &&
+      (dbUser.role === 'SUPER_ADMIN' || creator || perms.includes('manage_settings') || perms.includes('manage_users'));
+    if (!canManage) {
+      res.status(403).json({
+        status: 'error',
+        message: 'Only Hierarchy admins with Settings permission can modify integrations.',
+      });
+      return false;
+    }
+    return true;
+  }
+  const creator = isWorkspaceCreator(payload.orgId, payload.email);
+  const perms = computeEffectivePermissions(payload.role, undefined, undefined, creator);
+  const isHierarchy = INTEGRATION_ADMIN_ROLES.has(payload.role) || creator;
+  const canManage =
+    isHierarchy &&
+    (payload.role === 'SUPER_ADMIN' || creator || perms.includes('manage_settings') || perms.includes('manage_users'));
+  if (!canManage) {
+    res.status(403).json({
+      status: 'error',
+      message: 'Only Hierarchy admins with Settings permission can modify integrations.',
+    });
+    return false;
+  }
+  return true;
+}
 
 const TASK_ID_REGEX = /\b(QST-(?:[A-Z]+-)?\d+)\b/i;
 const PERSIST_PATH = path.resolve(
@@ -138,7 +194,6 @@ function getEffectiveToken(id: IntegrationProviderId): string {
   if (id === 'slack') return env.slackBotToken || '';
   if (id === 'mail') return isSmtpConfigured() ? 'smtp-configured' : env.hostingerMailToken || '';
   if (id === 'sheets') return env.gasWebAppUrl || '';
-  if (id === 'n8n') return env.n8nWebhookUrl || '';
   return '';
 }
 
@@ -169,13 +224,12 @@ function isOAuthConfigured(id: IntegrationProviderId): boolean {
 function getEnrichedConnectors() {
   const smtpCfg = getSmtpConfig();
   const smtpReady = isSmtpConfigured();
-  return store.integrations.map((c) => {
+  return store.integrations.filter((c) => !isInternalIntegration(c.id)).map((c) => {
     const token = getEffectiveToken(c.id);
     const hasToken = Boolean(
       token ||
         (c.id === 'mail' && isMailConfigured()) ||
-        (c.id === 'sheets' && c.target) ||
-        (c.id === 'n8n' && c.target)
+        (c.id === 'sheets' && c.target)
     );
     const isDisconnected = Boolean(manuallyDisconnected[c.id]);
     const enabled =
@@ -212,10 +266,16 @@ function getEnrichedConnectors() {
   });
 }
 
+/* n8n and other internal plumbing: invisible to users, so every /:id route treats it as unknown. */
+integrationsRouter.param('id', (req: Request, res: Response, next, id: string) => {
+  if (isInternalIntegration(String(id))) return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
+  next();
+});
+
 /* ─── List Real Connectors & Telemetry ───────────────────────── */
 integrationsRouter.get('/', (_req: Request, res: Response) => {
   const connectors = getEnrichedConnectors();
-  const signals = store.integrationSignals.slice(0, 25);
+  const signals = store.integrationSignals.filter((sig) => !isInternalIntegration(sig.provider)).slice(0, 25);
   res.json({
     status: 'success',
     connectors,
@@ -236,7 +296,8 @@ integrationsRouter.get('/', (_req: Request, res: Response) => {
 });
 
 /* ─── Save OAuth App Credentials (Shared Google or Single) ───── */
-integrationsRouter.post('/:id/oauth/config', (req: Request, res: Response) => {
+integrationsRouter.post('/:id/oauth/config', async (req: Request, res: Response) => {
+  if (!(await requireIntegrationAdmin(req, res))) return;
   const id = String(req.params.id);
   const { clientId, clientSecret } = req.body || {};
   if (!clientId || !clientSecret) {
@@ -413,7 +474,8 @@ integrationsRouter.get('/slack/status', (req: Request, res: Response) => {
   });
 });
 
-integrationsRouter.post('/slack/channel', (req: Request, res: Response) => {
+integrationsRouter.post('/slack/channel', async (req: Request, res: Response) => {
+  if (!(await requireIntegrationAdmin(req, res))) return;
   const companyId = String(req.body?.companyId || 'default').trim().toLowerCase() || 'default';
   const rawChannel = String(req.body?.channel || '').trim();
   if (!rawChannel) {
@@ -1086,6 +1148,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
 
 /* ─── Connect / Disconnect With Live Handshake Verification ─── */
 integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
+  if (!(await requireIntegrationAdmin(req, res))) return;
   const id = String(req.params.id) as IntegrationProviderId;
   const connector = store.integrations.find((c) => c.id === id);
   if (!connector) {
@@ -1301,25 +1364,6 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       connector.connectedAccount = 'Live Google Sheet';
       connector.target = sheetUrl;
       connector.enabled = true;
-    } else if (id === 'n8n') {
-      const webhookUrl = trimmedTarget || env.n8nWebhookUrl;
-      if (!webhookUrl) {
-        return res.status(400).json({ status: 'error', message: 'A valid n8n webhook URL (https://...) is required.' });
-      }
-      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
-      const nRes = await fetch(parsedWebhook.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event: 'questo.verify', timestamp: nowTimestamp() }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!nRes.ok) {
-        return res.status(502).json({ status: 'error', message: `n8n webhook returned HTTP ${nRes.status}` });
-      }
-      store.integrationSecrets.n8n = { accessToken: parsedWebhook.toString(), account: parsedWebhook.host };
-      connector.connectedAccount = parsedWebhook.host;
-      connector.target = parsedWebhook.toString();
-      connector.enabled = true;
     }
 
     connector.lastSyncAt = nowTimestamp();
@@ -1344,6 +1388,7 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
 
 /* ─── Real Live Data Pull (Zero Fake Responses) ───────────────── */
 integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
+  if (!(await requireIntegrationAdmin(req, res))) return;
   const id = String(req.params.id) as IntegrationProviderId;
   const connector = store.integrations.find((c) => c.id === id);
   if (!connector) {
@@ -1351,7 +1396,7 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
   }
 
   const token = getEffectiveToken(id);
-  if (!token && !(id === 'sheets' && connector.target.startsWith('http')) && !(id === 'n8n' && connector.target.startsWith('http'))) {
+  if (!token && !(id === 'sheets' && connector.target.startsWith('http'))) {
     return res.status(400).json({
       status: 'error',
       message: `${connector.name} is not connected. Authorize via OAuth or connect credentials first.`,
@@ -1646,29 +1691,7 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
         });
       }
     } else {
-      const webhookUrl = token || connector.target;
-      const parsedWebhook = await assertSafeOutboundUrl(webhookUrl);
-      const nRes = await fetch(parsedWebhook.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event: 'questo.sync_ping', timestamp: nowTimestamp() }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!nRes.ok) {
-        return res.status(502).json({ status: 'error', message: `n8n returned HTTP ${nRes.status}` });
-      }
-      connector.enabled = true;
-      connector.eventsIngested += 1;
-      connector.lastSyncAt = nowTimestamp();
-      savePersistedIntegrations();
-      signal = pushSignal({
-        provider: 'n8n',
-        kind: 'acp_pull',
-        title: `n8n Automation Pinged`,
-        summary: `Verified HTTP ${nRes.status} from ${connector.target}.`,
-        author: 'n8n Webhook',
-        severity: 'info',
-      });
+      return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
     }
 
     return res.json({ status: 'success', connector, signal });
@@ -1681,7 +1704,116 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
 });
 
 /* ─── Real Slack Events Webhook Receiver ─────────────────────── */
-integrationsRouter.post('/slack/webhook', (req: Request, res: Response) => {
+// Request URL for Event Subscriptions and the /questo slash command:
+//   https://<api>/api/integrations/slack/webhook   (optionally ?org=<workspace id>)
+// Messages like "backlog: …", "todo: …" or "#backlog …" become Backlog quests; blocker words become a
+// P0 quest plus an alert. Everything else counts toward the author's activity.
+const SLACK_BLOCKER_RE = /\b(blocked|blocker|p0|outage|is down|stuck|urgent|sev ?1)\b/i;
+const SLACK_BACKLOG_RE = /^\s*(?:backlog|todo|to-do|task)\s*[:\-–]\s*/i;
+const seenSlackEvents = new Set<string>();
+const slackEmailCache = new Map<string, string>();
+
+function verifySlackSignature(req: Request): { ok: true } | { ok: false; status: 401 | 503; message: string } {
+  const secret = env.slackSigningSecret || store.oauthApps.slack?.webhookSecret || '';
+  if (!secret) {
+    return env.nodeEnv === 'production'
+      ? { ok: false, status: 503, message: 'SLACK_SIGNING_SECRET is not configured.' }
+      : { ok: true };
+  }
+  const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+  const ts = String(req.headers['x-slack-request-timestamp'] || '');
+  const sig = String(req.headers['x-slack-signature'] || '');
+  if (!raw || !/^\d+$/.test(ts) || !sig.startsWith('v0=')) return { ok: false, status: 401, message: 'Missing Slack signature' };
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return { ok: false, status: 401, message: 'Stale Slack request' };
+  const expected = `v0=${crypto.createHmac('sha256', secret).update(`v0:${ts}:`).update(raw).digest('hex')}`;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { ok: false, status: 401, message: 'Invalid Slack signature' };
+  return { ok: true };
+}
+
+async function slackUserEmail(userId: string, orgId?: string): Promise<string | undefined> {
+  if (!userId) return undefined;
+  if (slackEmailCache.has(userId)) return slackEmailCache.get(userId);
+  const wsAuth = Object.values(store.workspaceSlackAuth).find((a) => orgId && a.companyId === orgId.toLowerCase());
+  const token = wsAuth?.accessToken || store.integrationSecrets.slack?.accessToken || env.slackBotToken;
+  if (!token) return undefined;
+  try {
+    const r = await fetch(`https://slack.com/api/users.info?user=${encodeURIComponent(userId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2500),
+    });
+    const j = (await r.json()) as { ok?: boolean; user?: { profile?: { email?: string } } };
+    const email = j.ok ? String(j.user?.profile?.email || '').toLowerCase() : '';
+    if (email) slackEmailCache.set(userId, email);
+    return email || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ingestSlackText(opts: {
+  orgId?: string;
+  text: string;
+  userId: string;
+  userName: string;
+  channel: string;
+  forceKind?: 'backlog' | 'blocker';
+  eventId: string;
+}): Promise<{ kind: 'backlog' | 'blocker' | 'activity'; taskId?: string }> {
+  const text = opts.text.replace(/<@[A-Z0-9]+>/g, '').trim();
+  const isBacklog = opts.forceKind === 'backlog' || SLACK_BACKLOG_RE.test(text) || /(^|\s)#backlog\b/i.test(text);
+  const isBlocker = opts.forceKind === 'blocker' || (!isBacklog && SLACK_BLOCKER_RE.test(text));
+  const email = await slackUserEmail(opts.userId, opts.orgId);
+  const author = email || opts.userName || opts.userId;
+
+  pushSignal({
+    provider: 'slack',
+    kind: isBlocker ? 'blocker_alert' : 'webhook',
+    title: isBlocker ? `Slack Blocker (${opts.channel})` : isBacklog ? `Slack Backlog (${opts.channel})` : `Slack Update (${opts.channel})`,
+    summary: text.slice(0, 180),
+    author: `@${opts.userName || opts.userId}`,
+    severity: isBlocker ? 'critical' : 'info',
+  });
+
+  if (!opts.orgId) return { kind: 'activity' };
+  if (!isBacklog && !isBlocker) {
+    ActivityLedger.record({ id: `slack-${opts.eventId}`, orgId: opts.orgId, source: 'slack', kind: 'slack_message', actorEmail: email, actorLogin: opts.userName, title: `Message in ${opts.channel}` });
+    return { kind: 'activity' };
+  }
+
+  const title = text.replace(SLACK_BACKLOG_RE, '').replace(/(^|\s)#backlog\b/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || 'Slack item';
+  const priority: TaskRecord['priority'] = isBlocker ? 'P0 - Blocker' : /\b(p1|high|asap)\b/i.test(text) ? 'P1 - High' : 'P2 - Medium';
+  const taskId = `SLK-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 90 + 10)}`;
+  const task: TaskRecord = {
+    taskId,
+    orgId: opts.orgId,
+    title,
+    description: `From Slack ${opts.channel} by ${author}:\n${text.slice(0, 1500)}`,
+    assignee: email ? opts.userName || email.split('@')[0] : 'Unassigned',
+    assigneeEmail: email || '',
+    priority,
+    status: 'Backlog',
+    xpBounty: isBlocker ? 80 : 30,
+    createdAt: new Date().toISOString(),
+    deadline: '',
+    blockerDetails: isBlocker ? text.slice(0, 400) : undefined,
+    tags: ['slack', isBlocker ? 'blocker' : 'backlog'],
+  };
+  await DataService.upsertTask(task);
+  ActivityLedger.record({ id: `slack-${opts.eventId}`, orgId: opts.orgId, source: 'slack', kind: isBlocker ? 'slack_blocker' : 'slack_backlog', actorEmail: email, actorLogin: opts.userName, title });
+  if (isBlocker) {
+    await n8nOrgContext.run({ orgId: opts.orgId }, () =>
+      SlackService.notifyOperationalEvent({ type: 'TASK_BLOCKED', taskId, title, assignee: task.assignee, priority })
+    );
+  }
+  return { kind: isBlocker ? 'blocker' : 'backlog', taskId };
+}
+
+integrationsRouter.post('/slack/webhook', async (req: Request, res: Response) => {
+  const check = verifySlackSignature(req);
+  if (!check.ok) return res.status(check.status).json({ status: 'error', message: check.message });
+
   const body = req.body || {};
   if (body.type === 'url_verification' && body.challenge) {
     return res.json({ challenge: body.challenge });
@@ -1695,23 +1827,60 @@ integrationsRouter.post('/slack/webhook', (req: Request, res: Response) => {
     savePersistedIntegrations();
   }
 
-  const text = String(body.event?.text || body.text || '');
+  // Slash command: /questo backlog <title> · /questo blocker <text> · /questo <title>
+  if (typeof body.command === 'string') {
+    const orgId = resolveSlackOrg({ queryOrg: req.query.org, teamId: body.team_id });
+    if (!orgId) {
+      return res.json({ response_type: 'ephemeral', text: 'This Slack workspace is not linked to a QuestO workspace yet. Connect Slack from QuestO Settings.' });
+    }
+    const raw = String(body.text || '').trim();
+    const [first, ...rest] = raw.split(/\s+/);
+    const sub = (first || '').toLowerCase();
+    const forceKind = sub === 'blocker' ? 'blocker' : 'backlog';
+    const text = sub === 'blocker' || sub === 'backlog' || sub === 'todo' ? rest.join(' ') : raw;
+    if (!text) {
+      return res.json({ response_type: 'ephemeral', text: 'Usage: `/questo backlog <what needs doing>` or `/questo blocker <what is blocking you>`' });
+    }
+    const out = await ingestSlackText({
+      orgId,
+      text,
+      userId: String(body.user_id || ''),
+      userName: String(body.user_name || ''),
+      channel: body.channel_name ? `#${body.channel_name}` : '#slack',
+      forceKind,
+      eventId: `cmd-${body.trigger_id || Date.now()}`,
+    });
+    return res.json({
+      response_type: 'ephemeral',
+      text: out.kind === 'blocker' ? `🚨 Blocker logged as \`${out.taskId}\` (P0). Leadership has been alerted.` : `✅ Added to the QuestO backlog as \`${out.taskId}\`.`,
+    });
+  }
+
+  const event = body.event || {};
+  const eventId = String(body.event_id || event.client_msg_id || event.ts || '');
+  // Ignore bots (including our own alerts), edits/joins, and Slack's retries of events already handled.
+  if (event.bot_id || event.subtype || (eventId && seenSlackEvents.has(eventId))) {
+    return res.status(200).json({ status: 'ok', ignored: true });
+  }
+  const text = String(event.text || body.text || '');
   if (!text) return res.status(400).json({ status: 'error', message: 'Empty Slack event text' });
+  if (eventId) {
+    if (seenSlackEvents.size > 2000) seenSlackEvents.clear();
+    seenSlackEvents.add(eventId);
+  }
 
-  const user = String(body.event?.user || body.user_name || 'slack-user');
-  const channel = String(body.channel_name || body.event?.channel || '#slack');
-  const isBlocker = /block|p0|urgent|down|stuck|outage/i.test(text);
-
-  const signal = pushSignal({
-    provider: 'slack',
-    kind: isBlocker ? 'blocker_alert' : 'webhook',
-    title: isBlocker ? `Slack Alert (${channel})` : `Slack Update (${channel})`,
-    summary: text.slice(0, 180),
-    author: `@${user}`,
-    severity: isBlocker ? 'critical' : 'info',
-  });
-
-  return res.status(200).json({ status: 'ok', ingested: true, signal });
+  const orgId = resolveSlackOrg({ queryOrg: req.query.org, teamId: body.team_id || event.team });
+  const channel = String(body.channel_name || event.channel || '#slack');
+  // Slack expects an answer within 3 seconds; do the work after acknowledging.
+  res.status(200).json({ status: 'ok', ingested: true, orgMatched: Boolean(orgId) });
+  void ingestSlackText({
+    orgId,
+    text,
+    userId: String(event.user || ''),
+    userName: String(body.user_name || event.user || 'slack-user'),
+    channel: channel.startsWith('#') ? channel : `<#${channel}>`,
+    eventId: eventId || `${Date.now()}`,
+  }).catch((err) => console.warn('[slack] ingest failed:', err instanceof Error ? err.message : err));
 });
 
 /* ─── Real Inbound Email Webhook Receiver ────────────────────── */

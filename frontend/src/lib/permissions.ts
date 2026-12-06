@@ -44,7 +44,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     key: 'manage_settings',
     label: 'Workspace Integrations & Settings',
     category: 'Administration',
-    description: 'Configure GitHub, Slack, SMTP mail, Google Calendar, n8n webhooks & security preferences.',
+    description: 'Configure GitHub, Slack, SMTP mail, Google Calendar & security preferences.',
   },
   {
     key: 'manage_meeting_policy',
@@ -241,8 +241,20 @@ export const PERMISSIONS = {
     );
   },
 
-  canManageWorkspaceInvites: (target?: RoleOrUser): boolean =>
-    isHierarchyAccount(target) && hasPermission(target, 'manage_users'),
+  // Invite: the Creator, or anyone (Developer/Marketer/Other included) the Creator granted manage_users.
+  // Every non-Creator role starts with 0 permissions, so nobody below leadership can invite by default.
+  canManageWorkspaceInvites: (target?: RoleOrUser): boolean => hasPermission(target, 'manage_users'),
+
+  // A CEO/CTO holding User Management may give or take back the invite permission (manage_users)
+  // on Developer / Marketer / Other members. Every other permission change stays with the Creator.
+  canGrantInvitePermission: (target?: RoleOrUser): boolean => {
+    const r = extractRole(target);
+    return (r === 'CEO' || r === 'CTO') && isHierarchyAccount(target) && hasPermission(target, 'manage_users');
+  },
+
+  // Granting/revoking permissions and adding or changing Hierarchy members: Workspace Creator only.
+  canDelegateAccess: (target?: RoleOrUser): boolean =>
+    typeof target === 'object' && target !== null && (Boolean(target.isCreator) || target.role === 'SUPER_ADMIN'),
 
   isFunctionalMember: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
@@ -274,6 +286,13 @@ export const PERMISSIONS = {
 
   canViewTeamAnalytics: (target?: RoleOrUser): boolean =>
     hasPermission(target, 'view_analytics'),
+
+  // Company Pulse (whole-company progress & forecast): Hierarchy, or anyone granted view_analytics.
+  canViewCompanyPulse: (target?: RoleOrUser): boolean =>
+    isHierarchyAccount(target) || hasPermission(target, 'view_analytics'),
+
+  // HR Mail composer: Hierarchy (CEO, CTO, CMO, CBO, HR) and the Workspace Creator.
+  canUseHrMail: (target?: RoleOrUser): boolean => isHierarchyAccount(target),
 
   // Action Clearances
   canMakeHiringDecisions: (target?: RoleOrUser): boolean =>

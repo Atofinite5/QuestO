@@ -20,6 +20,8 @@ const TeamPage = lazy(() => import('./pages/app/TeamPage').then((m) => ({ defaul
 const TalentPage = lazy(() => import('./pages/app/TalentPage').then((m) => ({ default: m.TalentPage })));
 const LeavesPage = lazy(() => import('./pages/app/LeavesPage').then((m) => ({ default: m.LeavesPage })));
 const MeetingsPage = lazy(() => import('./pages/app/MeetingsPage').then((m) => ({ default: m.MeetingsPage })));
+const CompanyPulsePage = lazy(() => import('./pages/app/CompanyPulsePage').then((m) => ({ default: m.CompanyPulsePage })));
+const HrMailPage = lazy(() => import('./pages/app/HrMailPage').then((m) => ({ default: m.HrMailPage })));
 const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const AppSettingsPage = lazy(() => import('./pages/app/AppSettingsPage').then((m) => ({ default: m.AppSettingsPage })));
 const UserManagementPage = lazy(() => import('./pages/app/UserManagementPage').then((m) => ({ default: m.UserManagementPage })));
@@ -127,6 +129,34 @@ export const RootRouter: React.FC = () => {
         
         <Route path="leaves" element={<RequireTenantWorkspace><LeavesPage /></RequireTenantWorkspace>} />
         <Route path="meetings" element={<RequireTenantWorkspace><MeetingsPage /></RequireTenantWorkspace>} />
+        <Route
+          path="company"
+          element={
+            <RequireTenantWorkspace>
+              <RequireRole
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD', 'DEVELOPER', 'MARKETER', 'OTHER', 'ENGINEER', 'INTERN']}
+                permissionCheck={(u) => PERMISSIONS.canViewCompanyPulse(u)}
+                featureTitle="Company Pulse"
+              >
+                <CompanyPulsePage />
+              </RequireRole>
+            </RequireTenantWorkspace>
+          }
+        />
+        <Route
+          path="mail"
+          element={
+            <RequireTenantWorkspace>
+              <RequireRole
+                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']}
+                permissionCheck={(u) => PERMISSIONS.canUseHrMail(u)}
+                featureTitle="Mail"
+              >
+                <HrMailPage />
+              </RequireRole>
+            </RequireTenantWorkspace>
+          }
+        />
         <Route
           path="analytics"
           element={

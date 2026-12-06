@@ -6,11 +6,21 @@ import {
   SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle,
   KeyRound, Copy, Link2
 } from 'lucide-react';
-import { FunctionalRole, PermissionKey, TeamMember, UserRole } from '../../types';
-import { ApiService, WorkspaceUserItem } from '../../services/api';
+import { FunctionalRole, PermissionKey, TaskItem, TeamMember, UserRole } from '../../types';
+import { ApiService, InternEodItem, WorkspaceUserItem } from '../../services/api';
+import {
+  ACTIVITY_WINDOW_DAYS,
+  ActivitySparkline,
+  LastActiveBadge,
+  TeamActivityCard,
+  buildTeamActivity,
+} from '../../components/TeamActivity';
+import { ConnectedWorkspacesCard } from '../../components/ConnectedWorkspaces';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  EXECUTIVE_HIERARCHY_ROLES,
+  isHierarchyAccount,
   PERMISSION_CATALOG,
   PERMISSIONS,
   ROLE_CATALOG,
@@ -106,8 +116,18 @@ export const TeamPage: React.FC = () => {
   const canManageTeam = PERMISSIONS.canManageTeamMembers(user);
   const canManageAccess = PERMISSIONS.canManageUsers(user);
   const canInvite = PERMISSIONS.canManageWorkspaceInvites(user);
+  // Permission grants and Hierarchy roles (CEO/CTO/CMO/CBO/HR) are the Workspace Creator's call alone.
+  const canDelegate = PERMISSIONS.canDelegateAccess(user);
+  // CEO/CTO with User Management: may switch only the invite permission, only for non-leadership members.
+  const canGrantInvite = !canDelegate && PERMISSIONS.canGrantInvitePermission(user);
   const isRootAdmin = baseUser?.role === 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN';
+  // Connected workspaces: Hierarchy sees them, only the Creator links/unlinks. "network" shows partners' people too.
+  const showConnections = isHierarchyAccount(user);
+  const [activeConnections, setActiveConnections] = useState(0);
+  const [scope, setScope] = useState<'workspace' | 'network'>('workspace');
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [eods, setEods] = useState<InternEodItem[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [iamUsersByEmail, setIamUsersByEmail] = useState<Record<string, WorkspaceUserItem>>({});
   const [roleFilter, setRoleFilter] = useState<'All' | 'Leadership' | 'Developers' | 'Marketing' | 'Other'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -136,11 +156,15 @@ export const TeamPage: React.FC = () => {
   const [accessError, setAccessError] = useState<string | null>(null);
 
   const loadTeam = async () => {
-    const [members, iamRes] = await Promise.all([
-      ApiService.getTeam(),
+    const [members, iamRes, recentEods, allTasks] = await Promise.all([
+      ApiService.getTeam(scope),
       canManageAccess ? ApiService.getWorkspaceUsers() : Promise.resolve(null),
+      ApiService.getRecentEods(scope).catch(() => [] as InternEodItem[]),
+      ApiService.getTasks(scope).catch(() => [] as TaskItem[]),
     ]);
     setTeam(members);
+    setEods(recentEods);
+    setTasks(allTasks);
     if (iamRes?.ok) {
       const map: Record<string, WorkspaceUserItem> = {};
       for (const u of iamRes.users) {
@@ -152,7 +176,11 @@ export const TeamPage: React.FC = () => {
 
   useEffect(() => {
     void loadTeam();
-  }, [canManageAccess]);
+  }, [canManageAccess, scope]);
+
+  useEffect(() => {
+    if (activeConnections === 0 && scope === 'network') setScope('workspace');
+  }, [activeConnections, scope]);
 
   useEffect(() => {
     if (!managingMember) return;
@@ -168,8 +196,13 @@ export const TeamPage: React.FC = () => {
   }, [managingMember, savingAccess]);
 
   const roleOptions = useMemo(
-    () => (isRootAdmin ? ROLE_CATALOG : TENANT_ROLE_OPTIONS),
-    [isRootAdmin]
+    () =>
+      isRootAdmin
+        ? ROLE_CATALOG
+        : canDelegate
+        ? TENANT_ROLE_OPTIONS
+        : TENANT_ROLE_OPTIONS.filter((opt) => opt.scope !== 'TENANT_ADMIN'),
+    [isRootAdmin, canDelegate]
   );
 
   const openRoleAccessModal = (member: TeamMember) => {
@@ -194,7 +227,8 @@ export const TeamPage: React.FC = () => {
 
   const selectModalRole = (nextRole: UserRole) => {
     setDraftRole(nextRole);
-    setDraftPerms(new Set(DEFAULT_ROLE_PERMISSIONS[nextRole] || []));
+    // Delegated admins may switch roles but must leave the Creator's permission grants untouched.
+    if (canDelegate) setDraftPerms(new Set(DEFAULT_ROLE_PERMISSIONS[nextRole] || []));
     setConfirmingRoleChange(false);
     setAccessError(null);
   };
@@ -209,6 +243,8 @@ export const TeamPage: React.FC = () => {
 
   const toggleDraftPerm = (key: PermissionKey) => {
     if (draftRole === 'SUPER_ADMIN') return;
+    const inviteOnly = canGrantInvite && key === 'manage_users' && !EXECUTIVE_HIERARCHY_ROLES.has(draftRole);
+    if (!canDelegate && !inviteOnly) return;
     setDraftPerms((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -283,7 +319,7 @@ export const TeamPage: React.FC = () => {
   };
 
   const handleRotateCode = async () => {
-    if (!user?.companyId || !user?.email || !canInvite) return;
+    if (!user?.companyId || !user?.email || !canManageTeam) return;
     setRotatingCode(true);
     try {
       await ApiService.rotateWorkspaceInviteCode(user.companyId, user.email);
@@ -306,9 +342,11 @@ export const TeamPage: React.FC = () => {
 
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    const isCodeInvite = inviteRole === 'DEVELOPER' || inviteRole === 'MARKETER' || inviteRole === 'OTHER';
+    // Every role goes through the workspace invite when this org has a workspace: it creates a real login,
+    // puts the person on the roster (so the Team list shows them) and emails credentials + join link.
+    const isCodeInvite = Boolean(workspace?.workspaceId && workspace.workspaceId === user?.companyId);
     if (!inviteEmail.trim()) return;
-    if (isCodeInvite ? !canInvite : !canManageTeam) return;
+    if (!canInvite) return;
     setInviting(true);
     setInviteBanner(null);
 
@@ -320,8 +358,9 @@ export const TeamPage: React.FC = () => {
           actorEmail: user.email,
           email: inviteEmail.trim(),
           name: addedName,
-          role: inviteRole as FunctionalRole,
+          role: inviteRole,
           customNote: inviteNote.trim(),
+          sendEmail: sendEmailInvite,
         });
         await loadTeam();
         setShowInviteModal(false);
@@ -330,8 +369,8 @@ export const TeamPage: React.FC = () => {
         setInviteNote('');
         setInviteBanner(
           res.emailSent
-            ? { ok: true, text: `Invited ${inviteEmail.trim()} (${inviteRole}) with Code ${res.inviteCode} via ${res.from || 'mail'}.` }
-            : { ok: true, text: `Invite created (Code: ${res.inviteCode}). Share the code or join link directly (${res.emailError || 'mail skipped'}).` }
+            ? { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}) and emailed their login + join link via ${res.from || 'mail'}.` }
+            : { ok: true, text: `Added ${addedName} (${inviteRole.replace('_', ' ')}). Share the join link with them (${res.emailError || 'mail skipped'}).` }
         );
       } else {
         // Leadership / managed roles are provisioned with emailed credentials (IAM).
@@ -400,6 +439,8 @@ export const TeamPage: React.FC = () => {
       ? Math.round(team.reduce((sum, m) => sum + (Number(m.deliveryReliability) || 0), 0) / team.length)
       : 0;
   const topStreakMember = [...team].sort((a, b) => b.streakDays - a.streakDays)[0];
+
+  const activityIndex = useMemo(() => buildTeamActivity(team, eods, tasks), [team, eods, tasks]);
 
   const rankLookup = useMemo(() => {
     const map = new Map<string, number>();
@@ -514,7 +555,7 @@ export const TeamPage: React.FC = () => {
                   <span>{workspace.name} — Leadership Workspace Access</span>
                 </div>
                 <p className="text-xs text-indigo-800/80 dark:text-indigo-300/80">
-                  Share this Invite Code or Join Link with Developers, Marketers, or Other team members. Only hierarchy members can generate codes or invite users.
+                  Share this Invite Code or Join Link with Developers, Marketers, or Other team members. Only people with invite permission (given by the Creator, or a CEO/CTO) can see it.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -537,6 +578,7 @@ export const TeamPage: React.FC = () => {
                   {copiedToken === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
                   <span>{copiedToken === 'link' ? 'Link Copied' : 'Copy Invite Link'}</span>
                 </button>
+                {canManageTeam && (
                 <button
                   type="button"
                   disabled={rotatingCode}
@@ -546,6 +588,7 @@ export const TeamPage: React.FC = () => {
                 >
                   <RotateCcw className={`w-3.5 h-3.5 ${rotatingCode ? 'animate-spin' : ''}`} />
                 </button>
+                )}
               </div>
             </div>
           ) : !canInvite && PERMISSIONS.isFunctionalMember(user?.role) ? (
@@ -555,7 +598,7 @@ export const TeamPage: React.FC = () => {
                   Your Functional Workspace Role Track
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Switch your functional focus between Developer, Marketer, or Other (inviting members &amp; managing codes remain restricted to Hierarchy Leadership).
+                  Switch your functional focus between Developer, Marketer, or Other. Inviting members needs permission from your Workspace Creator.
                 </p>
               </div>
               <div className="inline-flex p-1 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shrink-0">
@@ -655,11 +698,11 @@ export const TeamPage: React.FC = () => {
                 No team members in {user?.companyName || 'this organization'} yet
               </p>
               <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                {canManageTeam
-                  ? 'Add tenant members across CEO, CTO, Team Lead, Engineer, Intern, or Trial Candidate roles.'
-                  : 'Ask your Tenant Organization Admin (CEO / CTO) to add members to this workspace.'}
+                {canInvite
+                  ? 'Invite your team. Members you add appear here with their activity, XP and streaks.'
+                  : 'Your Workspace Creator or leadership adds members to this workspace.'}
               </p>
-              {canManageTeam && (
+              {canInvite && (
                 <button
                   type="button"
                   onClick={() => setShowInviteModal(true)}
@@ -672,6 +715,8 @@ export const TeamPage: React.FC = () => {
             </div>
           ) : (
             <>
+              <TeamActivityCard team={team} index={activityIndex} />
+
               {/* Top 3 Contributors Podium (Refined Apple / Airbnb Cards) */}
               {top3.length >= 3 && (
                 <div className="space-y-3">
@@ -773,8 +818,33 @@ export const TeamPage: React.FC = () => {
                 </div>
               )}
 
+              {showConnections && workspace?.workspaceId && (
+                <ConnectedWorkspacesCard workspaceId={workspace.workspaceId} canManage={canDelegate} onChange={setActiveConnections} />
+              )}
+
               {/* Roster Controls + Directory Table */}
               <div className="space-y-3.5">
+                {activeConnections > 0 && (
+                  <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
+                    {([
+                      ['workspace', 'My workspace'],
+                      ['network', `+ Connected (${activeConnections})`],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setScope(key)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
+                          scope === key
+                            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start overflow-x-auto max-w-full">
                     {(['All', 'Leadership', 'Developers', 'Marketing', 'Other'] as const).map((group) => {
@@ -876,7 +946,7 @@ export const TeamPage: React.FC = () => {
                             <th className="px-6 py-3">Streak</th>
                             <th className="px-6 py-3">Quests</th>
                             <th className="px-6 py-3">Reliability</th>
-                            <th className="px-6 py-3">Status</th>
+                            <th className="px-6 py-3 whitespace-nowrap">Activity · {ACTIVITY_WINDOW_DAYS}d</th>
                             {canManageTeam && <th className="px-6 py-3 text-right">Access Control</th>}
                           </tr>
                         </thead>
@@ -904,12 +974,22 @@ export const TeamPage: React.FC = () => {
                                       {member.initials}
                                     </div>
                                     <div className="min-w-0">
-                                      <span className="font-semibold text-zinc-950 dark:text-white block truncate">
-                                        {member.name}
+                                      <span className="font-semibold text-zinc-950 dark:text-white flex items-center gap-1.5 truncate">
+                                        <span className="truncate">{member.name}</span>
+                                        {!isActive && (
+                                          <span className="shrink-0 px-1.5 py-px rounded-full bg-zinc-100 dark:bg-zinc-800 text-[9px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                                            {member.status}
+                                          </span>
+                                        )}
                                       </span>
                                       <span className="text-[11px] text-zinc-400 block truncate">
                                         {member.email}
                                       </span>
+                                      {member.external && (
+                                        <span className="mt-0.5 inline-flex px-1.5 py-px rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                                          via {member.workspaceName}
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                 </td>
@@ -927,7 +1007,7 @@ export const TeamPage: React.FC = () => {
                                         <span className="font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
                                           {member.title}
                                         </span>
-                                        {canManageTeam || canManageAccess ? (
+                                        {(canManageTeam || canManageAccess) && !member.external ? (
                                           <button
                                             type="button"
                                             disabled={isBusy}
@@ -1004,24 +1084,23 @@ export const TeamPage: React.FC = () => {
                                   </div>
                                 </td>
                                 <td className="px-6 py-3.5">
-                                  <span
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                                      isActive
-                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                        : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
-                                    }`}
-                                  >
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full ${
-                                        isActive ? 'bg-emerald-500' : 'bg-zinc-400'
-                                      }`}
-                                    />
-                                    {member.status}
-                                  </span>
+                                  {(() => {
+                                    const act = activityIndex.byEmail.get(member.email.toLowerCase());
+                                    if (!act) return null;
+                                    return (
+                                      <div className="flex flex-col gap-1 min-w-[112px]">
+                                        <ActivitySparkline activity={act} peak={activityIndex.memberPeak} />
+                                        <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                                          {act.activeDays}/{ACTIVITY_WINDOW_DAYS} days active
+                                        </span>
+                                        <LastActiveBadge at={act.lastActiveAt} />
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
                                 {canManageTeam && (
                                   <td className="px-6 py-3.5 text-right">
-                                    <button
+                                    {!member.external && <button
                                       type="button"
                                       disabled={isBusy || isSelf}
                                       onClick={() => void handleRemoveMember(member)}
@@ -1030,7 +1109,7 @@ export const TeamPage: React.FC = () => {
                                     >
                                       <Trash2 className="w-3 h-3" />
                                       <span>Remove</span>
-                                    </button>
+                                    </button>}
                                   </td>
                                 )}
                               </tr>
@@ -1059,7 +1138,7 @@ export const TeamPage: React.FC = () => {
                 </h3>
               </div>
               <span className="text-[11px] text-zinc-400">
-                Tenant Admins (CEO / CTO) can assign roles or remove members manually
+                Creator grants permissions · CEO/CTO with User Management can give invite access · Developers, Marketers &amp; Other invite only when granted
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1299,7 +1378,7 @@ export const TeamPage: React.FC = () => {
                           <p className="text-[11px] text-zinc-400 mt-0.5">{accessStatusLabel}</p>
                         </div>
 
-                        {canManageAccess && draftRole !== 'SUPER_ADMIN' && (
+                        {canManageAccess && canDelegate && draftRole !== 'SUPER_ADMIN' && (
                           <div className="inline-flex p-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80">
                             <button
                               type="button"
@@ -1339,9 +1418,35 @@ export const TeamPage: React.FC = () => {
                         )}
                       </div>
 
-                      {!canManageAccess ? (
+                      {canGrantInvite && !EXECUTIVE_HIERARCHY_ROLES.has(draftRole) ? (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={draftPerms.has('manage_users')}
+                          onClick={() => toggleDraftPerm('manage_users')}
+                          className="w-full flex items-center justify-between gap-4 p-3.5 rounded-2xl border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900 text-left cursor-pointer transition-colors"
+                        >
+                          <span className="space-y-0.5">
+                            <span className="block text-xs font-semibold text-zinc-950 dark:text-white">Can invite members</span>
+                            <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
+                              Lets {managingMember.name.split(' ')[0]} invite Developers, Marketers &amp; Other members. Every other permission stays with the Workspace Creator.
+                            </span>
+                          </span>
+                          <span
+                            className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
+                              draftPerms.has('manage_users') ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                                draftPerms.has('manage_users') ? 'translate-x-[18px]' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </span>
+                        </button>
+                      ) : !canManageAccess || !canDelegate ? (
                         <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-300">
-                          Customizing individual permission grants requires <code className="font-mono">manage_users</code> clearance. You can still switch the member&apos;s workspace role above.
+                          Only the Workspace Creator can grant or revoke permissions. You can still switch a non-leadership member&apos;s role above.
                         </div>
                       ) : (
                         <div className="space-y-4">
@@ -1631,9 +1736,9 @@ export const TeamPage: React.FC = () => {
                     onChange={(e) => setInviteRole(e.target.value as UserRole)}
                     className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    {(canManageTeam
+                    {(canDelegate
                       ? TENANT_ROLE_OPTIONS
-                      : TENANT_ROLE_OPTIONS.filter((opt) => opt.role === 'DEVELOPER' || opt.role === 'MARKETER' || opt.role === 'OTHER')
+                      : TENANT_ROLE_OPTIONS.filter((opt) => opt.scope !== 'TENANT_ADMIN')
                     ).map((opt) => (
                       <option key={opt.role} value={opt.role}>
                         {opt.label}

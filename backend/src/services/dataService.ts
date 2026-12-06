@@ -836,6 +836,40 @@ export class DataService {
     return filterByOrg(store.team, orgId);
   }
 
+  /** One person's stats row. team_members is keyed by email alone, so there is at most one row in Postgres. */
+  public static async getTeamMemberByEmail(email: string, orgId?: string): Promise<TeamMemberRecord | null> {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('team_members').select('*').ilike('email', cleanEmail).limit(1);
+      if (!error && Array.isArray(data)) return data[0] ? mapTeamFromDb(data[0]) : null;
+    }
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    const matches = store.team.filter((m) => m.email.toLowerCase() === cleanEmail);
+    return (
+      matches.find((m) => (m.orgId || '') === cleanOrg) ||
+      matches.find((m) => !normalizeOrgId(m.orgId)) ||
+      matches[0] ||
+      null
+    );
+  }
+
+  /** Upsert a profile (name, role, org…) without resetting XP, streak, level or delivery stats already earned. */
+  public static async upsertTeamProfile(member: TeamMemberRecord): Promise<void> {
+    const prior = await this.getTeamMemberByEmail(member.email, member.orgId);
+    if (!prior) return this.upsertTeamMember(member);
+    await this.upsertTeamMember({
+      ...member,
+      totalXp: prior.totalXp,
+      level: prior.level,
+      streakDays: prior.streakDays,
+      tasksCompleted: prior.tasksCompleted,
+      deliveryReliability: prior.deliveryReliability,
+      joinedAt: prior.joinedAt || member.joinedAt,
+    });
+  }
+
   public static async upsertTeamMember(member: (typeof store.team)[number]): Promise<void> {
     const cleanOrg = normalizeOrgId(member.orgId) || '';
     const scopedMember = { ...member, orgId: cleanOrg };

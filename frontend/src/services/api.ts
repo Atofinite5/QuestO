@@ -220,6 +220,12 @@ export interface AudioTranscriptionResult {
   model: string;
   language?: string;
   durationSeconds?: number;
+  /** 0–1, duration-weighted Whisper confidence of the kept speech. */
+  confidence?: number;
+  segmentsTranscribed?: number;
+  dropped?: Array<{ start: number; end: number; text: string; reason: string }>;
+  uncertain?: Array<{ start: number; end: number; text: string }>;
+  corrected?: Array<{ from: string; to: string }>;
 }
 
 export interface ParsedResumeResult {
@@ -307,7 +313,6 @@ export interface BackendHealth {
     audioConfigured?: boolean;
     audioProvider?: string;
     audioModel?: string;
-    n8nConfigured: boolean;
     githubWebhookConfigured?: boolean;
     slackConfigured?: boolean;
     mailConfigured?: boolean;
@@ -319,7 +324,6 @@ export interface BackendHealth {
 
 export interface BackendSettings {
   webAppUrl: string;
-  n8nWebhookUrl: string;
   aiModel?: string;
   useLiveBackend: boolean;
 }
@@ -421,7 +425,7 @@ export interface WorkVerificationReport {
   verifiedAt: string;
 }
 
-export type IntegrationProviderId = 'github' | 'slack' | 'teams' | 'mail' | 'calendar' | 'sheets' | 'n8n';
+export type IntegrationProviderId = 'github' | 'slack' | 'teams' | 'mail' | 'calendar' | 'sheets';
 
 export interface IntegrationConnectorItem {
   id: IntegrationProviderId;
@@ -647,7 +651,6 @@ export class ApiService {
     }
     return {
       webAppUrl: this.DEFAULT_GAS_URL,
-      n8nWebhookUrl: '',
       aiModel: 'openai/gpt-oss-120b',
       useLiveBackend: true,
     };
@@ -683,7 +686,11 @@ export class ApiService {
   }
 
   // --- Intern Daily EOD Operations ---
-  public static async getRecentEods(): Promise<InternEodItem[]> {
+  public static async getRecentEods(scope: 'workspace' | 'network' = 'workspace'): Promise<InternEodItem[]> {
+    if (scope === 'network') {
+      const net = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods?scope=network');
+      return Array.isArray(net?.eods) ? net.eods : [];
+    }
     const remote = await this.requestBackend<{ status: string; eods?: InternEodItem[] }>('/api/eods');
     if (remote?.status === 'success' && Array.isArray(remote.eods)) {
       this.writeLocal(STORAGE_EOD_KEY, remote.eods);
@@ -793,7 +800,7 @@ export class ApiService {
         tasksCompleted: '• Shipped containerized microservice harness.\n• Benchmarked ScaNN vector search latency (<45ms).',
         challengesOvercome: '',
         blockers: 'None',
-        tomorrowPlan: '• Integrate bidirectional event pipeline with n8n webhook nodes.\n• Sync milestone verification with leadership.',
+        tomorrowPlan: '• Integrate the bidirectional event pipeline.\n• Sync milestone verification with leadership.',
         replaceExisting: true,
       }),
     });
@@ -804,7 +811,7 @@ export class ApiService {
       internEmail: email,
       internName: name,
       doneYesterday: '📋 TASKS COMPLETED:\n• Shipped containerized microservice harness.\n• Benchmarked ScaNN vector search latency (<45ms).',
-      plannedToday: '• Integrate bidirectional event pipeline with n8n webhook nodes.\n• Sync milestone verification with leadership.',
+      plannedToday: '• Integrate the bidirectional event pipeline.\n• Sync milestone verification with leadership.',
       blockers: 'None',
       hasBlocker: false,
       sentimentHealth: '9/10 - High velocity and strong sprint cadence',
@@ -950,7 +957,11 @@ export class ApiService {
 
   private static readonly DEFAULT_TASKS: import('../types').TaskItem[] = [];
 
-  public static async getTasks(): Promise<import('../types').TaskItem[]> {
+  public static async getTasks(scope: 'workspace' | 'network' = 'workspace'): Promise<import('../types').TaskItem[]> {
+    if (scope === 'network') {
+      const net = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks?scope=network');
+      return Array.isArray(net?.tasks) ? net.tasks.map((t) => this.normalizeTask(t)) : [];
+    }
     const remote = await this.requestBackend<{ status: string; tasks?: import('../types').TaskItem[] }>('/api/tasks');
     if (remote?.status === 'success' && Array.isArray(remote.tasks)) {
       const normalized = remote.tasks.map(t => this.normalizeTask(t));
@@ -1200,7 +1211,7 @@ export class ApiService {
   ): Promise<import('../types').WorkspaceSummary> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/invite-code`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ actorEmail }),
       signal: AbortSignal.timeout(8000),
     });
@@ -1211,7 +1222,7 @@ export class ApiService {
 
   public static async inviteWorkspaceMember(
     workspaceId: string,
-    payload: { actorEmail: string; email: string; name?: string; role: string; customNote?: string }
+    payload: { actorEmail: string; email: string; name?: string; role: string; customNote?: string; sendEmail?: boolean }
   ): Promise<{
     inviteCode: string;
     inviteLink: string;
@@ -1222,7 +1233,7 @@ export class ApiService {
   }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/invite`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(12000),
     });
@@ -1238,7 +1249,7 @@ export class ApiService {
   ): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/member-role`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ actorEmail, role }),
       signal: AbortSignal.timeout(8000),
     });
@@ -1264,7 +1275,7 @@ export class ApiService {
   ): Promise<{ domain: string; team: WorkspaceTeamGroup; teams: WorkspaceTeamGroup[] }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/teams`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),
     });
@@ -1280,7 +1291,7 @@ export class ApiService {
   ): Promise<{ domain: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/${encodeURIComponent(workspaceId)}/domain`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify({ actorEmail, domain }),
       signal: AbortSignal.timeout(8000),
     });
@@ -1513,13 +1524,123 @@ export class ApiService {
 
   private static readonly DEFAULT_TEAM: import('../types').TeamMember[] = [];
 
-  public static async getTeam(): Promise<import('../types').TeamMember[]> {
+  public static async getTeam(scope: 'workspace' | 'network' = 'workspace'): Promise<import('../types').TeamMember[]> {
+    if (scope === 'network') {
+      const net = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team?scope=network');
+      return Array.isArray(net?.team) ? net.team : [];
+    }
     const remote = await this.requestBackend<{ status: string; team?: import('../types').TeamMember[] }>('/api/team');
     if (remote?.status === 'success' && Array.isArray(remote.team)) {
       this.writeLocal(STORAGE_TEAM_KEY, remote.team);
       return remote.team;
     }
     return this.readLocal(STORAGE_TEAM_KEY, this.DEFAULT_TEAM);
+  }
+
+  // ── Company Pulse & HR Mail (Hierarchy only; the backend checks the session) ──
+
+  public static async getCompanyPulse(
+    scope: 'workspace' | 'network' = 'workspace'
+  ): Promise<{ pulse?: import('../types/company').CompanyPulse; message?: string; status: number }> {
+    const r = await this.requestJsonStrict<{ pulse: import('../types/company').CompanyPulse }>(`/api/company/pulse${scope === 'network' ? '?scope=network' : ''}`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    return { pulse: r.ok ? r.data?.pulse : undefined, message: r.message, status: r.status };
+  }
+
+  // ── Connected workspaces (Creator-managed) ──
+
+  public static async getWorkspaceConnections(workspaceId: string): Promise<import('../types/company').WorkspaceConnectionItem[]> {
+    const r = await this.requestJsonStrict<{ connections: import('../types/company').WorkspaceConnectionItem[] }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/connections`
+    );
+    return r.ok ? r.data?.connections || [] : [];
+  }
+
+  private static async connectionCall(
+    path: string,
+    method: 'POST' | 'DELETE',
+    body?: unknown
+  ): Promise<{ connections: import('../types/company').WorkspaceConnectionItem[]; connection?: string; partner?: string }> {
+    const r = await this.requestJsonStrict<{ connections: import('../types/company').WorkspaceConnectionItem[]; connection?: string; partner?: string }>(path, {
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!r.ok || !r.data) throw new Error(r.message || 'Request failed');
+    return r.data;
+  }
+
+  public static requestWorkspaceConnection(workspaceId: string, target: string, note?: string) {
+    return this.connectionCall(`/api/workspaces/${encodeURIComponent(workspaceId)}/connections`, 'POST', { target, note });
+  }
+
+  public static respondWorkspaceConnection(workspaceId: string, partnerId: string, accept: boolean) {
+    return this.connectionCall(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/connections/${encodeURIComponent(partnerId)}/respond`,
+      'POST',
+      { accept }
+    );
+  }
+
+  public static removeWorkspaceConnection(workspaceId: string, partnerId: string) {
+    return this.connectionCall(`/api/workspaces/${encodeURIComponent(workspaceId)}/connections/${encodeURIComponent(partnerId)}`, 'DELETE');
+  }
+
+  public static async polishHrMail(payload: {
+    draft: string;
+    subject?: string;
+    recipientName?: string;
+  }): Promise<{ subject: string; body: string; notes: string[]; provider: string; removed?: Array<{ sentence: string; claims: string[] }> }> {
+    const r = await this.requestJsonStrict<{ subject: string; body: string; notes: string[]; provider: string; removed?: Array<{ sentence: string; claims: string[] }> }>('/api/hr-mail/polish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!r.ok || !r.data) throw new Error(r.message || 'Could not rewrite the email');
+    return r.data;
+  }
+
+  /** Drafts a mail from the dictation plus this workspace's own records; every fact is checked against them. */
+  public static async composeHrMail(payload: {
+    draft: string;
+    subject?: string;
+    to: string[];
+  }): Promise<import('../types/company').GroundedMail> {
+    const r = await this.requestJsonStrict<import('../types/company').GroundedMail>('/api/hr-mail/compose', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (!r.ok || !r.data) throw new Error(r.message || 'Could not draft the email');
+    return r.data;
+  }
+
+  public static async sendHrMail(payload: {
+    to: string[];
+    cc: string[];
+    bcc: string[];
+    subject: string;
+    body: string;
+    attachments: Array<{ filename: string; contentType: string; data: string }>;
+  }): Promise<{ mail: import('../types/company').HrSentMail; from: string }> {
+    const r = await this.requestJsonStrict<{ mail: import('../types/company').HrSentMail; from: string }>('/api/hr-mail/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!r.ok || !r.data) throw new Error(r.message || 'The email was not sent');
+    return r.data;
+  }
+
+  public static async getHrSentMail(): Promise<{
+    items: import('../types/company').HrSentMail[];
+    mailer?: { configured: boolean; provider: string; sender: string };
+  }> {
+    const r = await this.requestJsonStrict<{
+      items: import('../types/company').HrSentMail[];
+      mailer: { configured: boolean; provider: string; sender: string };
+    }>('/api/hr-mail/sent');
+    return { items: r.data?.items || [], mailer: r.data?.mailer };
   }
 
   // ── Enterprise User Management & Auth (IAM / RBAC) ────────────────────────
@@ -1959,11 +2080,12 @@ export class ApiService {
     language?: string;
     prompt?: string;
   }): Promise<AudioTranscriptionResult> {
+    // Signed-in requests let the server match names to the workspace roster.
     const res = await fetch(`${this.API_BASE_URL}/api/ai/transcribe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildHeaders(),
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(180000),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || data?.status !== 'success') {
@@ -2173,7 +2295,6 @@ export class ApiService {
         { id: 'mail', name: 'Email (SMTP / Gmail)', category: 'Email', mode: 'ACP Pull + Webhook', acpTool: 'mail.fetch_digest_threads', webhookPath: '/api/integrations/mail/webhook', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Dispatches workspace invites & meeting alerts via SMTP and reads Gmail threads.' },
         { id: 'calendar', name: 'Google Calendar', category: 'Scheduling', mode: 'ACP Pull + Webhook', acpTool: 'calendar.fetch_today_meetings', webhookPath: '/api/meetings', enabled: false, target: 'primary', eventsIngested: 0, lastSyncAt: '', description: 'Syncs upcoming Google Calendar meetings into QuestO schedule & focus load.' },
         { id: 'sheets', name: 'Google Sheets (GAS)', category: 'Spreadsheets', mode: 'ACP Pull + Webhook', acpTool: 'sheets.sync_status', webhookPath: '/api/gas/proxy', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Two-way sync with your live Google Apps Script spreadsheet ledger.' },
-        { id: 'n8n', name: 'n8n Automation', category: 'Automation', mode: 'Webhook Dispatcher', acpTool: 'n8n.dispatch_automation', webhookPath: '/api/integrations/n8n/test', enabled: false, target: '', eventsIngested: 0, lastSyncAt: '', description: 'Triggers live n8n workflows when P0 blockers or stale PRs occur.' },
       ],
       signals: [],
       summary: { connectedCount: 0, totalConnectors: 6, totalSignalsIngested: 0, criticalSignals: 0 },
@@ -2200,12 +2321,13 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/connect`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(12000),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.status !== 'success') {
+        this.notifyIfSessionExpired(res.status, data?.message);
         return { success: false, message: data?.message || `Connection failed (HTTP ${res.status})` };
       }
       return { success: true };
@@ -2225,12 +2347,13 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/oauth/config`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify({ clientId, clientSecret }),
         signal: AbortSignal.timeout(8000),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.status !== 'success') {
+        this.notifyIfSessionExpired(res.status, data?.message);
         return { success: false, message: data?.message || `Failed to save OAuth config (HTTP ${res.status})` };
       }
       return { success: true };
@@ -2245,12 +2368,13 @@ export class ApiService {
     try {
       const res = await fetch(`${this.API_BASE_URL}/api/integrations/${encodeURIComponent(id)}/pull`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.buildHeaders(),
         body: JSON.stringify({}),
         signal: AbortSignal.timeout(15000),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.status !== 'success') {
+        this.notifyIfSessionExpired(res.status, data?.message);
         return { success: false, message: data?.message || `Sync failed (HTTP ${res.status})` };
       }
       return { success: true, signal: data?.signal };

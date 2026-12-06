@@ -627,13 +627,35 @@ export const RoadmapsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-400 mb-1">
                     Engineer Email
                   </label>
-                  <input
-                    type="email"
-                    value={internEmail}
-                    placeholder="engineer@company.com"
-                    onChange={e => setInternEmail(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  {teamMembers.length > 0 ? (
+                    <div className="relative">
+                      <select
+                        value={internEmail}
+                        onChange={(e) => {
+                          const picked = teamMembers.find((m) => m.email === e.target.value);
+                          setInternEmail(e.target.value);
+                          if (picked) setInternName(picked.name);
+                        }}
+                        className="w-full appearance-none px-3.5 pr-9 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        <option value="">Select engineer email…</option>
+                        {teamMembers.map((m) => (
+                          <option key={m.email} value={m.email}>
+                            {m.name} — {m.email}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  ) : (
+                    <input
+                      type="email"
+                      value={internEmail}
+                      placeholder="engineer@company.com"
+                      onChange={e => setInternEmail(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  )}
                 </div>
 
                 <div>

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { DataService, resolveRequestOrgId } from '../services/dataService.js';
 import { AiService } from '../services/aiService.js';
 import { store } from '../store/memoryStore.js';
+import { authenticateRequestActor, getAllWorkspaceDirectoryEntries, getWorkspaceName } from '../services/workspaceService.js';
+import { isInternalIntegration } from '../services/slackService.js';
 
 export const aiRouter = Router();
 
@@ -194,8 +196,8 @@ aiRouter.post('/agent', async (req, res) => {
       .sort((a, b) => b.totalXp - a.totalXp)
       .slice(0, 5)
       .map((m) => ({ name: m.name, role: m.role, xp: m.totalXp, reliability: m.deliveryReliability, streak: m.streakDays })),
-    acpConnectors: store.integrations.map((c) => ({ id: c.id, enabled: c.enabled, tool: c.acpTool, target: c.target, events: c.eventsIngested })),
-    externalSignals: store.integrationSignals.slice(0, 8).map((s) => ({ provider: s.provider, title: s.title, summary: s.summary, severity: s.severity, at: s.timestamp })),
+    acpConnectors: store.integrations.filter((c) => !isInternalIntegration(c.id)).map((c) => ({ id: c.id, enabled: c.enabled, tool: c.acpTool, events: c.eventsIngested })),
+    externalSignals: store.integrationSignals.filter((s) => !isInternalIntegration(s.provider)).slice(0, 8).map((s) => ({ provider: s.provider, title: s.title, summary: s.summary, severity: s.severity, at: s.timestamp })),
     githubPullRequests: store.pullRequests.slice(0, 6).map((p) => ({ pr: p.prNumber, title: p.title, state: p.state, taskId: p.linkedTaskId, author: p.authorLogin })),
   };
 
@@ -282,8 +284,8 @@ aiRouter.post('/agent', async (req, res) => {
   }
 
   if (p.includes('slack') || p.includes('github') || p.includes('mail') || p.includes('calendar') || p.includes('acp') || p.includes('integration') || p.includes('webhook')) {
-    const activeConnectors = store.integrations.filter((c) => c.enabled || c.id === 'github' || c.id === 'calendar');
-    const recentSignals = store.integrationSignals.slice(0, 4);
+    const activeConnectors = store.integrations.filter((c) => !isInternalIntegration(c.id) && (c.enabled || c.id === 'github' || c.id === 'calendar'));
+    const recentSignals = store.integrationSignals.filter((s) => !isInternalIntegration(s.provider)).slice(0, 4);
     const insights: AgentInsight[] = [
       ...recentSignals.map((s) => ({
         tag: (s.severity === 'critical' ? 'BLOCKER' : 'VELOCITY') as AgentInsight['tag'],
@@ -1250,6 +1252,15 @@ aiRouter.post('/transcribe', async (req, res) => {
     });
   }
 
+  // Signed-in callers get their workspace's people and name as Whisper spelling cues.
+  let vocabulary: string[] = [];
+  const gate = await authenticateRequestActor(req.headers, resolveRequestOrgId(req)).catch(() => null);
+  if (gate?.ok && gate.actor.orgId) {
+    vocabulary = [getWorkspaceName(gate.actor.orgId), ...getAllWorkspaceDirectoryEntries(gate.actor.orgId).map((e) => e.name)]
+      .filter((n): n is string => Boolean(n))
+      .slice(0, 60);
+  }
+
   try {
     const result = await AiService.transcribeAudio({
       audioBase64,
@@ -1257,6 +1268,7 @@ aiRouter.post('/transcribe', async (req, res) => {
       fileName,
       language,
       prompt,
+      vocabulary,
     });
     res.json({ status: 'success', ...result });
   } catch (err) {

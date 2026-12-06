@@ -1,12 +1,21 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../config/env.js';
 import { store } from '../store/memoryStore.js';
+/**
+ * n8n is QuestO's own backend automation, not a user integration. Its webhook comes only from N8N_WEBHOOK_URL in the
+ * server environment: no API lists it, returns it or lets anyone change it, and users never see or connect n8n.
+ */
 export function resolveN8nWebhookUrl(): string {
-  const dyn = store.integrationSecrets.n8n?.accessToken;
-  if (dyn && /^https?:\/\//i.test(dyn)) return dyn;
-  const conn = store.integrations.find((c) => c.id === 'n8n' && c.enabled)?.target;
-  if (conn && /^https?:\/\//i.test(conn)) return conn;
-  return env.n8nWebhookUrl || '';
+  return /^https:\/\//i.test(env.n8nWebhookUrl) ? env.n8nWebhookUrl : '';
 }
+
+/** Providers that are internal plumbing and must never appear in, or be changed through, the user-facing API. */
+export function isInternalIntegration(id: string): boolean {
+  return id === 'n8n';
+}
+
+/** Tenant org of the request being served, so every n8n dispatch carries `orgId` without threading it through each call. */
+export const n8nOrgContext = new AsyncLocalStorage<{ orgId?: string }>();
 
 export interface SlackSendResult {
   sent: boolean;
@@ -31,6 +40,7 @@ export interface GitHubSlackNotification {
   commentPath?: string;
   commentBody?: string;
   conclusion?: string;
+  issueState?: string;
 }
 
 export type OperationalSlackEvent =
@@ -51,13 +61,18 @@ function truncate(value: string, max = 180): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-function forwardToN8n(source: string, payload: Record<string, unknown>): void {
+export function forwardToN8n(source: string, payload: Record<string, unknown>): void {
   const n8nUrl = resolveN8nWebhookUrl();
   if (!n8nUrl) return;
   fetch(n8nUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source, timestamp: new Date().toISOString(), ...payload }),
+    body: JSON.stringify({
+      source,
+      timestamp: new Date().toISOString(),
+      ...(n8nOrgContext.getStore()?.orgId ? { orgId: n8nOrgContext.getStore()?.orgId } : {}),
+      ...payload,
+    }),
     signal: AbortSignal.timeout(8000),
   }).catch(() => {});
 }
@@ -169,6 +184,9 @@ export const SlackService = {
       const pathPart = info.commentPath ? ` on \`${info.commentPath}\`` : '';
       const bodyPart = info.commentBody ? `\n> ${truncate(info.commentBody, 180)}` : '';
       detail = `By: \`${info.author || 'unknown'}\`${pathPart}${bodyPart}`;
+    } else if (info.event === 'issues') {
+      headline = `📝 Issue ${info.action || 'updated'}: ${prLink}`;
+      detail = `${info.prTitle ? `*${truncate(info.prTitle, 120)}*\n` : ''}By: \`${info.author || 'unknown'}\`${taskTag}`;
     } else if (info.event === 'check_suite') {
       headline = `🧪 Check suite \`${info.conclusion || 'completed'}\` on *${info.repo}*`;
     }

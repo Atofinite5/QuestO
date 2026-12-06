@@ -69,7 +69,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     {
       id: 'settings',
       title: 'Configure Backend Connection',
-      subtitle: 'Check the legacy Apps Script URL and n8n webhook',
+      subtitle: 'Check the legacy Apps Script URL',
       icon: Settings,
       category: 'System',
       action: () => { onOpenSettings(); onClose(); }

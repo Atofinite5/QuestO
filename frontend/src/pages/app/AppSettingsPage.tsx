@@ -143,16 +143,6 @@ const PROVIDER_META: Record<
     oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
     tokenHelp: 'Deploy questo/gas/Code.js as a Web App and paste the /exec URL to verify live reads.',
   },
-  n8n: {
-    icon: <Workflow className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
-    subtitle: 'Triggers live n8n workflows when blockers or PR reviews stall.',
-    cta: 'Connect n8n',
-    tokenLabel: 'n8n Webhook URL',
-    tokenPlaceholder: 'https://your-n8n.app/webhook/questo',
-    targetLabel: 'Workflow Label',
-    targetPlaceholder: 'Blocker Escalation Workflow',
-    tokenHelp: 'Paste an active n8n Webhook trigger URL; QuestO will verify it with a live HTTP POST.',
-  },
 };
 
 export const AppSettingsPage: React.FC = () => {
@@ -160,7 +150,6 @@ export const AppSettingsPage: React.FC = () => {
 
   const [settings, setSettings] = useState<BackendSettings>({
     webAppUrl: '',
-    n8nWebhookUrl: '',
     useLiveBackend: true,
   });
 
@@ -325,7 +314,7 @@ export const AppSettingsPage: React.FC = () => {
     setConnectError(null);
 
     const payload =
-      modalConnector.id === 'sheets' || modalConnector.id === 'n8n'
+      modalConnector.id === 'sheets'
         ? { enabled: true, target: tokenInput.trim() || targetInput.trim(), token: tokenInput.trim() }
         : { enabled: true, token: tokenInput.trim(), target: targetInput.trim() };
 
@@ -475,7 +464,7 @@ export const AppSettingsPage: React.FC = () => {
       )}
 
       {activeTab === 'integrations' && (() => {
-        const visibleConnectors = connectors.filter((c) => c.id !== 'mail' && c.id !== 'n8n');
+        const visibleConnectors = connectors.filter((c) => c.id !== 'mail');
         const visibleConnectedCount = visibleConnectors.filter((c) => c.enabled).length;
         return (
           <div className="space-y-8">
@@ -817,7 +806,7 @@ export const AppSettingsPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-zinc-500 mb-1">
                       Google Apps Script URL (Optional)
@@ -827,18 +816,6 @@ export const AppSettingsPage: React.FC = () => {
                       value={settings.webAppUrl}
                       onChange={(e) => setSettings({ ...settings, webAppUrl: e.target.value })}
                       placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                      className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-500 mb-1">
-                      n8n Webhook URL (Optional)
-                    </label>
-                    <input
-                      type="url"
-                      value={settings.n8nWebhookUrl}
-                      onChange={(e) => setSettings({ ...settings, n8nWebhookUrl: e.target.value })}
-                      placeholder="https://n8n.company.com/webhook/questo-blocker"
                       className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>

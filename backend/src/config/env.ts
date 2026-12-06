@@ -52,6 +52,7 @@ export const env = {
   slackChannel: process.env.SLACK_CHANNEL || '#questo-alerts',
   slackClientId: process.env.SLACK_CLIENT_ID || '',
   slackClientSecret: process.env.SLACK_CLIENT_SECRET || '',
+  slackSigningSecret: process.env.SLACK_SIGNING_SECRET || '',
   msTeamsClientId: process.env.MS_TEAMS_CLIENT_ID || '',
   msTeamsClientSecret: process.env.MS_TEAMS_CLIENT_SECRET || '',
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',

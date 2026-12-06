@@ -10,9 +10,28 @@ import { githubWebhookRouter, githubApiRouter } from './routes/github.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { usersRouter } from './routes/users.js';
 import { workspacesRouter } from './routes/workspaces.js';
-import { getAllWorkspaceDirectoryEntries, HIERARCHY_ROLES, isWorkspaceCreator, resolveTeamMemberEmails } from './services/workspaceService.js';
+import { companyRouter } from './routes/company.js';
+import { startPipelineWatchdog } from './services/pipelineWatchdog.js';
+import {
+  authenticateRequestActor,
+  backfillTeamDirectory,
+  canDelegateAccess,
+  canInviteMembers,
+  canManageMembers,
+  getAllWorkspaceDirectoryEntries,
+  getConnectedWorkspaceIds,
+  getNetworkTeamDirectory,
+  getWorkspaceMemberRole,
+  getWorkspaceTeamDirectory,
+  HIERARCHY_ROLES,
+  isHierarchyRole,
+  isWorkspaceCreator,
+  removeWorkspaceMember,
+  resolveTeamMemberEmails,
+  WorkspaceActor,
+} from './services/workspaceService.js';
 import { verifyAuthToken } from './services/userAuthService.js';
-import { resolveN8nWebhookUrl, SlackService } from './services/slackService.js';
+import { n8nOrgContext, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
 import {
@@ -48,9 +67,17 @@ app.use(
 );
 app.use('/api/webhooks/github', githubWebhookRouter);
 app.use('/webhook/github', githubWebhookRouter);
-app.use('/api/ai/transcribe', express.json({ limit: '15mb' }));
+app.use('/api/ai/transcribe', express.json({ limit: '25mb' }));
 app.use('/api/ai/talent/parse-resume', express.json({ limit: '15mb' }));
-app.use(express.json({ limit: '4mb' }));
+app.use('/api/hr-mail/send', express.json({ limit: '20mb' }));
+// Slack signs the exact request bytes, so keep them for /slack/webhook verification.
+const keepSlackRawBody = (req: express.Request, _res: express.Response, buf: Buffer) => {
+  if (req.originalUrl.startsWith('/api/integrations/slack/')) (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+};
+app.use(express.json({ limit: '4mb', verify: keepSlackRawBody }));
+app.use('/api/integrations/slack', express.urlencoded({ extended: false, limit: '1mb', verify: keepSlackRawBody }));
+// Every n8n dispatch made while serving this request carries its tenant org.
+app.use((req, _res, next) => n8nOrgContext.run({ orgId: resolveRequestOrgId(req) }, next));
 
 /* ─── Root & Health Service Discovery ──────────────────────── */
 app.get('/', (_req, res) => {
@@ -82,7 +109,6 @@ app.get('/health', async (_req, res) => {
       audioConfigured: aiStatus.isAudioLive,
       audioProvider: aiStatus.audioProvider,
       audioModel: aiStatus.audioModel,
-      n8nConfigured: Boolean(resolveN8nWebhookUrl()),
       githubWebhookConfigured: Boolean(env.githubWebhookSecret),
       slackConfigured: SlackService.isConfigured(),
       mailConfigured: isMailConfigured(),
@@ -95,7 +121,29 @@ app.get('/health', async (_req, res) => {
 });
 
 /* ─── Daily Standups / EODs ────────────────────────────────── */
+/**
+ * `?scope=network` widens a read to the workspace plus its connected workspaces. Signed-in members only.
+ * Returns undefined for a normal read, null after answering 401/403, or the org ids to read.
+ */
+async function networkScope(req: express.Request, res: express.Response): Promise<string[] | null | undefined> {
+  if (req.query.scope !== 'network') return undefined;
+  const orgId = resolveRequestOrgId(req);
+  const gate = await authenticateRequestActor(req.headers, orgId);
+  if (!gate.ok) {
+    res.status(gate.status).json({ status: 'error', message: gate.message });
+    return null;
+  }
+  const own = gate.actor.isSuperAdmin ? orgId : gate.actor.orgId;
+  return own ? [own, ...getConnectedWorkspaceIds(own)] : [];
+}
+
 app.get('/api/eods', async (req, res) => {
+  const network = await networkScope(req, res);
+  if (network === null) return;
+  if (network) {
+    const lists = await Promise.all(network.map((id) => DataService.getEods(id)));
+    return res.json({ status: 'success', scope: 'network', eods: lists.flat() });
+  }
   const orgId = resolveRequestOrgId(req);
   if (env.gasWebAppUrl && !orgId) {
     try {
@@ -219,6 +267,12 @@ app.patch('/api/eods/:id/acknowledge', async (req, res) => {
 
 /* ─── Tasks & Quests ───────────────────────────────────────── */
 app.get('/api/tasks', async (req, res) => {
+  const network = await networkScope(req, res);
+  if (network === null) return;
+  if (network) {
+    const lists = await Promise.all(network.map((id) => DataService.getTasks(id)));
+    return res.json({ status: 'success', scope: 'network', tasks: lists.flat() });
+  }
   const orgId = resolveRequestOrgId(req);
   const tasks = await DataService.getTasks(orgId);
   res.json({ status: 'success', tasks });
@@ -339,8 +393,13 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
 
 /* ─── Team ─────────────────────────────────────────────────── */
 app.get('/api/team', async (req, res) => {
+  const network = await networkScope(req, res);
+  if (network === null) return;
+  if (network) {
+    return res.json({ status: 'success', scope: 'network', team: network.length ? await getNetworkTeamDirectory(network[0]) : [] });
+  }
   const orgId = resolveRequestOrgId(req);
-  const team = await DataService.getTeam(orgId);
+  const team = await getWorkspaceTeamDirectory(orgId);
   res.json({ status: 'success', team });
 });
 
@@ -968,33 +1027,48 @@ app.post('/api/meetings/:id/invite', async (req, res) => {
   });
 });
 
-const TENANT_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'CEO', 'CTO']);
 const TENANT_MEMBER_ROLES = new Set([
   'CEO', 'CTO', 'CMO', 'CBO', 'HR',
   'TEAM_LEAD', 'DEVELOPER', 'MARKETER', 'OTHER', 'ENGINEER', 'INTERN', 'TRIAL_CANDIDATE',
 ]);
 
-function checkTenantAdminHeaderOrBody(req: express.Request): { ok: true } | { ok: false; message: string } {
-  const rawRole = req.body?.actorRole || req.headers['x-questo-role'];
-  if (!rawRole) return { ok: true };
-  const role = String(rawRole).trim().toUpperCase();
-  if (!TENANT_ADMIN_ROLES.has(role)) {
-    return {
-      ok: false,
-      message: 'Only Tenant Organization Admins (CEO / CTO) or Parent Super Admin can manage members and roles.',
-    };
+/**
+ * Gate for adding, inviting, re-roling and removing members. The caller comes from the signed session
+ * token (never X-Questo-Role / actorRole): 401 when not signed in, 403 unless Hierarchy with manage_users.
+ */
+async function requireMemberManager(
+  req: express.Request,
+  res: express.Response,
+  level: 'invite' | 'manage' = 'manage'
+): Promise<{ actor: WorkspaceActor; orgId?: string } | null> {
+  const gate = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!gate.ok) {
+    res.status(gate.status).json({ status: 'error', message: gate.message });
+    return null;
   }
-  return { ok: true };
+  const allowed = level === 'invite' ? canInviteMembers(gate.actor) : canManageMembers(gate.actor);
+  if (!allowed) {
+    res.status(403).json({
+      status: 'error',
+      message:
+        level === 'invite'
+          ? 'You do not have permission to add or invite members. The Workspace Creator can grant it.'
+          : 'Only the Workspace Creator, or Hierarchy leadership the Creator has delegated User Management to, can change or remove members.',
+    });
+    return null;
+  }
+  return { actor: gate.actor, orgId: gate.actor.isSuperAdmin ? resolveRequestOrgId(req) : gate.actor.orgId };
 }
+
+const ONLY_CREATOR_FOR_HIERARCHY = 'Only the Workspace Creator can add, change or remove Hierarchy members (CEO, CTO, CMO, CBO, HR).';
 
 /* ─── Direct Member Add / Role Management / Invite Pipeline ── */
 async function enrollMemberHandler(req: express.Request, res: express.Response, defaultSendEmail: boolean) {
-  const auth = checkTenantAdminHeaderOrBody(req);
-  if (!auth.ok) {
-    return res.status(403).json({ status: 'error', message: auth.message });
-  }
-  const orgId = resolveRequestOrgId(req);
-  const { name, email, role, department, title, customNote, enrollInTeam, actorEmail, sendEmail: sendEmailFlag } = req.body || {};
+  const gate = await requireMemberManager(req, res, 'invite');
+  if (!gate) return;
+  const { orgId } = gate;
+  const actorEmail = gate.actor.email;
+  const { name, email, role, department, title, customNote, enrollInTeam, sendEmail: sendEmailFlag } = req.body || {};
   const cleanEmail = String(email || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ status: 'error', message: 'A valid recipient email address is required.' });
@@ -1003,6 +1077,9 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
 
   const requestedRole = String(role || 'DEVELOPER').trim().toUpperCase();
   const normalizedRole = TENANT_MEMBER_ROLES.has(requestedRole) ? requestedRole : 'DEVELOPER';
+  if (isHierarchyRole(normalizedRole) && !canDelegateAccess(gate.actor)) {
+    return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+  }
 
   const initials =
     cleanName
@@ -1083,7 +1160,7 @@ async function enrollMemberHandler(req: express.Request, res: express.Response, 
   }
 
   pushRuntimeAudit({
-    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    actor: actorEmail,
     category: 'TENANT',
     severity: 'INFO',
     action: 'TEAM_MEMBER_ADDED',
@@ -1107,11 +1184,9 @@ app.post('/api/team', async (req, res) => enrollMemberHandler(req, res, false));
 app.post('/api/mail/invite', async (req, res) => enrollMemberHandler(req, res, true));
 
 app.patch('/api/team/:email/role', async (req, res) => {
-  const auth = checkTenantAdminHeaderOrBody(req);
-  if (!auth.ok) {
-    return res.status(403).json({ status: 'error', message: auth.message });
-  }
-  const orgId = resolveRequestOrgId(req);
+  const gate = await requireMemberManager(req, res);
+  if (!gate) return;
+  const { orgId } = gate;
   const email = decodeURIComponent(req.params.email || '').trim();
   const requestedRole = String(req.body?.role || '').trim().toUpperCase();
   if (!TENANT_MEMBER_ROLES.has(requestedRole)) {
@@ -1119,6 +1194,13 @@ app.patch('/api/team/:email/role', async (req, res) => {
       status: 'error',
       message: `Invalid role. Must be one of: ${Array.from(TENANT_MEMBER_ROLES).join(', ')}`,
     });
+  }
+  if (isWorkspaceCreator(orgId, email)) {
+    return res.status(403).json({ status: 'error', message: "The Workspace Creator's role cannot be changed here." });
+  }
+  const currentRole = getWorkspaceMemberRole(orgId, email);
+  if ((isHierarchyRole(requestedRole) || isHierarchyRole(currentRole)) && !canDelegateAccess(gate.actor)) {
+    return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
   const updated = await DataService.updateTeamMemberRole(
     email,
@@ -1131,7 +1213,7 @@ app.patch('/api/team/:email/role', async (req, res) => {
     return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
   }
   pushRuntimeAudit({
-    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    actor: gate.actor.email,
     category: 'TENANT',
     severity: 'INFO',
     action: 'TEAM_MEMBER_ROLE_UPDATED',
@@ -1144,18 +1226,28 @@ app.patch('/api/team/:email/role', async (req, res) => {
 });
 
 app.delete('/api/team/:email', async (req, res) => {
-  const auth = checkTenantAdminHeaderOrBody(req);
-  if (!auth.ok) {
-    return res.status(403).json({ status: 'error', message: auth.message });
-  }
-  const orgId = resolveRequestOrgId(req);
+  const gate = await requireMemberManager(req, res);
+  if (!gate) return;
+  const { orgId } = gate;
   const email = decodeURIComponent(req.params.email || '').trim();
-  const removed = await DataService.removeTeamMember(email, orgId);
+  if (email.toLowerCase() === gate.actor.email) {
+    return res.status(400).json({ status: 'error', message: 'You cannot remove your own account.' });
+  }
+  if (isWorkspaceCreator(orgId, email)) {
+    return res.status(403).json({ status: 'error', message: 'The Workspace Creator cannot be removed.' });
+  }
+  if (isHierarchyRole(getWorkspaceMemberRole(orgId, email)) && !canDelegateAccess(gate.actor)) {
+    return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+  }
+  const leftRoster = removeWorkspaceMember(orgId, email);
+  const removedLogin = await DataService.removeWorkspaceUser(email, orgId);
+  const removedStats = await DataService.removeTeamMember(email, orgId);
+  const removed = leftRoster || removedLogin || removedStats;
   if (!removed) {
     return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
   }
   pushRuntimeAudit({
-    actor: String(req.body?.actorEmail || 'tenant-admin@questo.app'),
+    actor: gate.actor.email,
     category: 'SECURITY',
     severity: 'WARN',
     action: 'TEAM_MEMBER_REMOVED',
@@ -1754,6 +1846,7 @@ app.use('/api/integrations', integrationsRouter);
 /* ─── Multi-Tenant Workspace & Invite Infrastructure ───────── */
 // Mounted before the IAM router so workspace accounts (invite-code / self-serve) resolve first;
 // workspacesRouter's /auth/login defers to the IAM credential store when no workspace account matches.
+app.use('/api', companyRouter);
 app.use('/api', workspacesRouter);
 
 /* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
@@ -1883,4 +1976,13 @@ app.listen(env.port, env.host, async () => {
   console.log(`   ├─ AI Primary LLM:         ${aiStatus.provider} (${aiStatus.model})`);
   console.log(`   ├─ AI Audio STT:           ${aiStatus.audioProvider} (${aiStatus.audioModel})`);
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
+  startPipelineWatchdog();
+  try {
+    const repaired = await backfillTeamDirectory();
+    console.log(
+      `   Team directory backfill: ${repaired.stamped} org-stamped, ${repaired.created} created, ${repaired.creatorsRestored} creator roles restored`
+    );
+  } catch (err) {
+    console.error('   Team directory backfill failed:', err instanceof Error ? err.message : err);
+  }
 });

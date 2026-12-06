@@ -132,6 +132,11 @@ export interface TeamMember {
   initials: string;
   joinedAt: string;
   status: 'Active' | 'On Leave' | 'Offline';
+  /** Set on network-scope reads: which workspace this person belongs to. */
+  workspaceId?: string;
+  workspaceName?: string;
+  /** True for people from a connected workspace (read-only here). */
+  external?: boolean;
 }
 
 export type ApplicantStage =

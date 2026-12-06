@@ -18,7 +18,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst meetingTitle = String(b.meetingTitle || 'Engineering Sync').trim();\nconst transcript = String(b.transcript || '').trim();\nconst defaultAssignee = String(b.defaultAssignee || 'engineer@questo.app').trim();\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n\nconst lines = transcript\n  .split(/\\r?\\n|(?<=[.!?])\\s+/)\n  .map((l) => l.trim())\n  .filter((l) => l.length > 8);\n\nconst actionRegex = /(?:TODO:|ACTION:|@\\S+|need to|will fix|deploy|ship|build|review|investigate|create|update|test)/i;\nconst matched = lines.filter((l) => actionRegex.test(l));\nconst sourceLines = matched.length > 0 ? matched : lines.slice(0, 3);\n\nconst now = new Date();\nconst createdAt = now.toISOString().replace('T', ' ').slice(0, 19);\nconst deadline = new Date(now.getTime() + 2 * 86400000).toISOString().replace('T', ' ').slice(0, 19);\n\nconst tasks = (sourceLines.length > 0 ? sourceLines : [`Follow up on action items from ${meetingTitle}`]).slice(0, 6).map((line, i) => {\n  const emailMatch = line.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\n  const isUrgent = /p0|urgent|blocker|critical|hotfix|asap/i.test(line);\n  return {\n    taskId: `QST-MTG-${Date.now().toString().slice(-4)}${i + 1}`,\n    title: line.replace(/^(TODO:|ACTION:|[-*•])\\s*/i, '').slice(0, 90),\n    description: `Extracted automatically from meeting: ${meetingTitle}`,\n    assignee: (emailMatch ? emailMatch[0] : defaultAssignee).split('@')[0],\n    assigneeEmail: emailMatch ? emailMatch[0] : defaultAssignee,\n    priority: isUrgent ? 'P0 - Blocker' : 'P1 - High',\n    status: 'To Do',\n    xpBounty: isUrgent ? 75 : 50,\n    createdAt,\n    deadline,\n    tags: ['meeting-action', 'n8n']\n  };\n});\n\nreturn [{\n  json: {\n    meetingTitle,\n    extractedCount: tasks.length,\n    tasks,\n    hasQuestOCallback: Boolean(questoApiUrl && tasks.length > 0),\n    questoApiUrl\n  }\n}];"
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst meetingTitle = String(b.meetingTitle || 'Engineering Sync').trim();\nconst transcript = String(b.transcript || '').trim();\nconst defaultAssignee = String(b.defaultAssignee || 'engineer@questo.app').trim();\nconst questoApiUrl = String(b.questoApiUrl || ($vars && $vars.QUESTO_API_URL) || '').replace(/\\/$/, '');\n// Tenant workspace id: written records stay inside that QuestO workspace.\nconst orgId = String(b.orgId || ($vars && $vars.QUESTO_ORG_ID) || '').trim();\n\nconst lines = transcript\n  .split(/\\r?\\n|(?<=[.!?])\\s+/)\n  .map((l) => l.trim())\n  .filter((l) => l.length > 8);\n\nconst actionRegex = /(?:TODO:|ACTION:|@\\S+|need to|will fix|deploy|ship|build|review|investigate|create|update|test)/i;\nconst matched = lines.filter((l) => actionRegex.test(l));\nconst sourceLines = matched.length > 0 ? matched : lines.slice(0, 3);\n\nconst now = new Date();\nconst createdAt = now.toISOString().replace('T', ' ').slice(0, 19);\nconst deadline = new Date(now.getTime() + 2 * 86400000).toISOString().replace('T', ' ').slice(0, 19);\n\nconst tasks = (sourceLines.length > 0 ? sourceLines : [`Follow up on action items from ${meetingTitle}`]).slice(0, 6).map((line, i) => {\n  const emailMatch = line.match(/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/);\n  const isUrgent = /p0|urgent|blocker|critical|hotfix|asap/i.test(line);\n  return {\n    taskId: `QST-MTG-${Date.now().toString().slice(-4)}${i + 1}`,\n    title: line.replace(/^(TODO:|ACTION:|[-*•])\\s*/i, '').slice(0, 90),\n    description: `Extracted automatically from meeting: ${meetingTitle}`,\n    assignee: (emailMatch ? emailMatch[0] : defaultAssignee).split('@')[0],\n    assigneeEmail: emailMatch ? emailMatch[0] : defaultAssignee,\n    priority: isUrgent ? 'P0 - Blocker' : 'P1 - High',\n    status: 'To Do',\n    xpBounty: isUrgent ? 75 : 50,\n    createdAt,\n    deadline,\n    tags: ['meeting-action', 'n8n']\n  };\n});\n\nreturn [{\n  json: {\n    meetingTitle,\n    extractedCount: tasks.length,\n    tasks,\n    hasQuestOCallback: Boolean(questoApiUrl && tasks.length > 0),\n    questoApiUrl,\n    orgId\n  }\n}];"
       },
       "id": "node-extract-actions",
       "name": "Extract Action Items into Quests",
@@ -66,6 +66,15 @@
         "jsonBody": "={{ JSON.stringify({ tasks: $('Extract Action Items into Quests').first().json.tasks }) }}",
         "options": {
           "timeout": 10000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Questo-Org-Id",
+              "value": "={{ $('Extract Action Items into Quests').first().json.orgId }}"
+            }
+          ]
         }
       },
       "id": "node-push-to-board",

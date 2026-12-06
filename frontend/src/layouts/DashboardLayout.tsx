@@ -13,7 +13,8 @@ import {
   LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
   PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
   Server, CheckCircle2, BellRing, ChevronsUpDown,
-  Loader2, Copy, RotateCcw, Play, ArrowRight, ShieldCheck, Lock, KeyRound
+  Loader2, Copy, RotateCcw, Play, ArrowRight, ShieldCheck, Lock, KeyRound,
+  TrendingUp, Mail
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -259,6 +260,9 @@ export const DashboardLayout: React.FC = () => {
     const commandLinks: SidebarLink[] = [
       { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
     ];
+    if (PERMISSIONS.canViewCompanyPulse(user)) {
+      commandLinks.push({ label: 'Company Pulse', path: '/app/company', icon: <TrendingUp className="w-4 h-4" /> });
+    }
     if (PERMISSIONS.canViewTeamAnalytics(user)) {
       commandLinks.push({ label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> });
     }
@@ -290,6 +294,9 @@ export const DashboardLayout: React.FC = () => {
       { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
       { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
     ];
+    if (PERMISSIONS.canUseHrMail(user)) {
+      peopleLinks.push({ label: 'Mail', path: '/app/mail', icon: <Mail className="w-4 h-4" /> });
+    }
     if (PERMISSIONS.canAccessTalent(user)) {
       peopleLinks.push({
         label: 'Talent Pipeline',

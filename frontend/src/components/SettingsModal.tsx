@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, X, Save, Check, Link as LinkIcon, Bot, RefreshCw } from 'lucide-react';
+import { Settings, X, Save, Check, Link as LinkIcon, RefreshCw } from 'lucide-react';
 import { ApiService } from '../services/api';
 
 interface SettingsModalProps {
@@ -12,7 +12,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   const currentConfig = ApiService.getSettings();
   
   const [gasUrl, setGasUrl] = useState(currentConfig.webAppUrl);
-  const [n8nUrl, setN8nUrl] = useState(currentConfig.n8nWebhookUrl);
   const [useLive, setUseLive] = useState(currentConfig.webAppUrl ? (currentConfig.useLiveBackend !== false) : false);
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -21,7 +20,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
     if (!isOpen) return;
     const fresh = ApiService.getSettings();
     setGasUrl(fresh.webAppUrl);
-    setN8nUrl(fresh.n8nWebhookUrl);
     setUseLive(fresh.webAppUrl ? fresh.useLiveBackend !== false : false);
     setSaved(false);
   }, [isOpen]);
@@ -31,7 +29,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   const handleSave = () => {
     ApiService.saveSettings({
       webAppUrl: gasUrl.trim(),
-      n8nWebhookUrl: n8nUrl.trim(),
       useLiveBackend: gasUrl.trim() ? useLive : false
     });
 
@@ -57,7 +54,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
         setUseLive(true);
         ApiService.saveSettings({
           webAppUrl: gasUrl.trim(),
-          n8nWebhookUrl: n8nUrl.trim(),
           useLiveBackend: true
         });
         if (onShowToast) {
@@ -135,22 +131,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
             </p>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1 flex items-center gap-1.5">
-              <Bot className="w-3.5 h-3.5 text-cyan-500" />
-              <span>n8n Webhook Trigger URL</span>
-            </label>
-            <input
-              type="text"
-              placeholder="https://your-n8n-instance.app/webhook/..."
-              value={n8nUrl}
-              onChange={e => setN8nUrl(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:border-transparent"
-            />
-            <p className="text-[11px] text-zinc-400 mt-1">
-              n8n workflow receiver for orchestrating Slack alerts and external dispatches.
-            </p>
-          </div>
 
           <div className="flex items-center gap-2 pt-1">
             <input

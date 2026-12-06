@@ -29,3 +29,4 @@ dist/
 dist-ssr/
 *.local
 .pnpm-debug.log*
+sync-env.sh

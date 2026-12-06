@@ -1,7 +1,8 @@
-import { Router } from 'express';
+import { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { sanitizePermissionsList } from '../services/userAuthService.js';
 import {
+  authenticateRequestActor,
   createWorkspaceViaGoogle,
   createWorkspaceWithOwner,
   exchangeGoogleHandoff,
@@ -9,7 +10,12 @@ import {
   inviteToWorkspace,
   joinWorkspaceByInviteCode,
   joinWorkspaceViaGoogle,
+  listWorkspaceConnections,
   listWorkspaceTeams,
+  MAX_ACTIVE_CONNECTIONS,
+  removeWorkspaceConnection,
+  requestWorkspaceConnection,
+  respondWorkspaceConnection,
   loginWorkspaceAccount,
   rotateWorkspaceInvite,
   updateMemberFunctionalRole,
@@ -22,6 +28,24 @@ export const workspacesRouter = Router();
 function getFrontendOrigin(reqOrigin?: string): string {
   if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) return reqOrigin.replace(/\/$/, '');
   return env.frontendUrl.split(',')[0]?.trim().replace(/\/$/, '') || 'http://localhost:5173';
+}
+
+/**
+ * The acting user is whoever the signed session token says, never an email typed into the request.
+ * Responds 401/403 and returns null when the caller is not signed in or not in this workspace.
+ */
+async function sessionActorEmail(req: Request, res: Response, workspaceId: string): Promise<string | null> {
+  const gate = await authenticateRequestActor(req.headers, workspaceId);
+  if (!gate.ok) {
+    res.status(gate.status).json({ status: 'error', message: gate.message });
+    return null;
+  }
+  const claimed = String(req.body?.actorEmail || '').trim().toLowerCase();
+  if (claimed && claimed !== gate.actor.email) {
+    res.status(403).json({ status: 'error', message: 'actorEmail does not match the signed-in account.' });
+    return null;
+  }
+  return gate.actor.email;
 }
 
 function sendErr(res: any, err: unknown, fallback = 'Workspace request failed') {
@@ -100,9 +124,14 @@ workspacesRouter.post('/auth/login', async (req, res, next) => {
 
 workspacesRouter.get('/workspaces/current', async (req, res) => {
   const workspaceId = String(req.query.workspaceId || '').trim();
-  const email = String(req.query.email || '').trim();
-  if (!workspaceId || !email) {
-    return res.status(400).json({ status: 'error', message: 'workspaceId and email query parameters are required.' });
+  if (!workspaceId) {
+    return res.status(400).json({ status: 'error', message: 'workspaceId query parameter is required.' });
+  }
+  const email = await sessionActorEmail(req, res, workspaceId);
+  if (!email) return;
+  const queried = String(req.query.email || '').trim().toLowerCase();
+  if (queried && queried !== email) {
+    return res.status(403).json({ status: 'error', message: 'You can only load your own workspace membership.' });
   }
   const state = await getWorkspaceStateForMember(workspaceId, email, getFrontendOrigin(req.headers.origin));
   if (!state) {
@@ -112,10 +141,8 @@ workspacesRouter.get('/workspaces/current', async (req, res) => {
 });
 
 workspacesRouter.post('/workspaces/:id/invite-code', async (req, res) => {
-  const actorEmail = String(req.body?.actorEmail || '').trim();
-  if (!actorEmail) {
-    return res.status(400).json({ status: 'error', message: 'actorEmail is required.' });
-  }
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
   try {
     const workspace = await rotateWorkspaceInvite(req.params.id, actorEmail, getFrontendOrigin(req.headers.origin));
     return res.json({ status: 'success', workspace });
@@ -125,14 +152,17 @@ workspacesRouter.post('/workspaces/:id/invite-code', async (req, res) => {
 });
 
 workspacesRouter.post('/workspaces/:id/invite', async (req, res) => {
-  const { actorEmail, email, name, role, customNote, permissionGrants } = req.body || {};
-  if (!actorEmail || !email || !String(email).includes('@')) {
-    return res.status(400).json({ status: 'error', message: 'actorEmail and a valid recipient email are required.' });
+  const { email, name, role, customNote, permissionGrants, sendEmail } = req.body || {};
+  if (!email || !String(email).includes('@')) {
+    return res.status(400).json({ status: 'error', message: 'A valid recipient email is required.' });
   }
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
   try {
     const result = await inviteToWorkspace({
       workspaceId: req.params.id,
-      actorEmail: String(actorEmail),
+      actorEmail,
+      sendEmail: sendEmail !== false,
       recipientEmail: String(email),
       recipientName: name ? String(name) : undefined,
       role: String(role || 'DEVELOPER'),
@@ -147,14 +177,16 @@ workspacesRouter.post('/workspaces/:id/invite', async (req, res) => {
 });
 
 workspacesRouter.patch('/workspaces/:id/member-role', async (req, res) => {
-  const { actorEmail, role } = req.body || {};
-  if (!actorEmail || !role) {
-    return res.status(400).json({ status: 'error', message: 'actorEmail and role are required.' });
+  const { role } = req.body || {};
+  if (!role) {
+    return res.status(400).json({ status: 'error', message: 'role is required.' });
   }
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
   try {
     const result = await updateMemberFunctionalRole({
       workspaceId: req.params.id,
-      actorEmail: String(actorEmail),
+      actorEmail,
       nextRole: String(role),
       frontendOrigin: getFrontendOrigin(req.headers.origin),
     });
@@ -170,14 +202,16 @@ workspacesRouter.get('/workspaces/:id/teams', (req, res) => {
 });
 
 workspacesRouter.post('/workspaces/:id/teams', async (req, res) => {
-  const { actorEmail, name, department, domain, memberEmails } = req.body || {};
-  if (!actorEmail || !name) {
-    return res.status(400).json({ status: 'error', message: 'actorEmail and team name are required.' });
+  const { name, department, domain, memberEmails } = req.body || {};
+  if (!name) {
+    return res.status(400).json({ status: 'error', message: 'Team name is required.' });
   }
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
   try {
     const data = await upsertWorkspaceTeam({
       workspaceId: req.params.id,
-      actorEmail: String(actorEmail),
+      actorEmail,
       name: String(name),
       department: department ? String(department) : undefined,
       domain: domain ? String(domain) : undefined,
@@ -190,19 +224,66 @@ workspacesRouter.post('/workspaces/:id/teams', async (req, res) => {
 });
 
 workspacesRouter.patch('/workspaces/:id/domain', async (req, res) => {
-  const { actorEmail, domain } = req.body || {};
-  if (!actorEmail || !domain) {
-    return res.status(400).json({ status: 'error', message: 'actorEmail and domain are required.' });
+  const { domain } = req.body || {};
+  if (!domain) {
+    return res.status(400).json({ status: 'error', message: 'domain is required.' });
   }
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
   try {
     const data = await updateWorkspaceDomain({
       workspaceId: req.params.id,
-      actorEmail: String(actorEmail),
+      actorEmail,
       domain: String(domain),
     });
     return res.json({ status: 'success', ...data });
   } catch (err) {
     return sendErr(res, err, 'Failed to update workspace domain');
+  }
+});
+
+/* ─── Connected workspaces (Creator-managed collaboration) ─── */
+workspacesRouter.get('/workspaces/:id/connections', async (req, res) => {
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
+  res.json({
+    status: 'success',
+    workspaceId: req.params.id,
+    maxConnections: MAX_ACTIVE_CONNECTIONS,
+    connections: listWorkspaceConnections(req.params.id),
+  });
+});
+
+workspacesRouter.post('/workspaces/:id/connections', async (req, res) => {
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
+  try {
+    const result = await requestWorkspaceConnection({ orgId: req.params.id, actorEmail, target: String(req.body?.target || ''), note: req.body?.note });
+    res.status(result.status === 'active' ? 200 : 201).json({ status: 'success', connection: result.status, partner: result.partner, connections: listWorkspaceConnections(req.params.id) });
+  } catch (err) {
+    sendErr(res, err, 'Could not send the connection request');
+  }
+});
+
+workspacesRouter.post('/workspaces/:id/connections/:partnerId/respond', async (req, res) => {
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
+  try {
+    const result = await respondWorkspaceConnection({ orgId: req.params.id, actorEmail, partnerId: req.params.partnerId, accept: req.body?.accept === true });
+    res.json({ status: 'success', connection: result.status, connections: listWorkspaceConnections(req.params.id) });
+  } catch (err) {
+    sendErr(res, err, 'Could not answer the request');
+  }
+});
+
+workspacesRouter.delete('/workspaces/:id/connections/:partnerId', async (req, res) => {
+  const actorEmail = await sessionActorEmail(req, res, req.params.id);
+  if (!actorEmail) return;
+  try {
+    await removeWorkspaceConnection({ orgId: req.params.id, actorEmail, partnerId: req.params.partnerId });
+    res.json({ status: 'success', connections: listWorkspaceConnections(req.params.id) });
+  } catch (err) {
+    sendErr(res, err, 'Could not disconnect');
   }
 });
 

@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { DictationResult, transcribeDictation } from './dictationPipeline.js';
 
 export type AiProviderName = 'groq' | 'aicredits' | 'openrouter' | 'gemini' | 'openai' | 'local-fallback';
 
@@ -27,6 +28,11 @@ export interface AudioTranscriptionResult {
   model: string;
   language?: string;
   durationSeconds?: number;
+  confidence?: DictationResult['confidence'];
+  segmentsTranscribed?: number;
+  dropped?: DictationResult['dropped'];
+  uncertain?: DictationResult['uncertain'];
+  corrected?: DictationResult['corrected'];
 }
 
 function stripJsonFences(raw: string): string {
@@ -151,6 +157,8 @@ export class AiService {
     fileName?: string;
     language?: string;
     prompt?: string;
+    /** Names and terms Whisper should spell right (workspace members, workspace name). */
+    vocabulary?: string[];
   }): Promise<AudioTranscriptionResult> {
     if (!isValidKey(env.groqApiKey)) {
       throw new Error('GROQ_API_KEY is not configured in backend/.env');
@@ -165,46 +173,25 @@ export class AiService {
     }
 
     const mime = params.mimeType || 'audio/webm';
-    const ext = mime.includes('wav')
-      ? 'wav'
-      : mime.includes('mp3') || mime.includes('mpeg')
-      ? 'mp3'
-      : mime.includes('mp4') || mime.includes('m4a')
-      ? 'm4a'
-      : mime.includes('ogg')
-      ? 'ogg'
-      : 'webm';
-    const fileName = params.fileName || `audio.${ext}`;
-    const model = env.groqTranscribeModel || 'whisper-large-v3';
-
-    const form = new FormData();
-    form.append('file', new Blob([buffer], { type: mime }), fileName);
-    form.append('model', model);
-    form.append('response_format', 'verbose_json');
-    if (params.language) form.append('language', params.language);
-    if (params.prompt) form.append('prompt', params.prompt);
-
-    const res = await fetch(`${env.groqBaseUrl}/audio/transcriptions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.groqApiKey}`,
-      },
-      body: form,
-      signal: AbortSignal.timeout(45000),
+    const result = await transcribeDictation({
+      audio: buffer,
+      mimeType: mime,
+      fileName: params.fileName,
+      language: params.language,
+      prompt: params.prompt,
+      vocabulary: params.vocabulary,
     });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Groq transcription failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
-    }
-
-    const json = (await res.json()) as any;
     return {
-      text: String(json?.text || '').trim(),
+      text: result.text,
       provider: 'groq',
-      model,
-      language: json?.language,
-      durationSeconds: typeof json?.duration === 'number' ? json.duration : undefined,
+      model: result.model,
+      language: result.language,
+      durationSeconds: result.durationSeconds,
+      confidence: result.confidence,
+      segmentsTranscribed: result.segmentsTranscribed,
+      dropped: result.dropped,
+      uncertain: result.uncertain,
+      corrected: result.corrected,
     };
   }
 

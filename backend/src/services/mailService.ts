@@ -43,6 +43,8 @@ export interface EmailAttachment {
   filename: string;
   content: string;
   contentType: string;
+  /** 'base64' when content carries binary file bytes (HR Mail uploads); default is utf8 text. */
+  encoding?: 'base64';
 }
 
 let cachedMailbox: HostingerMailboxInfo | null = null;
@@ -184,6 +186,7 @@ export async function sendSmtpEmail(
   params: {
     to: string[];
     cc?: string[];
+    bcc?: string[];
     replyTo?: string;
     fromEmail?: string;
     subject: string;
@@ -197,6 +200,7 @@ export async function sendSmtpEmail(
   const cfg = getSmtpConfig(override);
   const recipients = (params.to || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const ccList = (params.cc || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
+  const bccList = (params.bcc || []).map((e) => String(e || '').trim()).filter((e) => isValidEmail(e));
   const safeReplyTo = isValidEmail(params.replyTo) ? params.replyTo.trim() : undefined;
   const preferredFrom = isValidEmail(params.fromEmail) ? params.fromEmail!.trim() : cfg.from;
   const safeFrom = isValidEmail(preferredFrom) ? preferredFrom : 'team@questo.sbs';
@@ -230,6 +234,7 @@ export async function sendSmtpEmail(
       from: formattedFrom,
       to: recipients.join(', '),
       ...(ccList.length > 0 ? { cc: ccList.join(', ') } : {}),
+      ...(bccList.length > 0 ? { bcc: bccList.join(', ') } : {}),
       ...(safeReplyTo ? { replyTo: safeReplyTo } : {}),
       subject: stripHeaderControls(params.subject),
       text: params.text,
@@ -247,7 +252,7 @@ export async function sendSmtpEmail(
         ? {
             attachments: params.attachments.map((a) => ({
               filename: a.filename,
-              content: a.content,
+              content: a.encoding === 'base64' ? Buffer.from(a.content, 'base64') : a.content,
               contentType: a.contentType,
             })),
           }
@@ -394,7 +399,7 @@ export async function sendHostingerEmail(params: {
       params.attachments && params.attachments.length > 0
         ? params.attachments.map((a) => ({
             filename: a.filename,
-            content: Buffer.from(a.content, 'utf8').toString('base64'),
+            content: a.encoding === 'base64' ? a.content : Buffer.from(a.content, 'utf8').toString('base64'),
             contentType: a.contentType,
           }))
         : undefined;
@@ -468,6 +473,7 @@ export async function sendHostingerEmail(params: {
 export async function sendEmail(params: {
   to: string[];
   cc?: string[];
+  bcc?: string[];
   replyTo?: string;
   fromEmail?: string;
   subject: string;
@@ -479,6 +485,9 @@ export async function sendEmail(params: {
 }): Promise<SendMailResult> {
   if (isSmtpConfigured()) {
     return sendSmtpEmail(params);
+  }
+  if (params.bcc?.length) {
+    return { sent: false, from: getMailSenderAddress(), to: params.to, error: 'Bcc needs SMTP. Connect SMTP in Settings or remove the Bcc recipients.' };
   }
   if (isHostingerMailConfigured() || params.overrideToken) {
     return sendHostingerEmail(params);

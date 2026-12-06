@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { DataService, resolveRequestOrgId } from '../services/dataService.js';
-import { GitHubSlackNotification, resolveN8nWebhookUrl, SlackService } from '../services/slackService.js';
+import { GitHubSlackNotification, forwardToN8n, SlackService } from '../services/slackService.js';
+import { ActivityLedger, emailForGithubLogin, resolveGithubOrg } from '../services/activityLedger.js';
 import { WorkVerificationService } from '../services/workVerificationService.js';
-import { PullRequestRecord, store } from '../store/memoryStore.js';
+import { PullRequestRecord, store, TaskRecord } from '../store/memoryStore.js';
 
 export const githubWebhookRouter = Router();
 export const githubApiRouter = Router();
@@ -59,6 +60,55 @@ async function syncTaskFromPullRequest(
   return { taskSynced: Boolean(result.task), xpAwarded: result.xpAwarded };
 }
 
+/** Stable task id for a GitHub issue, e.g. GH-ATOFINITE5-QUESTO-42. */
+function issueTaskId(repo: string, num: number): string {
+  return `GH-${repo.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase()}-${num}`;
+}
+
+function issuePriority(labels: string[]): TaskRecord['priority'] {
+  const text = labels.join(' ').toLowerCase();
+  if (/p0|blocker|critical|urgent|sev ?1/.test(text)) return 'P0 - Blocker';
+  if (/p1|high|bug/.test(text)) return 'P1 - High';
+  if (/p3|low|chore|nice/.test(text)) return 'P3 - Low';
+  return 'P2 - Medium';
+}
+
+/** Mirror a GitHub issue into the org's quest board: opened/reopened → Backlog, closed → Done. */
+export async function syncIssueToBacklog(orgId: string, repo: string, issue: any, action: string): Promise<TaskRecord | null> {
+  const num = Number(issue?.number);
+  if (!Number.isFinite(num) || issue?.pull_request) return null;
+  const taskId = issueTaskId(repo, num);
+  const existing = (await DataService.getTasks(orgId)).find((t) => t.taskId === taskId);
+  const labels: string[] = Array.isArray(issue.labels) ? issue.labels.map((l: any) => String(l?.name || l || '')) : [];
+  const assigneeLogin = String(issue.assignee?.login || issue.assignees?.[0]?.login || '');
+  const assigneeEmail = emailForGithubLogin(assigneeLogin) || existing?.assigneeEmail || '';
+  const closed = action === 'closed' || issue.state === 'closed';
+  const status: TaskRecord['status'] = closed ? 'Done' : existing && existing.status !== 'Done' ? existing.status : 'Backlog';
+  const priority = issuePriority(labels);
+  const task: TaskRecord = {
+    taskId,
+    orgId,
+    title: String(issue.title || existing?.title || `Issue #${num}`).slice(0, 200),
+    description: `${String(issue.body || '').slice(0, 1500)}\n\nGitHub: ${String(issue.html_url || '')}`.trim(),
+    assignee: assigneeLogin || existing?.assignee || 'Unassigned',
+    assigneeEmail,
+    priority,
+    status,
+    xpBounty: existing?.xpBounty ?? (priority === 'P0 - Blocker' ? 80 : priority === 'P1 - High' ? 50 : 30),
+    createdAt: existing?.createdAt || String(issue.created_at || new Date().toISOString()),
+    deadline: existing?.deadline || '',
+    completedAt: closed ? String(issue.closed_at || new Date().toISOString()) : undefined,
+    blockerDetails: priority === 'P0 - Blocker' ? `GitHub issue #${num} labelled ${labels.join(', ')}` : existing?.blockerDetails,
+    repo,
+    tags: Array.from(new Set(['github', 'issue', ...labels.filter(Boolean).slice(0, 6)])),
+  };
+  await DataService.upsertTask(task);
+  if (priority === 'P0 - Blocker' && !closed && (!existing || existing.priority !== 'P0 - Blocker')) {
+    void SlackService.notifyOperationalEvent({ type: 'TASK_BLOCKED', taskId, title: task.title, assignee: task.assignee, priority });
+  }
+  return task;
+}
+
 async function verifyLinkedTaskAsync(linkedTaskId?: string): Promise<void> {
   if (!linkedTaskId) return;
   const tasks = await DataService.getTasks();
@@ -110,13 +160,16 @@ githubWebhookRouter.post(
     }
 
     const repo = String(payload?.repository?.full_name || 'unknown/repo');
+    const senderLogin = String(payload?.sender?.login || '');
+    const orgId = resolveGithubOrg({ queryOrg: req.query.org, senderLogin, repo });
+    const senderEmail = emailForGithubLogin(senderLogin);
 
     if (event === 'ping') {
       const slack = await SlackService.notifyGitHubEvent({ event: 'ping', repo });
       return res.json({ status: 'ok', event: 'ping', zen: payload?.zen || 'pong', slack });
     }
 
-    let automationResult: Record<string, unknown> = { event, repo };
+    let automationResult: Record<string, unknown> = { event, repo, orgId: orgId || null };
     let slackPayload: GitHubSlackNotification = { event, repo };
 
     if (event === 'pull_request' && payload?.pull_request) {
@@ -167,6 +220,19 @@ githubWebhookRouter.post(
         checksConclusion: existing?.checksConclusion || 'pending',
       };
       upsertPullRequest(record);
+      if (orgId && (action === 'opened' || (action === 'closed' && pr.merged))) {
+        ActivityLedger.record({
+          id: `gh-pr-${prId}-${action}`,
+          orgId,
+          source: 'github',
+          kind: action === 'opened' ? 'pr_opened' : 'pr_merged',
+          actorLogin: record.authorLogin,
+          actorEmail: emailForGithubLogin(record.authorLogin),
+          title: record.title,
+          url: record.url,
+          at: action === 'opened' ? createdAt : mergedAt,
+        });
+      }
 
       const sync = targetTaskStatus
         ? await syncTaskFromPullRequest(linkedTaskId, targetTaskStatus)
@@ -231,6 +297,19 @@ githubWebhookRouter.post(
         checksConclusion: existing?.checksConclusion || 'pending',
       };
       upsertPullRequest(record);
+      if (orgId && reviewer) {
+        ActivityLedger.record({
+          id: `gh-review-${review.id || `${prId}-${reviewer}-${submittedAt}`}`,
+          orgId,
+          source: 'github',
+          kind: 'pr_review',
+          actorLogin: reviewer,
+          actorEmail: emailForGithubLogin(reviewer),
+          title: `Reviewed ${record.title}`,
+          url: record.url,
+          at: submittedAt,
+        });
+      }
       void verifyLinkedTaskAsync(record.linkedTaskId);
       automationResult = { ...automationResult, prId, reviewState, reviewer, timeToFirstReviewHours: record.timeToFirstReviewHours };
       slackPayload = {
@@ -265,6 +344,74 @@ githubWebhookRouter.post(
         commentPath,
         commentBody,
       };
+    } else if (event === 'issues' && payload?.issue) {
+      const issue = payload.issue;
+      const action = String(payload.action || '');
+      const tracked = ['opened', 'reopened', 'edited', 'closed', 'assigned', 'unassigned', 'labeled'].includes(action);
+      const task = orgId && tracked ? await syncIssueToBacklog(orgId, repo, issue, action) : null;
+      if (orgId && task && (action === 'opened' || action === 'closed')) {
+        ActivityLedger.record({
+          id: `gh-issue-${repo}#${issue.number}-${action}-${issue.updated_at || ''}`,
+          orgId,
+          source: 'github',
+          kind: action === 'opened' ? 'issue_opened' : 'issue_closed',
+          actorLogin: senderLogin,
+          actorEmail: senderEmail,
+          title: task.title,
+          url: String(issue.html_url || ''),
+        });
+      }
+      automationResult = {
+        ...automationResult,
+        action,
+        issueNumber: issue.number,
+        taskId: task?.taskId,
+        taskStatus: task?.status,
+        ...(orgId ? {} : { warning: 'No QuestO workspace matched this repository. Add ?org=<workspace id> to the webhook URL.' }),
+      };
+      slackPayload = {
+        event,
+        repo,
+        action,
+        prNumber: Number(issue.number),
+        prTitle: String(issue.title || ''),
+        prUrl: String(issue.html_url || ''),
+        author: senderLogin,
+        linkedTaskId: task?.taskId,
+        taskSynced: Boolean(task),
+      };
+    } else if (event === 'push') {
+      const commits: any[] = Array.isArray(payload?.commits) ? payload.commits : [];
+      const branch = String(payload?.ref || '').replace(/^refs\/heads\//, '');
+      const pusher = String(payload?.pusher?.name || senderLogin);
+      if (orgId && commits.length > 0 && !payload?.deleted) {
+        ActivityLedger.record({
+          id: `gh-push-${repo}-${payload.after || Date.now()}`,
+          orgId,
+          source: 'github',
+          kind: 'push',
+          actorLogin: senderLogin || pusher,
+          actorEmail: senderEmail || emailForGithubLogin(pusher),
+          title: `${commits.length} commit${commits.length === 1 ? '' : 's'} to ${branch}: ${String(commits[commits.length - 1]?.message || '').split('\n')[0].slice(0, 120)}`,
+          url: String(payload?.compare || ''),
+          count: commits.length,
+          at: String(payload?.head_commit?.timestamp || new Date().toISOString()),
+        });
+      }
+      // Commits that mention a quest id (QST-12) move that quest to In Progress.
+      const mentioned = new Set<string>();
+      for (const c of commits) {
+        const id = extractTaskId(String(c?.message || ''));
+        if (id) mentioned.add(id);
+      }
+      for (const id of mentioned) {
+        const t = store.tasks.find((x) => x.taskId.toUpperCase() === id && (x.status === 'Backlog' || x.status === 'Ready'));
+        if (t) await DataService.updateTaskStatus(t.taskId, 'In Progress', orgId);
+      }
+      automationResult = { ...automationResult, branch, commits: commits.length, linkedTasks: Array.from(mentioned) };
+      // Pushes are frequent: tracked in QuestO, not announced in Slack.
+      forwardToN8n('questo-github-webhook', automationResult);
+      return res.json({ status: 'ok', ...automationResult });
     } else if (event === 'check_suite' && payload?.check_suite) {
       const suite = payload.check_suite;
       const prs = Array.isArray(suite.pull_requests) ? suite.pull_requests : [];
@@ -284,15 +431,7 @@ githubWebhookRouter.post(
 
     const slack = await SlackService.notifyGitHubEvent(slackPayload);
 
-    const n8nUrl = resolveN8nWebhookUrl();
-    if (n8nUrl) {
-      fetch(n8nUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: 'questo-github-webhook', ...automationResult }),
-        signal: AbortSignal.timeout(8000),
-      }).catch(() => {});
-    }
+    forwardToN8n('questo-github-webhook', automationResult);
 
     return res.json({ status: 'ok', ...automationResult, slack });
   }

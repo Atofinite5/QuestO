@@ -15,7 +15,14 @@ import {
   verifyAuthToken,
   verifyPassword,
 } from '../services/userAuthService.js';
-import { ensureWorkspaceInviteForIamUser, isWorkspaceCreator } from '../services/workspaceService.js';
+import {
+  ensureWorkspaceInviteForIamUser,
+  isWorkspaceCreator,
+  mayChangePermissions,
+  PERMISSION_GRANT_DENIED,
+  permissionsChanged,
+  removeWorkspaceMember,
+} from '../services/workspaceService.js';
 import { PermissionKey, store, WorkspaceUserRecord } from '../store/memoryStore.js';
 import { isValidEmail } from '../utils/security.js';
 
@@ -104,56 +111,25 @@ async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<Iam
     };
   }
 
-  const rawEmail = String(req.headers['x-questo-actor'] || req.body?.actorEmail || '').trim().toLowerCase();
-  if (!rawEmail) {
-    return {
-      authorized: false,
-      statusCode: 401,
-      email: '',
-      role: '',
-      orgId: targetOrgId || '',
-      isCreator: false,
-      reason: 'Authentication token is required.',
-    };
-  }
-
-  const callerRecord = await DataService.getWorkspaceUserByEmail(rawEmail);
-  if (!callerRecord) {
-    return {
-      authorized: false,
-      statusCode: 401,
-      email: rawEmail,
-      role: '',
-      orgId: targetOrgId || '',
-      isCreator: false,
-      reason: 'Valid authenticated session is required.',
-    };
-  }
-
-  const creator = isRecordCreator(callerRecord, targetOrgId);
-  if (callerRecord.status === 'Suspended') {
-    return { authorized: false, statusCode: 403, email: rawEmail, role: callerRecord.role, orgId: callerRecord.orgId, isCreator: creator, reason: 'Account is suspended.' };
-  }
-  const perms = computeEffectivePermissions(callerRecord.role, callerRecord.permissionGrants, callerRecord.permissionRevokes, creator);
-  const isHierarchy = HIERARCHY_ROLES.has(callerRecord.role) || creator;
-  const canManage = isHierarchy && (callerRecord.role === 'SUPER_ADMIN' || creator || perms.includes('manage_users'));
-  const orgMatch = callerRecord.role === 'SUPER_ADMIN' || !targetOrgId || callerRecord.orgId === targetOrgId;
+  // No signed session token: never fall back to an email typed into a header or body (impersonation).
   return {
-    authorized: canManage && orgMatch,
-    statusCode: canManage && orgMatch ? 200 : 403,
-    email: rawEmail,
-    role: callerRecord.role,
-    orgId: callerRecord.orgId,
-    isCreator: creator,
-    reason: !isHierarchy
-      ? 'Administration is restricted to Hierarchy leadership.'
-      : !canManage
-      ? 'Insufficient RBAC permissions for User Management.'
-      : !orgMatch
-      ? 'Cross-organization access denied.'
-      : undefined,
+    authorized: false,
+    statusCode: 401,
+    email: '',
+    role: '',
+    orgId: targetOrgId || '',
+    isCreator: false,
+    reason: 'Sign-in required.',
   };
 }
+
+/** Granting/revoking permissions and acting on Hierarchy members belongs to the Workspace Creator alone. */
+function callerCanDelegate(caller: IamCaller): boolean {
+  return caller.isCreator || caller.role === 'SUPER_ADMIN';
+}
+
+const ONLY_CREATOR_FOR_HIERARCHY =
+  'Only the Workspace Creator can add, change, suspend, reset or remove Hierarchy members (CEO, CTO, CMO, CBO, HR).';
 
 async function resolveCompanyName(orgId: string): Promise<string> {
   if (!orgId || orgId === GOVERNING_ORG_ID) return 'Questo Global HQ';
@@ -171,7 +147,7 @@ async function syncTeamDirectoryUser(user: WorkspaceUserRecord): Promise<void> {
       .slice(0, 2)
       .toUpperCase() || 'QU';
 
-  await DataService.upsertTeamMember({
+  await DataService.upsertTeamProfile({
     email: user.email,
     orgId: user.orgId,
     name: user.name,
@@ -536,6 +512,22 @@ usersRouter.post('/users/invite', async (req: Request, res: Response) => {
   const grants = sanitizePermissionsList(permissionGrants);
   const revokes = sanitizePermissionsList(permissionRevokes);
   const effectivePermissions = computeEffectivePermissions(requestedRole, grants, revokes);
+  if (!callerCanDelegate(caller)) {
+    if (HIERARCHY_ROLES.has(requestedRole)) {
+      return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+    }
+  }
+  if (
+    !mayChangePermissions({
+      callerRole: caller.role,
+      callerIsCreator: caller.isCreator,
+      callerCanManage: caller.authorized,
+      targetRole: requestedRole,
+      changed: effectivePermissions,
+    })
+  ) {
+    return res.status(403).json({ status: 'error', message: PERMISSION_GRANT_DENIED });
+  }
   const tempPassword = generateTempPassword(16);
   const passwordHash = hashPassword(tempPassword);
   const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
@@ -718,12 +710,29 @@ usersRouter.patch('/users/:email/permissions', async (req: Request, res: Respons
       : existing.permissionRevokes;
 
   const nextEffective = computeEffectivePermissions(nextRole, nextGrants, nextRevokes, targetIsCreator);
-  const hadManage = computeEffectivePermissions(
+  const prevEffective = computeEffectivePermissions(
     existing.role,
     existing.permissionGrants,
     existing.permissionRevokes,
     targetIsCreator
-  ).includes('manage_users');
+  );
+  if (!callerCanDelegate(caller)) {
+    if (HIERARCHY_ROLES.has(existing.role) || (HIERARCHY_ROLES.has(nextRole) && nextRole !== existing.role)) {
+      return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+    }
+  }
+  if (
+    !mayChangePermissions({
+      callerRole: caller.role,
+      callerIsCreator: caller.isCreator,
+      callerCanManage: caller.authorized,
+      targetRole: nextRole,
+      changed: permissionsChanged(prevEffective, nextEffective),
+    })
+  ) {
+    return res.status(403).json({ status: 'error', message: PERMISSION_GRANT_DENIED });
+  }
+  const hadManage = prevEffective.includes('manage_users');
   const keepsManage = nextEffective.includes('manage_users');
 
   if (hadManage && !keepsManage) {
@@ -785,6 +794,10 @@ usersRouter.patch('/users/:email/status', async (req: Request, res: Response) =>
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
   }
 
+  if (HIERARCHY_ROLES.has(existing.role) && !callerCanDelegate(caller)) {
+    return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+  }
+
   if (nextStatus === 'Suspended') {
     if (isRecordCreator(existing, orgId)) {
       return res.status(403).json({ status: 'error', message: 'Workspace Creator account cannot be suspended.' });
@@ -830,6 +843,12 @@ usersRouter.post('/users/:email/reset-credentials', async (req: Request, res: Re
   const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
   if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
+  }
+  if (isRecordCreator(existing, orgId) && !caller.isCreator && caller.role !== 'SUPER_ADMIN') {
+    return res.status(403).json({ status: 'error', message: "Only the Workspace Creator can reset the Creator's credentials." });
+  }
+  if (HIERARCHY_ROLES.has(existing.role) && !callerCanDelegate(caller)) {
+    return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
 
   const tempPassword = generateTempPassword(16);
@@ -916,6 +935,9 @@ usersRouter.delete('/users/:email', async (req: Request, res: Response) => {
     if (isRecordCreator(existing, orgId)) {
       return res.status(403).json({ status: 'error', message: 'Workspace Creator account cannot be deleted.' });
     }
+    if (HIERARCHY_ROLES.has(existing.role) && !callerCanDelegate(caller)) {
+      return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
+    }
     const admins = await countActiveAdmins(existing.orgId);
     const isAdmin = computeEffectivePermissions(
       existing.role,
@@ -928,10 +950,11 @@ usersRouter.delete('/users/:email', async (req: Request, res: Response) => {
     }
   }
 
+  const leftRoster = removeWorkspaceMember(orgId || existing?.orgId, targetEmail);
   const removedWorkspace = await DataService.removeWorkspaceUser(targetEmail, orgId || undefined);
   const removedTeam = await DataService.removeTeamMember(targetEmail, orgId || undefined);
 
-  if (!removedWorkspace && !removedTeam) {
+  if (!removedWorkspace && !removedTeam && !leftRoster) {
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
   }
 
