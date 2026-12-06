@@ -1890,6 +1890,33 @@ export class ApiService {
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
   }
 
+  public static async getOrganizationMembersForImpersonation(orgId: string): Promise<Array<{
+    email: string;
+    name: string;
+    role: string;
+    position: string;
+    department: string;
+    status: string;
+    isCreator: boolean;
+    permissions: PermissionKey[];
+  }>> {
+    if (!orgId) return [];
+    const res = await this.requestJsonStrict<{
+      status: string;
+      members?: Array<{
+        email: string;
+        name: string;
+        role: string;
+        position: string;
+        department: string;
+        status: string;
+        isCreator: boolean;
+        permissions: PermissionKey[];
+      }>;
+    }>(`/api/orgs/${encodeURIComponent(orgId)}/members`);
+    return res.ok && Array.isArray(res.data?.members) ? res.data.members : [];
+  }
+
   public static async createOrganization(
     name: string,
     plan: TenantOrgItem['plan'],

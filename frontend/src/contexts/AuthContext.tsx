@@ -1,8 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import type { FunctionalRole, User, UserRole, WorkspaceSummary } from '../types';
+import type { FunctionalRole, PermissionKey, User, UserRole, WorkspaceSummary } from '../types';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG } from '../lib/permissions';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApiService, TenantOrgItem } from '../services/api';
+
+export interface ImpersonatedUserPersona {
+  email: string;
+  name: string;
+  role: UserRole;
+  position?: string;
+  permissions: PermissionKey[];
+  isCreator?: boolean;
+  isSimulatedRole?: boolean;
+}
 
 export const GOVERNING_ORG_ID = 'questo-global-platform';
 const ACTIVE_TENANT_STORAGE_KEY = 'questo_active_tenant_org';
@@ -45,6 +56,12 @@ interface AuthContextType {
   isGoverningMode: boolean;
   assumedRole: UserRole | null;
   setAssumedRole: (role: UserRole | null) => void;
+  impersonatedUser: ImpersonatedUserPersona | null;
+  impersonateVisitAll: boolean;
+  setImpersonateVisitAll: (enabled: boolean) => void;
+  impersonateMember: (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>) => void;
+  impersonateRole: (role: UserRole) => void;
+  clearImpersonation: () => void;
   enterTenantOrg: (org: TenantOrgItem) => void;
   exitToGoverningOrg: () => void;
   completePasswordRotation: (
@@ -198,6 +215,8 @@ async function loadCompanyUser(session: Session): Promise<User> {
 const DEMO_USER_STORAGE_KEY = 'questo_demo_user';
 const AUTH_TOKEN_STORAGE_KEY = 'questo_auth_token';
 const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
+const IMPERSONATED_USER_STORAGE_KEY = 'questo_impersonated_user';
+const IMPERSONATE_VISIT_ALL_KEY = 'questo_impersonate_visit_all';
 const WORKSPACE_STORAGE_KEY = 'questo_workspace';
 
 function readValidStoredDemoUser(): User | null {
@@ -256,6 +275,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return savedRole || null;
     }
     return null;
+  });
+  const [impersonatedUser, setImpersonatedUserState] = useState<ImpersonatedUserPersona | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(IMPERSONATED_USER_STORAGE_KEY);
+        if (raw) return JSON.parse(raw) as ImpersonatedUserPersona;
+      } catch {
+        localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
+      }
+    }
+    return null;
+  });
+  const [impersonateVisitAll, setImpersonateVisitAllState] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const raw = localStorage.getItem(IMPERSONATE_VISIT_ALL_KEY);
+      if (raw === 'false') return false;
+    }
+    return true;
   });
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -403,6 +440,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       sessionStorage.setItem(sessionKey, '1');
       recordAuthAudit(user, 'SESSION_ACTIVE', 'session-restore');
     }
+    // Ensure Super Admin session always holds a signed backend JWT for cross-org inspection
+    if (user.role === 'SUPER_ADMIN' && !localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)) {
+      const match = DEV_ACCOUNTS.find((a) => a.email.toLowerCase() === user.email.toLowerCase());
+      if (match) {
+        void ApiService.loginWithWorkspaceCredentials(match.email, match.password).then((res) => {
+          if (res.ok && res.token) {
+            localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, res.token);
+            ApiService.setAuthContext({ token: res.token });
+          }
+        });
+      }
+    }
   }, [user?.email, user?.role]);
 
   /**
@@ -413,6 +462,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const applySession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null, token?: string) => {
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
+    setImpersonatedUserState(null);
     ApiService.setActiveOrgId(nextUser.role === 'SUPER_ADMIN' ? '' : nextUser.companyId);
     const nextToken =
       token === undefined
@@ -425,6 +475,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
         localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(nextUser));
         if (nextToken) localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
         else localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
@@ -437,8 +488,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginAsDevUser = useCallback(async (account: DevAccount) => {
     const prevUser = user;
-    const devUser = makeUserFromDevAccount(account);
-    applySession(devUser, null, '');
+    const remote = await ApiService.loginWithWorkspaceCredentials(account.email, account.password).catch(() => ({
+      ok: false,
+      status: 0,
+      user: undefined,
+      token: undefined,
+    }));
+    const devUser = remote.ok && remote.user ? remote.user : makeUserFromDevAccount(account);
+    applySession(devUser, null, remote.ok && remote.token ? remote.token : '');
     recordAuthAudit(
       devUser,
       prevUser ? 'ROLE_SWITCH' : 'USER_LOGIN',
@@ -470,27 +527,103 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [user]);
 
-  const setAssumedRole = useCallback((nextRole: UserRole | null) => {
-    if (!user || user.role !== 'SUPER_ADMIN') return;
-    const normalized = nextRole === 'SUPER_ADMIN' ? null : nextRole;
-    setAssumedRoleState(normalized);
+  const setImpersonateVisitAll = useCallback((enabled: boolean) => {
+    setImpersonateVisitAllState(enabled);
     if (typeof window !== 'undefined') {
       try {
-        if (normalized) localStorage.setItem(ASSUMED_ROLE_STORAGE_KEY, normalized);
-        else localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.setItem(IMPERSONATE_VISIT_ALL_KEY, enabled ? 'true' : 'false');
       } catch {}
     }
-  }, [user]);
+  }, []);
+
+  const clearImpersonation = useCallback(() => {
+    setAssumedRoleState(null);
+    setImpersonatedUserState(null);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
+      } catch {}
+    }
+  }, []);
+
+  const impersonateMember = useCallback(
+    (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>) => {
+      if (!user || user.role !== 'SUPER_ADMIN') return;
+      const fullPersona: ImpersonatedUserPersona = { ...persona, isSimulatedRole: false };
+      setImpersonatedUserState(fullPersona);
+      setAssumedRoleState(persona.role);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(IMPERSONATED_USER_STORAGE_KEY, JSON.stringify(fullPersona));
+          localStorage.setItem(ASSUMED_ROLE_STORAGE_KEY, persona.role);
+        } catch {}
+      }
+      void ApiService.recordSecurityEvent({
+        category: 'AUTH',
+        action: 'SUPER_ADMIN_IMPERSONATION',
+        severity: 'INFO',
+        actorEmail: user.email,
+        actorName: user.name,
+        actorRole: 'SUPER_ADMIN',
+        companyId: activeTenantOrg?.id || GOVERNING_ORG_ID,
+        method: 'impersonate-member',
+        metadata: { targetEmail: persona.email, targetRole: persona.role, orgName: activeTenantOrg?.name },
+      });
+    },
+    [user, activeTenantOrg]
+  );
+
+  const impersonateRole = useCallback(
+    (nextRole: UserRole) => {
+      if (!user || user.role !== 'SUPER_ADMIN') return;
+      if (nextRole === 'SUPER_ADMIN') {
+        clearImpersonation();
+        return;
+      }
+      const simulated: ImpersonatedUserPersona = {
+        email: user.email,
+        name: `${user.name} (${nextRole.replace('_', ' ')})`,
+        role: nextRole,
+        position: `${nextRole.replace('_', ' ')} Preview`,
+        permissions: [...(DEFAULT_ROLE_PERMISSIONS[nextRole] || [])],
+        isCreator: false,
+        isSimulatedRole: true,
+      };
+      setAssumedRoleState(nextRole);
+      setImpersonatedUserState(simulated);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(ASSUMED_ROLE_STORAGE_KEY, nextRole);
+          localStorage.setItem(IMPERSONATED_USER_STORAGE_KEY, JSON.stringify(simulated));
+        } catch {}
+      }
+    },
+    [user, clearImpersonation]
+  );
+
+  const setAssumedRole = useCallback(
+    (nextRole: UserRole | null) => {
+      if (!nextRole || nextRole === 'SUPER_ADMIN') {
+        clearImpersonation();
+        return;
+      }
+      impersonateRole(nextRole);
+    },
+    [clearImpersonation, impersonateRole]
+  );
 
   const exitToGoverningOrg = useCallback(() => {
     const prevOrg = activeTenantOrg;
     ApiService.setActiveOrgId('');
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
+    setImpersonatedUserState(null);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+        localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
       } catch {}
     }
     if (user && prevOrg) {
@@ -786,22 +919,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const effectiveUser = useMemo<User | null>(() => {
     if (!user) return null;
     if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
+      const targetRole = impersonatedUser?.role || assumedRole || 'SUPER_ADMIN';
+      const targetName = impersonatedUser?.name || user.name;
+      const targetEmail = impersonatedUser?.email || user.email;
+      const targetPerms: PermissionKey[] = impersonateVisitAll
+        ? PERMISSION_CATALOG.map((p) => p.key)
+        : impersonatedUser
+        ? impersonatedUser.permissions
+        : assumedRole
+        ? DEFAULT_ROLE_PERMISSIONS[assumedRole] || []
+        : PERMISSION_CATALOG.map((p) => p.key);
       return {
         ...user,
-        role: assumedRole || 'SUPER_ADMIN',
+        id: impersonatedUser && !impersonatedUser.isSimulatedRole ? `imp-${impersonatedUser.email}` : user.id,
+        email: targetEmail,
+        name: targetName,
+        role: targetRole,
+        position: impersonatedUser?.position || user.position,
+        isCreator: impersonateVisitAll ? true : Boolean(impersonatedUser?.isCreator),
+        permissions: targetPerms,
+        avatarColor: ROLE_STYLE[targetRole] || user.avatarColor,
+        initials:
+          targetName
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join('')
+            .slice(0, 2)
+            .toUpperCase() || user.initials,
         companyId: activeTenantOrg.id,
         companyName: activeTenantOrg.name,
       };
     }
     return user;
-  }, [user, activeTenantOrg, assumedRole]);
+  }, [user, activeTenantOrg, assumedRole, impersonatedUser, impersonateVisitAll]);
 
   useEffect(() => {
     ApiService.setAuthContext({
-      role: effectiveUser?.role || '',
+      role: user?.role === 'SUPER_ADMIN' && !impersonatedUser ? user.role : effectiveUser?.role || '',
       email: effectiveUser?.email || '',
     });
-  }, [effectiveUser?.role, effectiveUser?.email]);
+  }, [user?.role, impersonatedUser, effectiveUser?.role, effectiveUser?.email]);
 
   const isGoverningMode = Boolean(user?.role === 'SUPER_ADMIN' && !activeTenantOrg);
 
@@ -814,6 +971,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isGoverningMode,
       assumedRole: user?.role === 'SUPER_ADMIN' ? assumedRole : null,
       setAssumedRole,
+      impersonatedUser: user?.role === 'SUPER_ADMIN' ? impersonatedUser : null,
+      impersonateVisitAll: user?.role === 'SUPER_ADMIN' ? impersonateVisitAll : false,
+      setImpersonateVisitAll,
+      impersonateMember,
+      impersonateRole,
+      clearImpersonation,
       enterTenantOrg,
       exitToGoverningOrg,
       completePasswordRotation,
@@ -833,7 +996,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoAccounts: DEV_ACCOUNTS,
       devAccounts: DEV_ACCOUNTS,
     }),
-    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, completeSlackJoin, completeGoogleCode, createWorkspaceWithGoogle, joinWorkspaceWithGoogle, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
+    [effectiveUser, user, workspace, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, impersonatedUser, impersonateVisitAll, setImpersonateVisitAll, impersonateMember, impersonateRole, clearImpersonation, enterTenantOrg, exitToGoverningOrg, completePasswordRotation, createWorkspace, joinWorkspace, switchFunctionalRole, completeSlackJoin, completeGoogleCode, createWorkspaceWithGoogle, joinWorkspaceWithGoogle, refreshWorkspace, isLoading, login, loginAsDevUser, logout]
   );
 
   return (

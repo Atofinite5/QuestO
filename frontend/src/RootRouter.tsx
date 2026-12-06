@@ -70,11 +70,17 @@ function RequireRole({
   featureTitle: string; 
   children: React.ReactNode; 
 }) {
-  const { user } = useAuth();
-  const roleAllowed = Boolean(user && (allowedRoles.includes(user.role) || user.isCreator));
-  const allowed = Boolean(roleAllowed && (!permissionCheck || permissionCheck(user)));
+  const { user, baseUser, impersonateVisitAll } = useAuth();
+  const superAdminFullAccess = Boolean(baseUser?.role === 'SUPER_ADMIN' && impersonateVisitAll);
+  const roleOrPermAllowed = Boolean(
+    user &&
+      (superAdminFullAccess ||
+        user.role === 'SUPER_ADMIN' ||
+        user.isCreator ||
+        (permissionCheck ? permissionCheck(user) : allowedRoles.includes(user.role)))
+  );
 
-  if (!allowed) {
+  if (!roleOrPermAllowed) {
     return (
       <AccessDenied 
         featureTitle={featureTitle} 

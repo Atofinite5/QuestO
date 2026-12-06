@@ -502,6 +502,20 @@ export const PlatformAdminPage: React.FC = () => {
                             <button
                               type="button"
                               disabled={org.status === 'SUSPENDED'}
+                              onClick={() => {
+                                handleOpenTenantWorkspace(org, '/app');
+                                window.setTimeout(() => {
+                                  window.dispatchEvent(new CustomEvent('questo:open-impersonation'));
+                                }, 80);
+                              }}
+                              title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Impersonate any member or role inside ${org.name}`}
+                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <span>Impersonate</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={org.status === 'SUSPENDED'}
                               onClick={() => handleOpenTenantWorkspace(org, '/app/users')}
                               title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Manage users & permissions for ${org.name}`}
                               className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"

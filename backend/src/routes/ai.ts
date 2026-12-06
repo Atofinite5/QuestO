@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { DataService, resolveRequestOrgId } from '../services/dataService.js';
 import { AiService } from '../services/aiService.js';
-import { store } from '../store/memoryStore.js';
+import { store, PermissionKey } from '../store/memoryStore.js';
 import { authenticateRequestActor, getAllWorkspaceDirectoryEntries, getWorkspaceName } from '../services/workspaceService.js';
 import { isInternalIntegration } from '../services/slackService.js';
+import { computeEffectivePermissions, DEFAULT_ROLE_PERMISSIONS, verifyAuthToken } from '../services/userAuthService.js';
 
 export const aiRouter = Router();
 
@@ -72,13 +73,25 @@ aiRouter.post('/agent', async (req, res) => {
   const topLeader = [...team].sort((a, b) => b.totalXp - a.totalXp)[0];
   const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
 
-  const isRestrictedRole = ['DEVELOPER', 'MARKETER', 'OTHER', 'INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase());
-  const canResolveBlockers = ['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(role);
-  const canApproveLeaves = ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
-  const canManageTasks = ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const tokenPayload = bearer ? verifyAuthToken(bearer) : null;
+  const iamUser = userEmail ? await DataService.getWorkspaceUserByEmail(userEmail) : null;
+  const effectivePerms = new Set<PermissionKey>(
+    tokenPayload?.role === 'SUPER_ADMIN'
+      ? computeEffectivePermissions('SUPER_ADMIN')
+      : iamUser
+      ? computeEffectivePermissions(iamUser.role, iamUser.permissionGrants, iamUser.permissionRevokes, Boolean(iamUser.isCreator))
+      : DEFAULT_ROLE_PERMISSIONS[role] || []
+  );
+
+  const isRestrictedRole = ['DEVELOPER', 'MARKETER', 'OTHER', 'INTERN', 'ENGINEER', 'TRIAL_CANDIDATE'].includes(role.toUpperCase()) && effectivePerms.size === 0;
+  const canResolveBlockers = effectivePerms.has('resolve_blockers') || ['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(role);
+  const canApproveLeaves = effectivePerms.has('approve_leaves') || ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
+  const canManageTasks = effectivePerms.has('assign_tasks') || ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(role);
   const validRoutes = isRestrictedRole
     ? ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings']
-    : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings', '/app/talent', '/app/analytics'];
+    : ['/app', '/app/standups', '/app/tasks', '/app/roadmaps', '/app/team', '/app/leaves', '/app/meetings', '/app/talent', '/app/analytics', '/app/company', '/app/users', '/app/settings'];
 
   const myOpenTasks = userEmail
     ? openTasks.filter(
@@ -148,7 +161,7 @@ aiRouter.post('/agent', async (req, res) => {
   if (canManageTasks && blockedTasks.length > 0) {
     const targetTask = blockedTasks[0];
     const backupMember = [...team]
-      .filter((m) => m.email.toLowerCase() !== (targetTask.assigneeEmail || '').toLowerCase() && (m.role === 'ENGINEER' || m.role === 'TEAM_LEAD'))
+      .filter((m) => m.email.toLowerCase() !== (targetTask.assigneeEmail || '').toLowerCase() && (m.role === 'DEVELOPER' || m.role === 'ENGINEER' || m.role === 'TEAM_LEAD'))
       .sort((a, b) => b.deliveryReliability - a.deliveryReliability)[0];
     if (backupMember) {
       addedReassignAction = true;
@@ -387,11 +400,22 @@ aiRouter.post('/agent', async (req, res) => {
 aiRouter.post('/agent/execute', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
   const { actionType, role, payload } = req.body || {};
-  const actorRole = String(role || '').toUpperCase();
-  const actorEmail = String(req.body?.actorEmail || 'sentinel-copilot@questo.app');
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const tokenPayload = bearer ? verifyAuthToken(bearer) : null;
+  const actorEmail = String(req.body?.actorEmail || tokenPayload?.email || 'sentinel-copilot@questo.app').trim().toLowerCase();
+  const iamActor = await DataService.getWorkspaceUserByEmail(actorEmail);
+  const actorRole = String(iamActor?.role || role || tokenPayload?.role || '').toUpperCase();
+  const perms = new Set<PermissionKey>(
+    tokenPayload?.role === 'SUPER_ADMIN'
+      ? computeEffectivePermissions('SUPER_ADMIN')
+      : iamActor
+      ? computeEffectivePermissions(iamActor.role, iamActor.permissionGrants, iamActor.permissionRevokes, Boolean(iamActor.isCreator))
+      : DEFAULT_ROLE_PERMISSIONS[actorRole] || []
+  );
 
   if (actionType === 'acknowledge_blocker') {
-    if (!['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(actorRole)) {
+    if (!perms.has('resolve_blockers') && !['SUPER_ADMIN', 'CTO', 'CEO', 'HR'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'CTO or Super Admin clearance required to post blocker directives.' });
     }
     const updateId = String(payload?.updateId || '');
@@ -407,7 +431,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
   }
 
   if (actionType === 'approve_leave') {
-    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
+    if (!perms.has('approve_leaves') && !['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'Leadership clearance required to approve leave requests.' });
     }
     const leaveId = String(payload?.leaveId || '');
@@ -422,7 +446,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
   }
 
   if (actionType === 'reassign_task') {
-    if (!['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
+    if (!perms.has('assign_tasks') && !['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({ status: 'error', message: 'Leadership or Team Lead clearance required to reassign quests.' });
     }
     const taskId = String(payload?.taskId || '');
@@ -450,7 +474,7 @@ aiRouter.post('/agent/execute', async (req, res) => {
         message: `Invalid task status. Must be one of: ${VALID_TASK_STATUSES.join(', ')}`,
       });
     }
-    if (status === 'Done' && !['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
+    if (status === 'Done' && !perms.has('assign_tasks') && !['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole)) {
       return res.status(403).json({
         status: 'error',
         message: 'Leadership or Team Lead clearance required to approve quests as Done.',
@@ -1157,7 +1181,7 @@ aiRouter.post('/leaves/impact', async (req, res) => {
     .filter(
       (m) =>
         m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
-        (m.role === 'ENGINEER' || m.role === 'INTERN')
+        (m.role === 'DEVELOPER' || m.role === 'ENGINEER' || m.role === 'INTERN')
     )
     .sort((a, b) => a.email.localeCompare(b.email));
   const backupEngineer = backupCandidates[0];

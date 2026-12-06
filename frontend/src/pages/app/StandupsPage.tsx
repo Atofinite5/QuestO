@@ -14,6 +14,7 @@ import {
   Activity, RotateCcw, GitPullRequest, Loader2, ExternalLink, Plus
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { PERMISSIONS } from '../../lib/permissions';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, GitHubDeveloperStatus, GitHubPrItem, InternEodItem, WorkVerificationReport } from '../../services/api';
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
@@ -276,7 +277,7 @@ const StandupRow: React.FC<{
 export const StandupsPage: React.FC = () => {
   const { user } = useAuth();
   const { addNotification } = useNotifications();
-  const isExec = user?.role === 'CEO' || user?.role === 'CTO' || user?.role === 'SUPER_ADMIN';
+  const isExec = PERMISSIONS.canResolveBlockers(user) || PERMISSIONS.isExecutiveHierarchy(user);
 
   const [eodList, setEodList] = useState<InternEodItem[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);

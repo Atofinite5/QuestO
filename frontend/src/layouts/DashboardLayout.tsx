@@ -39,7 +39,25 @@ interface SidebarSection {
 }
 
 export const DashboardLayout: React.FC = () => {
-  const { user, baseUser, workspace, logout, switchFunctionalRole, activeTenantOrg, isGoverningMode, assumedRole, setAssumedRole, enterTenantOrg, exitToGoverningOrg, completePasswordRotation } = useAuth();
+  const {
+    user,
+    baseUser,
+    workspace,
+    logout,
+    switchFunctionalRole,
+    activeTenantOrg,
+    isGoverningMode,
+    assumedRole,
+    impersonatedUser,
+    impersonateVisitAll,
+    setImpersonateVisitAll,
+    impersonateMember,
+    impersonateRole,
+    clearImpersonation,
+    enterTenantOrg,
+    exitToGoverningOrg,
+    completePasswordRotation,
+  } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearNotification, addNotification } = useNotifications();
   const navigate = useNavigate();
@@ -50,6 +68,18 @@ export const DashboardLayout: React.FC = () => {
   const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
   const [tenantOrgs, setTenantOrgs] = useState<TenantOrgItem[]>([]);
   const [tenantOrgsLoading, setTenantOrgsLoading] = useState(false);
+  const [inspectedOrgId, setInspectedOrgId] = useState<string>('');
+  const [orgMembers, setOrgMembers] = useState<Array<{
+    email: string;
+    name: string;
+    role: string;
+    position: string;
+    department: string;
+    status: string;
+    isCreator: boolean;
+    permissions: import('../types').PermissionKey[];
+  }>>([]);
+  const [orgMembersLoading, setOrgMembersLoading] = useState(false);
   const [rotationCurrentPw, setRotationCurrentPw] = useState('');
   const [rotationNewPw, setRotationNewPw] = useState('');
   const [rotationConfirmPw, setRotationConfirmPw] = useState('');
@@ -146,7 +176,11 @@ export const DashboardLayout: React.FC = () => {
     setTenantOrgsLoading(true);
     ApiService.getOrganizations()
       .then((orgs) => {
-        if (active) setTenantOrgs(orgs);
+        if (active) {
+          setTenantOrgs(orgs);
+          const nextId = activeTenantOrg?.id || inspectedOrgId || orgs[0]?.id || '';
+          if (nextId && nextId !== inspectedOrgId) setInspectedOrgId(nextId);
+        }
       })
       .finally(() => {
         if (active) setTenantOrgsLoading(false);
@@ -154,10 +188,38 @@ export const DashboardLayout: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [devSwitcherOpen, canShowOrgSwitcher]);
+  }, [devSwitcherOpen, canShowOrgSwitcher, activeTenantOrg?.id]);
 
-  const isHierarchy = PERMISSIONS.isExecutiveHierarchy(user?.role);
-  const isFunctional = PERMISSIONS.isFunctionalMember(user?.role);
+  useEffect(() => {
+    const targetId = activeTenantOrg?.id || inspectedOrgId;
+    if (!devSwitcherOpen || !canShowOrgSwitcher || !targetId) {
+      if (!targetId) setOrgMembers([]);
+      return;
+    }
+    let active = true;
+    setOrgMembersLoading(true);
+    void ApiService.getOrganizationMembersForImpersonation(targetId)
+      .then((list) => {
+        if (active) setOrgMembers(list);
+      })
+      .finally(() => {
+        if (active) setOrgMembersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [devSwitcherOpen, canShowOrgSwitcher, activeTenantOrg?.id, inspectedOrgId]);
+
+  useEffect(() => {
+    if (!canShowOrgSwitcher) return;
+    const handler = () => setDevSwitcherOpen(true);
+    window.addEventListener('questo:open-impersonation', handler);
+    return () => window.removeEventListener('questo:open-impersonation', handler);
+  }, [canShowOrgSwitcher]);
+
+  const superAdminAllAccess = Boolean(canShowOrgSwitcher && impersonateVisitAll);
+  const isHierarchy = PERMISSIONS.isExecutiveHierarchy(user);
+  const isFunctional = PERMISSIONS.isFunctionalMember(user);
   const role = user?.role;
 
   useEffect(() => {
@@ -260,10 +322,10 @@ export const DashboardLayout: React.FC = () => {
     const commandLinks: SidebarLink[] = [
       { label: 'Dashboard', path: '/app', icon: <LayoutDashboard className="w-4 h-4" /> },
     ];
-    if (PERMISSIONS.canViewCompanyPulse(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canViewCompanyPulse(user)) {
       commandLinks.push({ label: 'Company Pulse', path: '/app/company', icon: <TrendingUp className="w-4 h-4" /> });
     }
-    if (PERMISSIONS.canViewTeamAnalytics(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canViewTeamAnalytics(user)) {
       commandLinks.push({ label: 'Analytics', path: '/app/analytics', icon: <BarChart3 className="w-4 h-4" /> });
     }
     sections.push({
@@ -281,7 +343,7 @@ export const DashboardLayout: React.FC = () => {
       },
       { label: 'Meetings', path: '/app/meetings', icon: <Video className="w-4 h-4" /> },
     ];
-    if (PERMISSIONS.canCreateRoadmaps(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canCreateRoadmaps(user)) {
       executionLinks.splice(2, 0, { label: 'Roadmaps', path: '/app/roadmaps', icon: <MapIcon className="w-4 h-4" /> });
     }
     sections.push({
@@ -294,10 +356,10 @@ export const DashboardLayout: React.FC = () => {
       { label: 'Team', path: '/app/team', icon: <Users className="w-4 h-4" /> },
       { label: 'Leaves & PTO', path: '/app/leaves', icon: <CalendarOff className="w-4 h-4" /> },
     ];
-    if (PERMISSIONS.canUseHrMail(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canUseHrMail(user)) {
       peopleLinks.push({ label: 'Mail', path: '/app/mail', icon: <Mail className="w-4 h-4" /> });
     }
-    if (PERMISSIONS.canAccessTalent(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canAccessTalent(user)) {
       peopleLinks.push({
         label: 'Talent Pipeline',
         path: '/app/talent',
@@ -309,7 +371,7 @@ export const DashboardLayout: React.FC = () => {
       links: peopleLinks,
     });
 
-    if (PERMISSIONS.canManageUsers(user)) {
+    if (superAdminAllAccess || PERMISSIONS.canManageUsers(user)) {
       sections.push({
         title: 'ADMINISTRATION',
         links: [
@@ -392,7 +454,7 @@ export const DashboardLayout: React.FC = () => {
       {/* Bottom Dock: Settings, Org Switcher, Workspace Code & Profile */}
       <div className="px-3 pb-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2 shrink-0">
         {/* Settings link — only inside a Tenant Organization when the user has settings clearance */}
-        {!isGoverningMode && PERMISSIONS.canAccessSettings(user) && (
+        {!isGoverningMode && (superAdminAllAccess || PERMISSIONS.canAccessSettings(user)) && (
           <NavLink
             to="/app/settings"
             onClick={() => setMobileMenuOpen(false)}
@@ -846,6 +908,56 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </header>
 
+        {/* Super Admin Impersonation & Dev Inspection Bar */}
+        {canShowOrgSwitcher && activeTenantOrg && (
+          <div className="px-4 sm:px-6 py-2 bg-amber-50/90 dark:bg-amber-950/35 border-b border-amber-200/80 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase tracking-wider">
+                <ShieldCheck className="w-3 h-3" />
+                <span>{impersonatedUser ? 'Impersonating' : 'Super Admin Inspection'}</span>
+              </span>
+              <span className="text-zinc-800 dark:text-zinc-200 truncate">
+                <strong className="font-semibold">{user?.name}</strong>
+                {impersonatedUser ? ` (${user?.email})` : ''} · <span className="font-mono">{user?.role?.replace('_', ' ')}</span> in{' '}
+                <strong>{activeTenantOrg.name}</strong>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImpersonateVisitAll(!impersonateVisitAll)}
+                title="Toggle between Dev All-Pages Access (visit every part of the org) and Strict Role Permissions"
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  impersonateVisitAll
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300'
+                }`}
+              >
+                {impersonateVisitAll ? 'All Org Pages: Unlocked' : 'Strict Role Perms'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDevSwitcherOpen(true)}
+                className="px-2.5 py-1 rounded-full bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-[11px] font-semibold hover:bg-amber-100/70 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                Impersonate Person / Role
+              </button>
+
+              {impersonatedUser && (
+                <button
+                  type="button"
+                  onClick={clearImpersonation}
+                  className="px-2.5 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
+                >
+                  Stop Impersonating
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
           <div className="max-w-[1280px] mx-auto w-full">
@@ -992,11 +1104,93 @@ export const DashboardLayout: React.FC = () => {
                 )}
               </div>
 
+              {/* Impersonate Member in Active / Selected Organization */}
+              {(activeTenantOrg || inspectedOrgId) && (
+                <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Impersonate Person in{' '}
+                      {(tenantOrgs.find((o) => o.id === (activeTenantOrg?.id || inspectedOrgId))?.name) ||
+                        activeTenantOrg?.name ||
+                        'Organization'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {!activeTenantOrg && tenantOrgs.length > 0 && (
+                        <select
+                          aria-label="Inspect organization members"
+                          value={inspectedOrgId}
+                          onChange={(e) => setInspectedOrgId(e.target.value)}
+                          className="text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700"
+                        >
+                          {tenantOrgs.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {orgMembersLoading && <Loader2 className="w-3 h-3 animate-spin text-zinc-400" />}
+                    </div>
+                  </div>
+
+                  {orgMembers.length === 0 ? (
+                    <p className="text-[11px] text-zinc-400">
+                      {orgMembersLoading ? 'Loading organization members...' : 'No members found in this organization yet.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                      {orgMembers.map((m) => {
+                        const isMe =
+                          Boolean(impersonatedUser && !impersonatedUser.isSimulatedRole) &&
+                          impersonatedUser?.email.toLowerCase() === m.email.toLowerCase() &&
+                          activeTenantOrg?.id === (activeTenantOrg?.id || inspectedOrgId);
+                        return (
+                          <button
+                            key={m.email}
+                            type="button"
+                            onClick={() => {
+                              const targetOrg =
+                                activeTenantOrg || tenantOrgs.find((o) => o.id === inspectedOrgId);
+                              if (targetOrg && (!activeTenantOrg || activeTenantOrg.id !== targetOrg.id)) {
+                                enterTenantOrg(targetOrg);
+                              }
+                              impersonateMember({
+                                email: m.email,
+                                name: m.name,
+                                role: m.role as UserRole,
+                                position: m.position,
+                                permissions: m.permissions,
+                                isCreator: m.isCreator,
+                              });
+                              setDevSwitcherOpen(false);
+                              navigate('/app', { replace: true });
+                            }}
+                            className={`p-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                              isMe
+                                ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-400'
+                                : 'bg-zinc-50 dark:bg-zinc-800/50 border-zinc-200 dark:border-zinc-700 hover:border-indigo-400'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{m.name}</p>
+                              <p className="text-[10px] text-zinc-400 font-mono truncate">{m.email}</p>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-mono text-[10px] font-semibold shrink-0">
+                              {m.role}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Parent Org All-Roles RBAC Selector */}
               <div className="space-y-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Parent Org RBAC Clearance (All Roles Available)
+                    Or Preview Any Role (All Pages {impersonateVisitAll ? 'Unlocked' : 'Strict'})
                   </span>
                   <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
                     Current: {(assumedRole || 'SUPER_ADMIN').replace('_', ' ')}
@@ -1004,28 +1198,25 @@ export const DashboardLayout: React.FC = () => {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {ROLE_CATALOG.map((spec) => {
-                    const selected = (assumedRole || 'SUPER_ADMIN') === spec.role;
-                    const disabledInGov = isGoverningMode && spec.role !== 'SUPER_ADMIN';
+                    const selected = (assumedRole || 'SUPER_ADMIN') === spec.role && (!impersonatedUser || impersonatedUser.isSimulatedRole);
                     return (
                       <button
                         key={spec.role}
                         type="button"
-                        disabled={disabledInGov}
                         onClick={() => {
-                          setAssumedRole(spec.role === 'SUPER_ADMIN' ? null : (spec.role as UserRole));
+                          if (!activeTenantOrg && spec.role !== 'SUPER_ADMIN') {
+                            const targetOrg = tenantOrgs.find((o) => o.id === inspectedOrgId) || tenantOrgs[0];
+                            if (targetOrg) enterTenantOrg(targetOrg);
+                          }
+                          if (spec.role === 'SUPER_ADMIN') clearImpersonation();
+                          else impersonateRole(spec.role as UserRole);
                           setDevSwitcherOpen(false);
                         }}
-                        title={
-                          disabledInGov
-                            ? 'Open a Tenant Organization above to preview tenant-scoped roles'
-                            : spec.summary
-                        }
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                          disabledInGov
-                            ? 'opacity-40 cursor-not-allowed bg-zinc-100 dark:bg-zinc-800 text-zinc-400'
-                            : selected
-                            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 cursor-pointer'
-                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer'
+                        title={spec.summary}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                         }`}
                       >
                         {spec.role.replace('_', ' ')}
@@ -1033,11 +1224,6 @@ export const DashboardLayout: React.FC = () => {
                     );
                   })}
                 </div>
-                {isGoverningMode && (
-                  <p className="text-[10px] text-zinc-400">
-                    Governing Org holds all privileges (`SUPER ADMIN`). Enter any Tenant Organization above to test individual tenant roles.
-                  </p>
-                )}
               </div>
             </div>
 
