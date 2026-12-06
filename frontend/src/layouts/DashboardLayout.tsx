@@ -763,30 +763,30 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Super Admin User Impersonation Banner */}
         {canShowOrgSwitcher && activeTenantOrg && (
-          <div className="px-4 sm:px-6 py-2 bg-gradient-to-r from-amber-50/95 via-amber-50/80 to-orange-50/60 dark:from-amber-950/45 dark:via-amber-950/30 dark:to-zinc-900 border-b border-amber-200/80 dark:border-amber-500/20">
+          <div className="px-4 sm:px-6 py-2 bg-zinc-950 dark:bg-black text-zinc-100 border-b border-zinc-800">
             <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0 text-xs">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 ring-1 ring-amber-500/25 font-semibold text-[11px] tracking-tight shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-200 ring-1 ring-white/10 font-medium text-[11px] tracking-tight shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
                   <span>Impersonating</span>
                 </span>
 
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <span className="font-semibold text-zinc-900 dark:text-white truncate">
+                  <span className="font-semibold text-white truncate">
                     {user?.name}
                   </span>
                   {impersonatedUser && user?.email && (
-                    <span className="text-amber-900/65 dark:text-amber-200/60 truncate">
+                    <span className="text-zinc-400 truncate">
                       ({user.email})
                     </span>
                   )}
-                  <span className="text-amber-400 dark:text-amber-700 select-none">·</span>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/85 dark:bg-zinc-900/75 border border-amber-300/70 dark:border-amber-700/50 text-amber-900 dark:text-amber-200 font-semibold text-[10px] uppercase tracking-wider">
+                  <span className="text-zinc-600 select-none">·</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-zinc-200 font-semibold text-[10px] uppercase tracking-wider">
                     {user?.role?.replace(/_/g, ' ')}
                   </span>
-                  <span className="text-amber-900/70 dark:text-amber-200/70">in</span>
-                  <span className="font-semibold text-zinc-900 dark:text-white truncate">
+                  <span className="text-zinc-400">in</span>
+                  <span className="font-semibold text-white truncate">
                     {activeTenantOrg.name}
                   </span>
                 </div>
@@ -795,9 +795,9 @@ export const DashboardLayout: React.FC = () => {
               <button
                 type="button"
                 onClick={handleReturnToGoverningOrg}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-amber-100/70 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-amber-950 dark:text-amber-200 border border-amber-300/80 dark:border-amber-700/60 shadow-2xs text-xs font-semibold transition-all active:scale-[0.98] cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold transition-all active:scale-[0.98] cursor-pointer shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <LogOut className="w-3.5 h-3.5 text-zinc-700" />
                 <span>Exit Impersonation</span>
               </button>
             </div>
