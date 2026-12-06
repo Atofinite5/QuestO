@@ -2,16 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  ArrowUpRight,
   Users,
   Clock,
   Activity,
-  ShieldCheck,
   Search,
   RefreshCw,
   Eye,
-  Lock,
-  Unlock,
   KeyRound,
   CreditCard,
   Layers,
@@ -119,9 +115,9 @@ export const PlatformOrgOverviewPage: React.FC = () => {
     }
   };
 
-  const handleImpersonate = (member: OrgMemberRow, visitAll: boolean) => {
+  const handleImpersonate = (member: OrgMemberRow) => {
     if (!org || org.status === 'SUSPENDED') return;
-    setImpersonateVisitAll(visitAll);
+    setImpersonateVisitAll(true);
     enterTenantOrg(org);
     impersonateMember({
       email: member.email,
@@ -132,13 +128,6 @@ export const PlatformOrgOverviewPage: React.FC = () => {
       isCreator: member.isCreator,
     });
     navigate('/app');
-  };
-
-  const handleOpenWorkspace = (path = '/app') => {
-    if (!org || org.status === 'SUSPENDED') return;
-    setImpersonateVisitAll(true);
-    enterTenantOrg(org);
-    navigate(path);
   };
 
   if (loading && !data) {
@@ -215,24 +204,6 @@ export const PlatformOrgOverviewPage: React.FC = () => {
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
-              </button>
-              <button
-                type="button"
-                disabled={!org || org.status === 'SUSPENDED'}
-                onClick={() => handleOpenWorkspace('/app/users')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold cursor-pointer disabled:opacity-40"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                <span>Manage Users</span>
-              </button>
-              <button
-                type="button"
-                disabled={!org || org.status === 'SUSPENDED'}
-                onClick={() => handleOpenWorkspace('/app')}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold cursor-pointer disabled:opacity-40"
-              >
-                <span>Open Workspace</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -615,29 +586,16 @@ export const PlatformOrgOverviewPage: React.FC = () => {
                         <p className="text-[10px] text-zinc-400">{m.eventsCount} session events</p>
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={!org || org.status === 'SUSPENDED'}
-                            onClick={() => handleImpersonate(m, true)}
-                            title={`Impersonate ${m.name}'s view (All org pages unlocked)`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-                          >
-                            <Eye className="w-3 h-3" />
-                            <span>Impersonate</span>
-                            <Unlock className="w-2.5 h-2.5 opacity-70" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!org || org.status === 'SUSPENDED'}
-                            onClick={() => handleImpersonate(m, false)}
-                            title={`Strict view: strictly ${m.name}'s granted permissions`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-                          >
-                            <Lock className="w-2.5 h-2.5" />
-                            <span>Strict</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={!org || org.status === 'SUSPENDED'}
+                          onClick={() => handleImpersonate(m)}
+                          title={`Impersonate ${m.name}'s view across the organization`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Impersonate</span>
+                        </button>
                       </td>
                     </tr>
                   ))}

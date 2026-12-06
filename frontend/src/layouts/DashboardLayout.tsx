@@ -19,10 +19,10 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNotifications } from '../contexts/NotificationContext';
-import { ApiService, AgentResponse, AgentProposedAction, TenantOrgItem } from '../services/api';
-import { PERMISSIONS, ROLE_CATALOG } from '../lib/permissions';
+import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
+import { PERMISSIONS } from '../lib/permissions';
 import { QuestoLogo } from '../components/ui/Logo';
-import type { FunctionalRole, UserRole } from '../types';
+import type { FunctionalRole } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 interface SidebarLink {
@@ -47,14 +47,8 @@ export const DashboardLayout: React.FC = () => {
     switchFunctionalRole,
     activeTenantOrg,
     isGoverningMode,
-    assumedRole,
     impersonatedUser,
     impersonateVisitAll,
-    setImpersonateVisitAll,
-    impersonateMember,
-    impersonateRole,
-    clearImpersonation,
-    enterTenantOrg,
     exitToGoverningOrg,
     completePasswordRotation,
   } = useAuth();
@@ -65,21 +59,6 @@ export const DashboardLayout: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [devSwitcherOpen, setDevSwitcherOpen] = useState(false);
-  const [tenantOrgs, setTenantOrgs] = useState<TenantOrgItem[]>([]);
-  const [tenantOrgsLoading, setTenantOrgsLoading] = useState(false);
-  const [inspectedOrgId, setInspectedOrgId] = useState<string>('');
-  const [orgMembers, setOrgMembers] = useState<Array<{
-    email: string;
-    name: string;
-    role: string;
-    position: string;
-    department: string;
-    status: string;
-    isCreator: boolean;
-    permissions: import('../types').PermissionKey[];
-  }>>([]);
-  const [orgMembersLoading, setOrgMembersLoading] = useState(false);
   const [rotationCurrentPw, setRotationCurrentPw] = useState('');
   const [rotationNewPw, setRotationNewPw] = useState('');
   const [rotationConfirmPw, setRotationConfirmPw] = useState('');
@@ -170,53 +149,6 @@ export const DashboardLayout: React.FC = () => {
   handleRunAgentRef.current = handleRunAgent;
   const canShowOrgSwitcher = baseUser?.role === 'SUPER_ADMIN';
 
-  useEffect(() => {
-    if (!devSwitcherOpen || !canShowOrgSwitcher) return;
-    let active = true;
-    setTenantOrgsLoading(true);
-    ApiService.getOrganizations()
-      .then((orgs) => {
-        if (active) {
-          setTenantOrgs(orgs);
-          const nextId = activeTenantOrg?.id || inspectedOrgId || orgs[0]?.id || '';
-          if (nextId && nextId !== inspectedOrgId) setInspectedOrgId(nextId);
-        }
-      })
-      .finally(() => {
-        if (active) setTenantOrgsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [devSwitcherOpen, canShowOrgSwitcher, activeTenantOrg?.id]);
-
-  useEffect(() => {
-    const targetId = activeTenantOrg?.id || inspectedOrgId;
-    if (!devSwitcherOpen || !canShowOrgSwitcher || !targetId) {
-      if (!targetId) setOrgMembers([]);
-      return;
-    }
-    let active = true;
-    setOrgMembersLoading(true);
-    void ApiService.getOrganizationMembersForImpersonation(targetId)
-      .then((list) => {
-        if (active) setOrgMembers(list);
-      })
-      .finally(() => {
-        if (active) setOrgMembersLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [devSwitcherOpen, canShowOrgSwitcher, activeTenantOrg?.id, inspectedOrgId]);
-
-  useEffect(() => {
-    if (!canShowOrgSwitcher) return;
-    const handler = () => setDevSwitcherOpen(true);
-    window.addEventListener('questo:open-impersonation', handler);
-    return () => window.removeEventListener('questo:open-impersonation', handler);
-  }, [canShowOrgSwitcher]);
-
   const superAdminAllAccess = Boolean(canShowOrgSwitcher && impersonateVisitAll);
   const isHierarchy = PERMISSIONS.isExecutiveHierarchy(user);
   const isFunctional = PERMISSIONS.isFunctionalMember(user);
@@ -251,19 +183,11 @@ export const DashboardLayout: React.FC = () => {
   };
 
   const resetWorkspaceOverlays = () => {
-    setDevSwitcherOpen(false);
     setUserMenuOpen(false);
     setMobileMenuOpen(false);
     setAgentResult(null);
     setAgentHistory([]);
     setExecutedActions({});
-  };
-
-  const handleEnterTenantOrg = (org: TenantOrgItem) => {
-    if (org.status === 'SUSPENDED') return;
-    enterTenantOrg(org);
-    resetWorkspaceOverlays();
-    navigate('/app', { replace: true });
   };
 
   const handleReturnToGoverningOrg = () => {
@@ -481,7 +405,7 @@ export const DashboardLayout: React.FC = () => {
           </NavLink>
         )}
 
-        {/* Back to Governing Org shortcut when Super Admin is inside a Tenant Workspace */}
+        {/* Back to Governing Org shortcut when Super Admin is impersonating a user */}
         {canShowOrgSwitcher && activeTenantOrg && (
           <button
             type="button"
@@ -489,34 +413,11 @@ export const DashboardLayout: React.FC = () => {
             className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-rose-500/[0.08] hover:bg-rose-500/[0.15] text-rose-700 dark:text-rose-400 ring-1 ring-rose-500/20 text-[11px] font-medium transition-all active:scale-[0.98] cursor-pointer ${
               sidebarCollapsed ? 'justify-center px-2' : ''
             }`}
-            title="Exit tenant workspace and return to Governing Organization"
+            title="Exit impersonation and return to Governing Organization"
           >
             <Server className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate font-semibold">← Governing Org</span>}
+            {!sidebarCollapsed && <span className="truncate font-semibold">← Exit Impersonation</span>}
           </button>
-        )}
-
-        {/* Organization Context Switcher Pill (Super Admin) */}
-        {canShowOrgSwitcher && (
-        <button
-          type="button"
-          onClick={() => setDevSwitcherOpen(true)}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/[0.08] hover:bg-amber-500/[0.14] text-amber-700 dark:text-amber-400 ring-1 ring-amber-500/20 text-[11px] font-medium transition-all active:scale-[0.98] cursor-pointer ${
-            sidebarCollapsed ? 'justify-center px-2' : ''
-          }`}
-          title="Switch between Governing Organization and Tenant Workspaces"
-        >
-          <Building2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          {!sidebarCollapsed && (
-            <span className="truncate">
-              {activeTenantOrg ? (
-                <>Tenant: <span className="font-semibold">{activeTenantOrg.name}</span></>
-              ) : (
-                <>Scope: <span className="font-semibold">Governing Org</span></>
-              )}
-            </span>
-          )}
-        </button>
         )}
 
         {isHierarchy && workspace?.inviteCode ? (
@@ -578,16 +479,6 @@ export const DashboardLayout: React.FC = () => {
                   <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono mt-0.5 truncate">{user?.companyName}</p>
                 </div>
                 <div className="p-1 space-y-0.5">
-                  {canShowOrgSwitcher && (
-                    <button
-                      type="button"
-                      onClick={() => { setDevSwitcherOpen(true); setUserMenuOpen(false); }}
-                      className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors font-medium cursor-pointer"
-                    >
-                      <Building2 className="w-3.5 h-3.5" />
-                      Switch Organization
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => { navigate('/app/team'); setUserMenuOpen(false); }}
@@ -704,29 +595,6 @@ export const DashboardLayout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Governing <-> Tenant Organization Switcher Controls */}
-            {canShowOrgSwitcher && activeTenantOrg && (
-              <button
-                type="button"
-                onClick={handleReturnToGoverningOrg}
-                className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-500/25 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span>Exit to Governing Org</span>
-              </button>
-            )}
-
-            {canShowOrgSwitcher && (
-            <button
-              type="button"
-              onClick={() => setDevSwitcherOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Building2 className="w-3.5 h-3.5 text-amber-500" />
-              <span>{activeTenantOrg ? 'Switch Tenant' : 'Switch Org'}</span>
-            </button>
-            )}
-
             {/* Hierarchy Invite Code Copy Pill OR Functional Track Switcher */}
             {isHierarchy && workspace?.inviteCode && (
               <button
@@ -908,13 +776,13 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </header>
 
-        {/* Super Admin Impersonation & Dev Inspection Bar */}
+        {/* Super Admin User Impersonation Banner */}
         {canShowOrgSwitcher && activeTenantOrg && (
           <div className="px-4 sm:px-6 py-2 bg-amber-50/90 dark:bg-amber-950/35 border-b border-amber-200/80 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase tracking-wider">
                 <ShieldCheck className="w-3 h-3" />
-                <span>{impersonatedUser ? 'Impersonating' : 'Super Admin Inspection'}</span>
+                <span>Impersonating User</span>
               </span>
               <span className="text-zinc-800 dark:text-zinc-200 truncate">
                 <strong className="font-semibold">{user?.name}</strong>
@@ -923,38 +791,13 @@ export const DashboardLayout: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setImpersonateVisitAll(!impersonateVisitAll)}
-                title="Toggle between Dev All-Pages Access (visit every part of the org) and Strict Role Permissions"
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                  impersonateVisitAll
-                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300'
-                }`}
-              >
-                {impersonateVisitAll ? 'All Org Pages: Unlocked' : 'Strict Role Perms'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDevSwitcherOpen(true)}
-                className="px-2.5 py-1 rounded-full bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-[11px] font-semibold hover:bg-amber-100/70 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                Impersonate Person / Role
-              </button>
-
-              {impersonatedUser && (
-                <button
-                  type="button"
-                  onClick={clearImpersonation}
-                  className="px-2.5 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
-                >
-                  Stop Impersonating
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={handleReturnToGoverningOrg}
+              className="px-3 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
+            >
+              Exit Impersonation
+            </button>
           </div>
         )}
 
@@ -965,282 +808,6 @@ export const DashboardLayout: React.FC = () => {
           </div>
         </main>
       </div>
-
-      {/* AWS-Style Organization & Workspace Switcher Modal (Super Admin) */}
-      {canShowOrgSwitcher && devSwitcherOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setDevSwitcherOpen(false)}
-        >
-          <div
-            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
-                    Organization &amp; Workspace Switcher
-                  </h3>
-                  <p className="text-[11px] text-zinc-400">
-                    Govern all Tenant Organizations from Questo Global HQ or assume any Tenant Workspace.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDevSwitcherOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-              {/* Governing Root Organization */}
-              <div className="space-y-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Governing Organization (Root Control Plane)
-                </span>
-                <button
-                  type="button"
-                  onClick={handleReturnToGoverningOrg}
-                  className={`w-full p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
-                    isGoverningMode
-                      ? 'bg-rose-50/50 dark:bg-rose-500/10 border-rose-500/40 ring-1 ring-rose-500/20'
-                      : 'bg-zinc-50 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-amber-600 flex items-center justify-center text-white shrink-0">
-                      <Server className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">Questo Global HQ</p>
-                      <p className="text-[11px] text-zinc-400 truncate">Organizations &amp; Limits · Billing Plans · Global Audit Log</p>
-                    </div>
-                  </div>
-                  {isGoverningMode ? (
-                    <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full shrink-0">
-                      <Check className="w-3 h-3" />
-                      <span>Active</span>
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 shrink-0">
-                      Open Control Plane →
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              {/* Member Tenant Organizations */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Member Tenant Organizations ({tenantOrgs.length})
-                  </span>
-                  {tenantOrgsLoading && <Loader2 className="w-3 h-3 animate-spin text-zinc-400" />}
-                </div>
-
-                {tenantOrgs.length === 0 ? (
-                  <div className="p-4 rounded-2xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center space-y-1.5">
-                    <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">No tenant organizations provisioned yet.</p>
-                    <p className="text-[11px] text-zinc-400">Use Organizations &amp; Limits to provision your first Tenant Organization.</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {tenantOrgs.map((org) => {
-                      const isActive = activeTenantOrg?.id === org.id;
-                      const isSuspended = org.status === 'SUSPENDED';
-
-                      return (
-                        <button
-                          key={org.id}
-                          type="button"
-                          disabled={isSuspended}
-                          onClick={() => handleEnterTenantOrg(org)}
-                          className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
-                            isSuspended
-                              ? 'opacity-50 cursor-not-allowed bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800'
-                              : isActive
-                              ? 'bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-500/40 ring-1 ring-indigo-500/20 cursor-pointer'
-                              : 'bg-zinc-50 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 hover:bg-zinc-100/60 dark:hover:bg-zinc-800/80 cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-xs font-bold shrink-0">
-                                {org.name[0]?.toUpperCase() || 'T'}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">{org.name}</p>
-                                <p className="text-[10px] text-zinc-400 font-mono truncate">{org.slug}</p>
-                              </div>
-                            </div>
-                            {isActive && (
-                              <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full shrink-0">
-                                <Check className="w-3 h-3" />
-                                <span>Active</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 text-[10px]">
-                            <span className="font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md">
-                              {org.plan}
-                            </span>
-                            <span className="text-zinc-400 font-mono truncate">
-                              {org.region} · {org.status}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Impersonate Member in Active / Selected Organization */}
-              {(activeTenantOrg || inspectedOrgId) && (
-                <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Impersonate Person in{' '}
-                      {(tenantOrgs.find((o) => o.id === (activeTenantOrg?.id || inspectedOrgId))?.name) ||
-                        activeTenantOrg?.name ||
-                        'Organization'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {!activeTenantOrg && tenantOrgs.length > 0 && (
-                        <select
-                          aria-label="Inspect organization members"
-                          value={inspectedOrgId}
-                          onChange={(e) => setInspectedOrgId(e.target.value)}
-                          className="text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700"
-                        >
-                          {tenantOrgs.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      {orgMembersLoading && <Loader2 className="w-3 h-3 animate-spin text-zinc-400" />}
-                    </div>
-                  </div>
-
-                  {orgMembers.length === 0 ? (
-                    <p className="text-[11px] text-zinc-400">
-                      {orgMembersLoading ? 'Loading organization members...' : 'No members found in this organization yet.'}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
-                      {orgMembers.map((m) => {
-                        const isMe =
-                          Boolean(impersonatedUser && !impersonatedUser.isSimulatedRole) &&
-                          impersonatedUser?.email.toLowerCase() === m.email.toLowerCase() &&
-                          activeTenantOrg?.id === (activeTenantOrg?.id || inspectedOrgId);
-                        return (
-                          <button
-                            key={m.email}
-                            type="button"
-                            onClick={() => {
-                              const targetOrg =
-                                activeTenantOrg || tenantOrgs.find((o) => o.id === inspectedOrgId);
-                              if (targetOrg && (!activeTenantOrg || activeTenantOrg.id !== targetOrg.id)) {
-                                enterTenantOrg(targetOrg);
-                              }
-                              impersonateMember({
-                                email: m.email,
-                                name: m.name,
-                                role: m.role as UserRole,
-                                position: m.position,
-                                permissions: m.permissions,
-                                isCreator: m.isCreator,
-                              });
-                              setDevSwitcherOpen(false);
-                              navigate('/app', { replace: true });
-                            }}
-                            className={`p-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                              isMe
-                                ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-400'
-                                : 'bg-zinc-50 dark:bg-zinc-800/50 border-zinc-200 dark:border-zinc-700 hover:border-indigo-400'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{m.name}</p>
-                              <p className="text-[10px] text-zinc-400 font-mono truncate">{m.email}</p>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-mono text-[10px] font-semibold shrink-0">
-                              {m.role}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Parent Org All-Roles RBAC Selector */}
-              <div className="space-y-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Or Preview Any Role (All Pages {impersonateVisitAll ? 'Unlocked' : 'Strict'})
-                  </span>
-                  <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
-                    Current: {(assumedRole || 'SUPER_ADMIN').replace('_', ' ')}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {ROLE_CATALOG.map((spec) => {
-                    const selected = (assumedRole || 'SUPER_ADMIN') === spec.role && (!impersonatedUser || impersonatedUser.isSimulatedRole);
-                    return (
-                      <button
-                        key={spec.role}
-                        type="button"
-                        onClick={() => {
-                          if (!activeTenantOrg && spec.role !== 'SUPER_ADMIN') {
-                            const targetOrg = tenantOrgs.find((o) => o.id === inspectedOrgId) || tenantOrgs[0];
-                            if (targetOrg) enterTenantOrg(targetOrg);
-                          }
-                          if (spec.role === 'SUPER_ADMIN') clearImpersonation();
-                          else impersonateRole(spec.role as UserRole);
-                          setDevSwitcherOpen(false);
-                        }}
-                        title={spec.summary}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
-                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
-                        }`}
-                      >
-                        {spec.role.replace('_', ' ')}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
-              <span>Each Tenant Organization runs an isolated QuestO workspace scoped by org ID.</span>
-              <button
-                type="button"
-                onClick={() => setDevSwitcherOpen(false)}
-                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
 
       {/* Sentinel Agent Command & Execution Center */}
       {agentOpen && (() => {

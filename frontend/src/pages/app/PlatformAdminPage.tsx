@@ -72,7 +72,6 @@ const parseTokenCount = (raw: string): number => {
 
 export const PlatformAdminPage: React.FC = () => {
   const navigate = useNavigate();
-  const { activeTenantOrg, enterTenantOrg } = useAuth();
   const [activeTab, setActiveTab] = useState<'organizations' | 'limits' | 'audit'>('organizations');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TenantOrgItem['status']>('ALL');
@@ -187,12 +186,6 @@ export const PlatformAdminPage: React.FC = () => {
     } finally {
       setIsProvisioning(false);
     }
-  };
-
-  const handleOpenTenantWorkspace = (org: TenantOrgItem, targetPath = '/app') => {
-    if (org.status === 'SUSPENDED') return;
-    enterTenantOrg(org);
-    navigate(targetPath);
   };
 
   const handleUpdateOrg = async (
@@ -388,20 +381,10 @@ export const PlatformAdminPage: React.FC = () => {
                     <span className="text-[11px] text-zinc-400">→ {orgs.length} {orgs.length === 1 ? 'Tenant Organization' : 'Tenant Organizations'}</span>
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                    Select &ldquo;Open Workspace&rdquo; on any active Tenant Organization to launch its isolated QuestO environment.
+                    Click any organization row to view usage analytics, logged hours, roles, and member impersonation.
                   </p>
                 </div>
               </div>
-              {activeTenantOrg && (
-                <button
-                  type="button"
-                  onClick={() => navigate('/app')}
-                  className="px-3.5 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <span>Resume {activeTenantOrg.name}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -523,39 +506,6 @@ export const PlatformAdminPage: React.FC = () => {
                         <td className="px-4 py-3.5 font-mono text-zinc-500">{org.region}</td>
                         <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={org.status === 'SUSPENDED'}
-                              onClick={() => {
-                                handleOpenTenantWorkspace(org, '/app');
-                                window.setTimeout(() => {
-                                  window.dispatchEvent(new CustomEvent('questo:open-impersonation'));
-                                }, 80);
-                              }}
-                              title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Impersonate any member or role inside ${org.name}`}
-                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <span>Impersonate</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={org.status === 'SUSPENDED'}
-                              onClick={() => handleOpenTenantWorkspace(org, '/app/users')}
-                              title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Manage users & permissions for ${org.name}`}
-                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <span>Users</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={org.status === 'SUSPENDED'}
-                              onClick={() => handleOpenTenantWorkspace(org, '/app')}
-                              title={org.status === 'SUSPENDED' ? 'Reactivate org before opening workspace' : `Enter ${org.name} QuestO workspace`}
-                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <span>Open Workspace</span>
-                              <ArrowUpRight className="w-3 h-3" />
-                            </button>
                             {org.status === 'SUSPENDED' ? (
                               <button
                                 type="button"
