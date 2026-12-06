@@ -347,9 +347,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [impersonateVisitAll, setImpersonateVisitAllState] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const raw = localStorage.getItem(IMPERSONATE_VISIT_ALL_KEY);
-      if (raw === 'false') return false;
+      if (raw === 'true') return true;
     }
-    return true;
+    return false;
   });
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -988,10 +988,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user]);
 
   const effectiveUser = useMemo<User | null>(() => {
-    if (!user) {
-      ApiService.setAuthContext({ role: '', email: '' });
-      return null;
-    }
+    if (!user) return null;
     if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
       const targetRole = impersonatedUser?.role || assumedRole || 'SUPER_ADMIN';
       const targetName = impersonatedUser?.name || user.name;
@@ -1003,7 +1000,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : assumedRole
         ? DEFAULT_ROLE_PERMISSIONS[assumedRole] || []
         : PERMISSION_CATALOG.map((p) => p.key);
-      const next: User = {
+      return {
         ...user,
         id: impersonatedUser && !impersonatedUser.isSimulatedRole ? `imp-${impersonatedUser.email}` : user.id,
         email: targetEmail,
@@ -1023,17 +1020,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         companyId: activeTenantOrg.id,
         companyName: activeTenantOrg.name,
       };
+    }
+    return user;
+  }, [user, activeTenantOrg, assumedRole, impersonatedUser, impersonateVisitAll]);
+
+  useEffect(() => {
+    if (!user) {
+      ApiService.setAuthContext({ role: '', email: '' });
+      return;
+    }
+    if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
       ApiService.setActiveOrgId(activeTenantOrg.id);
       ApiService.setAuthContext({
-        role: !impersonatedUser ? user.role : next.role,
-        email: next.email,
+        role: !impersonatedUser ? user.role : effectiveUser?.role || user.role,
+        email: effectiveUser?.email || user.email,
       });
-      return next;
+      return;
     }
     ApiService.setActiveOrgId(user.role === 'SUPER_ADMIN' ? '' : user.companyId);
     ApiService.setAuthContext({ role: user.role, email: user.email });
-    return user;
-  }, [user, activeTenantOrg, assumedRole, impersonatedUser, impersonateVisitAll]);
+  }, [user, activeTenantOrg, impersonatedUser, effectiveUser]);
 
   useEffect(() => {
     ApiService.setAuthContext({

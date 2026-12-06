@@ -1190,7 +1190,6 @@ export const DashboardLayout: React.FC = () => {
                           const allowed =
                             (!targetRoute.startsWith('/app/platform') || PERMISSIONS.canAccessPlatformControlPlane(user)) &&
                             (!targetRoute.startsWith('/app/users') || PERMISSIONS.canManageUsers(user)) &&
-                            (!targetRoute.startsWith('/app/settings') || PERMISSIONS.canManageSettings(user)) &&
                             (!targetRoute.startsWith('/app/talent') || PERMISSIONS.canAccessTalent(user)) &&
                             (!targetRoute.startsWith('/app/analytics') || PERMISSIONS.canViewTeamAnalytics(user));
                           navigate(allowed && targetRoute.startsWith('/app') ? targetRoute : '/app');
