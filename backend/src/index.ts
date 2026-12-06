@@ -1539,7 +1539,12 @@ app.get('/api/orgs', async (_req, res) => {
   const [orgs, team, workspaceUsers] = await Promise.all([
     DataService.getOrgs(),
     DataService.getTeam(),
-    DataService.getWorkspaceUsers(),
+    Promise.race([
+      DataService.getWorkspaceUsers().catch(() => []),
+      new Promise<Awaited<ReturnType<typeof DataService.getWorkspaceUsers>>>((resolve) =>
+        setTimeout(() => resolve([]), 3000)
+      ),
+    ]),
   ]);
   const emailsByOrg = new Map<string, Set<string>>();
   for (const m of team) {

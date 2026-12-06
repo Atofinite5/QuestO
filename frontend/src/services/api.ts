@@ -1882,10 +1882,18 @@ export class ApiService {
   // ── Platform Organizations ────────────────────────────────────────────────
 
   public static async getOrganizations(): Promise<TenantOrgItem[]> {
-    const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
-    if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
-      this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
-      return remote.orgs;
+    const delays = [0, 600, 1200];
+    for (let i = 0; i < delays.length; i += 1) {
+      if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
+      const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs', {
+        signal: AbortSignal.timeout(15000),
+      });
+      if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
+        if (remote.orgs.length > 0) {
+          this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
+        }
+        return remote.orgs;
+      }
     }
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
   }

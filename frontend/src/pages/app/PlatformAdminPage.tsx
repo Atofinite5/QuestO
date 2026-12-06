@@ -100,22 +100,32 @@ export const PlatformAdminPage: React.FC = () => {
     setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 3000);
   };
 
-  const loadAll = async () => {
+  const loadAll = async (retryOnEmpty = false) => {
     setAuditLoading(true);
     try {
       const [orgList, logs] = await Promise.all([
         ApiService.getOrganizations(),
         ApiService.getPlatformAuditLogs(),
       ]);
-      setOrgs(orgList);
-      setAuditLogs(logs);
+      if (retryOnEmpty && orgList.length === 0 && logs.length === 0) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const [retryOrgs, retryLogs] = await Promise.all([
+          ApiService.getOrganizations(),
+          ApiService.getPlatformAuditLogs(),
+        ]);
+        setOrgs(retryOrgs);
+        setAuditLogs(retryLogs);
+      } else {
+        setOrgs(orgList);
+        setAuditLogs(logs);
+      }
     } finally {
       setAuditLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, []);
 
   const filteredOrgs = useMemo(() => {
@@ -252,6 +262,14 @@ export const PlatformAdminPage: React.FC = () => {
                   <span>{toastMsg}</span>
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => void loadAll(false)}
+                disabled={auditLoading}
+                className="px-3.5 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <span>{auditLoading ? 'Refreshing...' : 'Refresh'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowProvisionModal(true)}
