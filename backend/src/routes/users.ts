@@ -50,6 +50,14 @@ function sanitizeWithCreator(record: WorkspaceUserRecord, fallbackOrgId?: string
 function getFrontendOrigin(req: Request): string {
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
   if (origin && /^https?:\/\//i.test(origin)) return origin.replace(/\/$/, '');
+  const referer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+  if (referer && /^https?:\/\//i.test(referer)) {
+    try {
+      return new URL(referer).origin.replace(/\/$/, '');
+    } catch {
+      /* ignore malformed referer */
+    }
+  }
   return env.frontendUrl.split(',')[0]?.trim().replace(/\/$/, '') || 'http://localhost:5173';
 }
 
@@ -257,9 +265,38 @@ usersRouter.post('/auth/login', async (req: Request, res: Response) => {
     return res.status(400).json({ status: 'error', message: 'Valid email and password are required.' });
   }
 
-  const record = await DataService.getWorkspaceUserByEmail(email);
-  if (!record || !verifyPassword(password, record.passwordHash)) {
-    return res.status(401).json({ status: 'error', message: 'Invalid workspace email or password.' });
+  let record = await DataService.getWorkspaceUserByEmail(email);
+  let authenticatedViaSupabase = false;
+  if (!record || !record.passwordHash || !verifyPassword(password, record.passwordHash)) {
+    const sbAuth = await DataService.verifySupabasePassword(email, password);
+    if (sbAuth.verified && sbAuth.user) {
+      authenticatedViaSupabase = true;
+      const team = await DataService.getTeam();
+      const tm = team.find((m) => m.email.toLowerCase() === email);
+      const meta = (sbAuth.user.user_metadata || {}) as Record<string, any>;
+      const resolvedOrg = String(tm?.orgId || record?.orgId || meta.orgId || '').trim();
+      const resolvedRole = String(tm?.role || record?.role || meta.role || 'ENGINEER').trim().toUpperCase();
+      const resolvedName = String(tm?.name || record?.name || meta.name || email.split('@')[0]).trim();
+      record = {
+        email,
+        orgId: resolvedOrg,
+        name: resolvedName,
+        position: String(tm?.title || record?.position || meta.position || resolvedRole.replace('_', ' ')),
+        department: String(tm?.department || record?.department || meta.department || 'Engineering'),
+        role: resolvedRole,
+        permissionGrants: record?.permissionGrants || [],
+        permissionRevokes: record?.permissionRevokes || [],
+        passwordHash: hashPassword(password),
+        mustChangePassword: record ? record.mustChangePassword : false,
+        isCreator: record?.isCreator,
+        status: record?.status === 'Suspended' ? 'Suspended' : 'Active',
+        invitedBy: record?.invitedBy || 'supabase-auth',
+        invitedAt: record?.invitedAt || tm?.joinedAt || new Date().toISOString().replace('T', ' ').substring(0, 19),
+        lastLoginAt: record?.lastLoginAt || '',
+      };
+    } else {
+      return res.status(401).json({ status: 'error', message: 'Invalid workspace email or password.' });
+    }
   }
 
   if (record.status === 'Suspended') {
@@ -286,7 +323,7 @@ usersRouter.post('/auth/login', async (req: Request, res: Response) => {
     status: record.status === 'Invited' ? 'Active' : record.status,
     lastLoginAt: nowStr,
   };
-  await DataService.upsertWorkspaceUser(updatedRecord);
+  await DataService.upsertWorkspaceUser(updatedRecord, authenticatedViaSupabase ? password : undefined);
 
   const companyName = await resolveCompanyName(updatedRecord.orgId);
   const creator = isRecordCreator(updatedRecord);
@@ -391,7 +428,7 @@ usersRouter.post('/auth/change-password', async (req: Request, res: Response) =>
     mustChangePassword: false,
     status: record.status === 'Invited' ? 'Active' : record.status,
   };
-  await DataService.upsertWorkspaceUser(updated);
+  await DataService.upsertWorkspaceUser(updated, String(newPassword));
 
   await recordIamAudit(
     'PASSWORD_ROTATED',
@@ -565,29 +602,8 @@ usersRouter.post('/users/invite', async (req: Request, res: Response) => {
     lastLoginAt: '',
   };
 
-  await DataService.upsertWorkspaceUser(newUser);
+  await DataService.upsertWorkspaceUser(newUser, tempPassword);
   await syncTeamDirectoryUser(newUser);
-
-  // Best-effort Supabase Auth provisioning so SSO/Supabase password flow also recognizes the user
-  const sb = getSupabaseClient();
-  if (sb) {
-    try {
-      await sb.auth.admin.createUser({
-        email: cleanEmail,
-        password: tempPassword,
-        email_confirm: true,
-        user_metadata: {
-          name: cleanName,
-          role: requestedRole,
-          position: cleanPosition,
-          department: cleanDept,
-          orgId,
-        },
-      });
-    } catch {
-      /* Ignore duplicate/non-fatal Supabase admin sync errors; workspace_users remains authoritative */
-    }
-  }
 
   const companyName = await resolveCompanyName(orgId);
   const readablePerms = effectivePermissions.map((p) => PERMISSION_LABELS[p] || p);
@@ -874,7 +890,7 @@ usersRouter.post('/users/:email/reset-credentials', async (req: Request, res: Re
     mustChangePassword: true,
     status: existing.status === 'Suspended' ? 'Suspended' : 'Invited',
   };
-  await DataService.upsertWorkspaceUser(updated);
+  await DataService.upsertWorkspaceUser(updated, tempPassword);
 
   const companyName = await resolveCompanyName(updated.orgId);
   const creator = isRecordCreator(updated, orgId);

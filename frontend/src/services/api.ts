@@ -1168,12 +1168,49 @@ export class ApiService {
     return { user: data.user, workspace: data.workspace, token: data.token };
   }
 
+  public static async resolveWorkspaceInvite(
+    email: string,
+    inviteCode: string
+  ): Promise<{
+    invited: boolean;
+    email?: string;
+    name?: string;
+    role?: string;
+    position?: string;
+    companyName?: string;
+    workspaceId?: string;
+  }> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      invited?: boolean;
+      email?: string;
+      name?: string;
+      role?: string;
+      position?: string;
+      companyName?: string;
+      workspaceId?: string;
+    }>('/api/workspaces/resolve-invite', {
+      method: 'POST',
+      body: JSON.stringify({ email, inviteCode }),
+    });
+    if (!res.ok || !res.data?.invited) return { invited: false };
+    return {
+      invited: true,
+      email: res.data.email,
+      name: res.data.name,
+      role: res.data.role,
+      position: res.data.position,
+      companyName: res.data.companyName,
+      workspaceId: res.data.workspaceId,
+    };
+  }
+
   public static async joinWorkspace(payload: {
-    inviteCode: string;
-    name: string;
+    inviteCode?: string;
+    name?: string;
     email: string;
     password: string;
-    role: string;
+    role?: string;
   }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join`, {
       method: 'POST',
@@ -2585,7 +2622,7 @@ export class ApiService {
   public static async joinWorkspaceViaGoogle(payload: {
     onboardingToken: string;
     inviteCode: string;
-    role: string;
+    role?: string;
   }): Promise<{ user: User; workspace: WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join-google`, {
       method: 'POST',

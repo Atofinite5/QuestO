@@ -65,6 +65,14 @@ export const LoginPage: React.FC = () => {
   );
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [hasEmailInvite, setHasEmailInvite] = useState(Boolean(inviteParam && emailParam));
+  const [resolvedInvite, setResolvedInvite] = useState<{
+    invited: boolean;
+    name?: string;
+    role?: string;
+    position?: string;
+    companyName?: string;
+  } | null>(null);
 
   const googleProfile = React.useMemo(() => {
     if (!googleOnboardingParam) return null;
@@ -86,8 +94,35 @@ export const LoginPage: React.FC = () => {
       setInviteCode(inviteParam);
       setGoogleOnboardMode('join');
       setTab(emailParam ? 'signin' : 'join');
+      if (emailParam) setHasEmailInvite(true);
     }
   }, [inviteParam, emailParam]);
+
+  useEffect(() => {
+    const lookupEmail = (googleProfile?.email || email).trim().toLowerCase();
+    const lookupCode = inviteCode.trim().toUpperCase();
+    if (!lookupEmail.includes('@') || lookupCode.length < 6) {
+      setResolvedInvite(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void ApiService.resolveWorkspaceInvite(lookupEmail, lookupCode).then((res) => {
+        if (cancelled) return;
+        if (res.invited) {
+          setResolvedInvite(res);
+          setHasEmailInvite(true);
+          if (res.name && !name.trim()) setName(res.name);
+        } else {
+          setResolvedInvite(null);
+        }
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [email, inviteCode, googleProfile?.email]);
 
   useEffect(() => {
     if (sessionExpiredParam) {
@@ -178,13 +213,18 @@ export const LoginPage: React.FC = () => {
           role: leaderRole,
         });
       } else if (tab === 'join') {
-        res = await joinWorkspace({
-          inviteCode: inviteCode.trim(),
-          name: name.trim(),
-          email: email.trim(),
-          password,
-          role: functionalRole,
-        });
+        const cleanCode = inviteCode.trim();
+        if ((hasEmailInvite || resolvedInvite?.invited) && !cleanCode) {
+          res = await login(email.trim(), password);
+        } else {
+          res = await joinWorkspace({
+            inviteCode: cleanCode || undefined,
+            name: resolvedInvite?.invited ? resolvedInvite.name : name.trim() || undefined,
+            email: email.trim(),
+            password,
+            role: resolvedInvite?.invited || hasEmailInvite ? undefined : functionalRole,
+          });
+        }
       } else {
         res = await login(email.trim(), password);
       }
@@ -385,7 +425,7 @@ export const LoginPage: React.FC = () => {
                       const res = await joinWorkspaceWithGoogle({
                         onboardingToken: googleOnboardingParam,
                         inviteCode: inviteCode.trim().toUpperCase(),
-                        role: functionalRole,
+                        role: resolvedInvite?.invited ? undefined : functionalRole,
                       });
                       setIsLoading(false);
                       if (res.success) navigate('/app');
@@ -406,26 +446,33 @@ export const LoginPage: React.FC = () => {
                         className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-mono tracking-wider uppercase focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                        Functional Track
-                      </label>
-                      <select
-                        value={functionalRole}
-                        onChange={(e) => setFunctionalRole(e.target.value as FunctionalRole)}
-                        aria-label="Functional Track"
-                        className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
-                      >
-                        {FUNCTIONAL_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[11px] text-zinc-400 mt-1">
-                        You join with 0 admin permissions. Your Workspace Creator or CEO/CTO assigns hierarchy roles &amp; permissions later.
-                      </p>
-                    </div>
+                    {resolvedInvite?.invited ? (
+                      <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-200">
+                        Invited to <span className="font-bold">{resolvedInvite.companyName}</span> as{' '}
+                        <span className="font-bold">{resolvedInvite.role}</span> ({resolvedInvite.name}). Your role is already set.
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                          Functional Track
+                        </label>
+                        <select
+                          value={functionalRole}
+                          onChange={(e) => setFunctionalRole(e.target.value as FunctionalRole)}
+                          aria-label="Functional Track"
+                          className="w-full h-9 px-3 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] text-xs focus:outline-none focus:ring-2 focus:ring-[#4F46E5]"
+                        >
+                          {FUNCTIONAL_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-zinc-400 mt-1">
+                          You join with 0 admin permissions. Your Workspace Creator or CEO/CTO assigns hierarchy roles &amp; permissions later.
+                        </p>
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={isLoading}
@@ -563,60 +610,93 @@ export const LoginPage: React.FC = () => {
                 </>
               )}
 
+              {tab === 'signin' && resolvedInvite?.invited && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-200">
+                  Invited to <span className="font-bold">{resolvedInvite.companyName}</span> as{' '}
+                  <span className="font-bold">{resolvedInvite.name}</span> ({resolvedInvite.role}). Enter your email and temporary password to sign in.
+                </div>
+              )}
+
               {tab === 'join' && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800">
+                    <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                      {resolvedInvite?.invited || hasEmailInvite
+                        ? 'Email invite mode: your role & name are auto-recognized from your account.'
+                        : 'Have a personal email invite? Switch to auto-recognize your role.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHasEmailInvite((prev) => !prev)}
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {hasEmailInvite ? 'Joining with open code instead' : 'I already got an email invite'}
+                    </button>
+                  </div>
+
+                  {resolvedInvite?.invited && (
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-200">
+                      Invite recognized: <span className="font-bold">{resolvedInvite.name}</span> ·{' '}
+                      <span className="font-bold">{resolvedInvite.role}</span> at{' '}
+                      <span className="font-bold">{resolvedInvite.companyName}</span>. No role selection required.
+                    </div>
+                  )}
+
+                  <div className={`grid grid-cols-1 ${hasEmailInvite || resolvedInvite?.invited ? '' : 'sm:grid-cols-2'} gap-3.5`}>
                     <div>
                       <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                        Workspace Invite Code
+                        Workspace Invite Code {hasEmailInvite ? '(Optional)' : ''}
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!hasEmailInvite}
                         value={inviteCode}
                         onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                         placeholder="QST-XXXX-XXXX"
                         className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-mono uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                        Your Full Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Your Name"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                    </div>
+                    {!hasEmailInvite && !resolvedInvite?.invited && (
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                          Your Full Name
+                        </label>
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Your Name (auto-filled if invited)"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                      Select Your Functional Role Track
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {FUNCTIONAL_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setFunctionalRole(opt.value)}
-                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                            functionalRole === opt.value
-                              ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10'
-                              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 hover:border-zinc-300'
-                          }`}
-                        >
-                          <span className="text-xs font-bold text-zinc-900 dark:text-white block">{opt.value}</span>
-                          <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 block mt-0.5">{opt.label}</span>
-                          <span className="text-[10px] text-zinc-400 block mt-0.5 leading-snug">{opt.desc}</span>
-                        </button>
-                      ))}
+                  {!hasEmailInvite && !resolvedInvite?.invited && (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                        Select Your Functional Role Track
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {FUNCTIONAL_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setFunctionalRole(opt.value)}
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                              functionalRole === opt.value
+                                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10'
+                                : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 hover:border-zinc-300'
+                            }`}
+                          >
+                            <span className="text-xs font-bold text-zinc-900 dark:text-white block">{opt.value}</span>
+                            <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 block mt-0.5">{opt.label}</span>
+                            <span className="text-[10px] text-zinc-400 block mt-0.5 leading-snug">{opt.desc}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </>
               )}
 
@@ -681,7 +761,11 @@ export const LoginPage: React.FC = () => {
                       {tab === 'create'
                         ? `Create ${workspaceName.trim() || 'Workspace'} as ${leaderRole}`
                         : tab === 'join'
-                        ? `Join Workspace as ${functionalRole}`
+                        ? resolvedInvite?.invited
+                          ? `Accept Invite & Sign In as ${resolvedInvite.role}`
+                          : hasEmailInvite
+                          ? 'Verify Invite & Enter Workspace'
+                          : `Join Workspace as ${functionalRole}`
                         : 'Sign In to Workspace'}
                     </span>
                     <ArrowRight className="w-4 h-4" />

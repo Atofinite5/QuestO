@@ -62,11 +62,11 @@ interface AuthContextType {
     role: 'CEO' | 'CTO' | 'CMO' | 'CBO' | 'HR';
   }) => Promise<{ success: boolean; message: string }>;
   joinWorkspace: (params: {
-    inviteCode: string;
-    name: string;
+    inviteCode?: string;
+    name?: string;
     email: string;
     password: string;
-    role: FunctionalRole;
+    role?: FunctionalRole;
   }) => Promise<{ success: boolean; message: string }>;
   switchFunctionalRole: (role: FunctionalRole) => Promise<{ success: boolean; message: string }>;
   completeSlackJoin: (code: string) => Promise<{ success: boolean; message: string }>;
@@ -79,7 +79,7 @@ interface AuthContextType {
   joinWorkspaceWithGoogle: (params: {
     onboardingToken: string;
     inviteCode: string;
-    role: FunctionalRole;
+    role?: FunctionalRole;
   }) => Promise<{ success: boolean; message: string }>;
   refreshWorkspace: () => Promise<void>;
   loginAsDevUser: (account: DevAccount) => Promise<{ success: boolean; message: string }>;
@@ -128,26 +128,68 @@ async function loadCompanyUser(session: Session): Promise<User> {
     .select('id, email, display_name, avatar_url')
     .eq('id', session.user.id)
     .single();
-  if (profileError || !profile) throw new Error('Your profile is not provisioned. Ask your company administrator for access.');
 
-  const { data: memberships, error: membershipError } = await supabase
-    .from('company_memberships')
-    .select('company_id, role, companies!inner(name)')
-    .eq('user_id', session.user.id)
-    .order('created_at', { ascending: true })
-    .limit(1);
-  const membership = memberships?.[0];
-  if (membershipError || !membership) throw new Error('Your account is not assigned to a company yet. Ask your company administrator for access.');
+  if (!profileError && profile) {
+    const { data: memberships, error: membershipError } = await supabase
+      .from('company_memberships')
+      .select('company_id, role, companies!inner(name)')
+      .eq('user_id', session.user.id)
+      .order('created_at', { ascending: true })
+      .limit(1);
+    const membership = memberships?.[0];
+    if (!membershipError && membership) {
+      const role = membership.role as UserRole;
+      const name = profile.display_name || profile.email;
+      return {
+        id: profile.id,
+        email: profile.email,
+        name,
+        role,
+        companyId: membership.company_id,
+        companyName: (membership.companies as unknown as { name: string }).name,
+        avatarColor: ROLE_STYLE[role] || ROLE_STYLE.ENGINEER,
+        initials: name.split(/\s+/).map((part: string) => part[0]).join('').slice(0, 2).toUpperCase(),
+      };
+    }
+  }
 
-  const role = membership.role as UserRole;
-  const name = profile.display_name || profile.email;
+  // Fallback to current tenant schema: team_members + organizations + user_metadata
+  const cleanEmail = (session.user.email || '').trim().toLowerCase();
+  const meta = (session.user.user_metadata || {}) as Record<string, any>;
+  const { data: teamRow } = cleanEmail
+    ? await supabase
+        .from('team_members')
+        .select('email, name, role, org_id')
+        .ilike('email', cleanEmail)
+        .limit(1)
+        .maybeSingle()
+    : { data: null };
+
+  const rawRole = String(teamRow?.role || meta.role || '').trim().toUpperCase();
+  const orgId = String(teamRow?.org_id || meta.orgId || '').trim();
+  if (!rawRole) {
+    throw new Error('Your account is not provisioned for a workspace yet. Ask your company administrator for access.');
+  }
+
+  let companyName = 'QuestO Workspace';
+  if (orgId) {
+    const { data: orgRow } = await supabase
+      .from('organizations')
+      .select('name')
+      .eq('id', orgId)
+      .maybeSingle();
+    if (orgRow?.name) companyName = orgRow.name;
+  }
+
+  const role = rawRole as UserRole;
+  const name = String(teamRow?.name || meta.name || cleanEmail.split('@')[0] || 'QuestO User');
   return {
-    id: profile.id,
-    email: profile.email,
+    id: session.user.id,
+    email: cleanEmail,
     name,
     role,
-    companyId: membership.company_id,
-    companyName: (membership.companies as unknown as { name: string }).name,
+    companyId: orgId || GOVERNING_ORG_ID,
+    companyName,
     avatarColor: ROLE_STYLE[role] || ROLE_STYLE.ENGINEER,
     initials: name.split(/\s+/).map((part: string) => part[0]).join('').slice(0, 2).toUpperCase(),
   };
@@ -497,11 +539,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [applySession]);
 
   const joinWorkspace = useCallback(async (params: {
-    inviteCode: string;
-    name: string;
+    inviteCode?: string;
+    name?: string;
     email: string;
     password: string;
-    role: FunctionalRole;
+    role?: FunctionalRole;
   }) => {
     try {
       const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.joinWorkspace(params);
@@ -574,7 +616,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const joinWorkspaceWithGoogle = useCallback(async (params: {
     onboardingToken: string;
     inviteCode: string;
-    role: FunctionalRole;
+    role?: FunctionalRole;
   }) => {
     try {
       const { user: nextUser, workspace: nextWs, token: nextToken } = await ApiService.joinWorkspaceViaGoogle(params);
