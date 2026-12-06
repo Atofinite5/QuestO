@@ -18,6 +18,7 @@ import {
 } from '../services/userAuthService.js';
 import {
   ensureWorkspaceInviteForIamUser,
+  getWorkspaceTeamDirectory,
   isWorkspaceCreator,
   mayChangePermissions,
   PERMISSION_GRANT_DENIED,
@@ -81,7 +82,7 @@ async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<Iam
     if (!payload) {
       return { authorized: false, statusCode: 401, email: '', role: '', orgId: '', isCreator: false, reason: 'Invalid or expired session token.' };
     }
-    const dbUser = await DataService.getWorkspaceUserByEmail(payload.email);
+    const dbUser = await DataService.getWorkspaceUserByEmail(payload.email, targetOrgId || payload.orgId);
     if (dbUser) {
       const creator = isRecordCreator(dbUser, targetOrgId);
       if (dbUser.status === 'Suspended') {
@@ -108,7 +109,8 @@ async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<Iam
       };
     }
     const creator = isWorkspaceCreator(payload.orgId || targetOrgId, payload.email);
-    const isAdmin = payload.role === 'SUPER_ADMIN' || creator;
+    const perms = computeEffectivePermissions(payload.role, [], [], creator);
+    const isAdmin = payload.role === 'SUPER_ADMIN' || creator || perms.includes('manage_users');
     const orgMatch = payload.role === 'SUPER_ADMIN' || !targetOrgId || payload.orgId === targetOrgId;
     return {
       authorized: isAdmin && orgMatch,
@@ -476,7 +478,7 @@ usersRouter.get('/users', async (req: Request, res: Response) => {
 
   const [users, teamMembers, securityEvents] = await Promise.all([
     DataService.getWorkspaceUsers(orgId || undefined),
-    DataService.getTeam(orgId || undefined),
+    getWorkspaceTeamDirectory(orgId || undefined),
     DataService.getSecurityEvents(250),
   ]);
 
@@ -709,11 +711,11 @@ usersRouter.patch('/users/:email/permissions', async (req: Request, res: Respons
   }
 
   const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
-  let existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  let existing = await DataService.getWorkspaceUserByEmail(targetEmail, orgId || undefined);
 
-  // Hydrate from legacy team_members if user existed before IAM table
-  if (!existing) {
-    const team = await DataService.getTeam(orgId || undefined);
+  // Hydrate from unified org directory if user is in org via team/tasks/events without a workspace_users row
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    const team = await getWorkspaceTeamDirectory(orgId || undefined);
     const m = team.find((t) => t.email.toLowerCase() === targetEmail);
     if (m) {
       existing = {
@@ -723,14 +725,14 @@ usersRouter.patch('/users/:email/permissions', async (req: Request, res: Respons
         position: m.title || m.role.replace('_', ' '),
         department: m.department || 'Engineering',
         role: String(m.role || 'ENGINEER').toUpperCase(),
-        permissionGrants: [],
-        permissionRevokes: [],
-        passwordHash: '',
-        mustChangePassword: false,
+        permissionGrants: existing?.orgId === orgId ? existing.permissionGrants : [],
+        permissionRevokes: existing?.orgId === orgId ? existing.permissionRevokes : [],
+        passwordHash: existing?.passwordHash || '',
+        mustChangePassword: existing ? Boolean(existing.mustChangePassword) : false,
         status: m.status === 'Inactive' ? 'Suspended' : 'Active',
         invitedBy: caller.email,
         invitedAt: m.joinedAt || '',
-        lastLoginAt: '',
+        lastLoginAt: existing?.lastLoginAt || '',
       };
     }
   }
@@ -845,7 +847,29 @@ usersRouter.patch('/users/:email/status', async (req: Request, res: Response) =>
     return res.status(400).json({ status: 'error', message: 'Status must be Active or Suspended.' });
   }
 
-  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  let existing = await DataService.getWorkspaceUserByEmail(targetEmail, orgId || undefined);
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    const team = await getWorkspaceTeamDirectory(orgId || undefined);
+    const m = team.find((t) => t.email.toLowerCase() === targetEmail);
+    if (m) {
+      existing = {
+        email: targetEmail,
+        orgId: m.orgId || orgId,
+        name: m.name,
+        position: m.title || m.role.replace('_', ' '),
+        department: m.department || 'Engineering',
+        role: String(m.role || 'ENGINEER').toUpperCase(),
+        permissionGrants: [],
+        permissionRevokes: [],
+        passwordHash: existing?.passwordHash || '',
+        mustChangePassword: existing ? Boolean(existing.mustChangePassword) : false,
+        status: m.status === 'Inactive' ? 'Suspended' : 'Active',
+        invitedBy: caller.email,
+        invitedAt: m.joinedAt || '',
+        lastLoginAt: existing?.lastLoginAt || '',
+      };
+    }
+  }
   if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
   }
@@ -897,7 +921,29 @@ usersRouter.post('/users/:email/reset-credentials', async (req: Request, res: Re
   }
 
   const targetEmail = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
-  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  let existing = await DataService.getWorkspaceUserByEmail(targetEmail, orgId || undefined);
+  if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
+    const team = await getWorkspaceTeamDirectory(orgId || undefined);
+    const m = team.find((t) => t.email.toLowerCase() === targetEmail);
+    if (m) {
+      existing = {
+        email: targetEmail,
+        orgId: m.orgId || orgId,
+        name: m.name,
+        position: m.title || m.role.replace('_', ' '),
+        department: m.department || 'Engineering',
+        role: String(m.role || 'ENGINEER').toUpperCase(),
+        permissionGrants: [],
+        permissionRevokes: [],
+        passwordHash: '',
+        mustChangePassword: true,
+        status: m.status === 'Inactive' ? 'Suspended' : 'Active',
+        invitedBy: caller.email,
+        invitedAt: m.joinedAt || '',
+        lastLoginAt: '',
+      };
+    }
+  }
   if (!existing || (orgId && existing.orgId && existing.orgId !== orgId)) {
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
   }
@@ -987,7 +1033,7 @@ usersRouter.delete('/users/:email', async (req: Request, res: Response) => {
     return res.status(400).json({ status: 'error', message: 'Self-lockout protection: You cannot remove your own account.' });
   }
 
-  const existing = await DataService.getWorkspaceUserByEmail(targetEmail);
+  const existing = await DataService.getWorkspaceUserByEmail(targetEmail, orgId || undefined);
   if (existing && (!orgId || !existing.orgId || existing.orgId === orgId)) {
     if (isRecordCreator(existing, orgId)) {
       return res.status(403).json({ status: 'error', message: 'Workspace Creator account cannot be deleted.' });
@@ -1007,12 +1053,18 @@ usersRouter.delete('/users/:email', async (req: Request, res: Response) => {
     }
   }
 
+  const inDirectory = orgId
+    ? (await getWorkspaceTeamDirectory(orgId)).some((m) => m.email.toLowerCase() === targetEmail)
+    : false;
   const leftRoster = removeWorkspaceMember(orgId || existing?.orgId, targetEmail);
   await syncWorkspaceMembership(orgId || existing?.orgId, targetEmail, 'remove');
   const removedWorkspace = await DataService.removeWorkspaceUser(targetEmail, orgId || undefined);
   const removedTeam = await DataService.removeTeamMember(targetEmail, orgId || undefined);
+  if (inDirectory && orgId) {
+    DataService.markMemberRemovedFromOrg(orgId, targetEmail);
+  }
 
-  if (!removedWorkspace && !removedTeam && !leftRoster) {
+  if (!removedWorkspace && !removedTeam && !leftRoster && !inDirectory) {
     return res.status(404).json({ status: 'error', message: 'User not found in this organization.' });
   }
 

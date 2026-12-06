@@ -438,6 +438,7 @@ export const store = {
     >
   >,
   orgManuallyDisconnected: {} as Record<string, Partial<Record<IntegrationProviderId, boolean>>>,
+  removedOrgMembers: {} as Record<string, string[]>,
   integrationSecrets: {} as Partial<
     Record<
       IntegrationProviderId,

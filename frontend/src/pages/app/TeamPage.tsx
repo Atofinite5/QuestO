@@ -175,8 +175,9 @@ export const TeamPage: React.FC = () => {
   };
 
   useEffect(() => {
+    setTeam([]);
     void loadTeam();
-  }, [canManageAccess, scope]);
+  }, [canManageAccess, scope, user?.companyId, user?.email]);
 
   useEffect(() => {
     if (activeConnections === 0 && scope === 'network') setScope('workspace');

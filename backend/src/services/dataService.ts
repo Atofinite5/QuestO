@@ -164,11 +164,19 @@ function loadRuntimeStore(): void {
     const raw = JSON.parse(fs.readFileSync(RUNTIME_STORE_PATH, 'utf8'));
     if (!raw || typeof raw !== 'object') return;
     if (Array.isArray(raw.workspaceUsers)) {
-      const byEmail = new Map(store.workspaceUsers.map((u) => [u.email.toLowerCase(), u]));
+      const keyOf = (u: WorkspaceUserRecord) => `${(u.email || '').toLowerCase()}::${u.orgId || ''}`;
+      const byKey = new Map(store.workspaceUsers.map((u) => [keyOf(u), u]));
       for (const u of raw.workspaceUsers) {
-        if (u?.email) byEmail.set(String(u.email).toLowerCase(), u);
+        if (u?.email) byKey.set(keyOf(u), u);
       }
-      store.workspaceUsers = Array.from(byEmail.values());
+      store.workspaceUsers = Array.from(byKey.values());
+    }
+    if (raw.removedOrgMembers && typeof raw.removedOrgMembers === 'object') {
+      for (const [org, list] of Object.entries(raw.removedOrgMembers)) {
+        if (Array.isArray(list)) {
+          store.removedOrgMembers[org] = Array.from(new Set(list.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)));
+        }
+      }
     }
     if (Array.isArray(raw.meetings)) {
       const byId = new Map(store.meetings.map((m) => [m.meetingId, m]));
@@ -217,6 +225,7 @@ function saveRuntimeStore(): void {
           meetings: store.meetings,
           team: store.team,
           orgs: store.orgs,
+          removedOrgMembers: store.removedOrgMembers,
         },
         null,
         2
@@ -972,13 +981,53 @@ export class DataService {
   }
 
   // ── Team ──
+  public static isMemberRemovedFromOrg(orgId: string | undefined, email: string): boolean {
+    const cleanOrg = normalizeOrgId(orgId);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanOrg || !cleanEmail) return false;
+    return (store.removedOrgMembers[cleanOrg] || []).includes(cleanEmail);
+  }
+
+  public static markMemberRemovedFromOrg(orgId: string | undefined, email: string): void {
+    const cleanOrg = normalizeOrgId(orgId);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanOrg || !cleanEmail) return;
+    const prev = store.removedOrgMembers[cleanOrg] || [];
+    if (!prev.includes(cleanEmail)) {
+      store.removedOrgMembers[cleanOrg] = [...prev, cleanEmail];
+      saveRuntimeStore();
+    }
+  }
+
+  public static clearMemberRemovedFromOrg(orgId: string | undefined, email: string): void {
+    const cleanOrg = normalizeOrgId(orgId);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanOrg || !cleanEmail) return;
+    const prev = store.removedOrgMembers[cleanOrg];
+    if (prev && prev.includes(cleanEmail)) {
+      store.removedOrgMembers[cleanOrg] = prev.filter((e) => e !== cleanEmail);
+      saveRuntimeStore();
+    }
+  }
+
   public static async getTeam(orgId?: string) {
     const sb = getSupabaseClient();
+    const localScoped = filterByOrg(store.team, orgId);
     if (sb) {
       const rows = await fetchTableScoped(sb, 'team_members', 'total_xp', 250, mapTeamFromDb, orgId);
-      if (rows) return rows;
+      if (rows) {
+        if (!orgId) return rows;
+        const merged = new Map<string, TeamMemberRecord>(
+          rows.map((m) => [m.email.toLowerCase(), { ...m, orgId: m.orgId || '' }])
+        );
+        for (const localRow of localScoped) {
+          const em = localRow.email.toLowerCase();
+          if (!merged.has(em)) merged.set(em, { ...localRow, orgId: localRow.orgId || '' });
+        }
+        return Array.from(merged.values()).filter((m) => !this.isMemberRemovedFromOrg(orgId, m.email));
+      }
     }
-    return filterByOrg(store.team, orgId);
+    return orgId ? localScoped.filter((m) => !this.isMemberRemovedFromOrg(orgId, m.email)) : localScoped;
   }
 
   /** One person's stats row. team_members is keyed by email alone, so there is at most one row in Postgres. */
@@ -1018,6 +1067,7 @@ export class DataService {
   public static async upsertTeamMember(member: (typeof store.team)[number]): Promise<void> {
     const cleanOrg = normalizeOrgId(member.orgId) || '';
     const scopedMember = { ...member, orgId: cleanOrg };
+    this.clearMemberRemovedFromOrg(cleanOrg, scopedMember.email);
     rememberRecordOrg('team_members', scopedMember.email, cleanOrg);
 
     let idx = store.team.findIndex(
@@ -1073,6 +1123,7 @@ export class DataService {
     store.team = store.team.filter(
       (m) => !(m.email.toLowerCase() === cleanEmail && (!cleanOrg || (m.orgId || '') === cleanOrg))
     );
+    if (cleanOrg) this.markMemberRemovedFromOrg(cleanOrg, cleanEmail);
     recordOrgCache.delete(`team_members:${cleanEmail}`);
     saveRuntimeStore();
 
@@ -1094,7 +1145,14 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const rows = await fetchTableScoped(sb, 'workspace_users', 'invited_at', 300, mapWorkspaceUserFromDb, orgId);
-      if (rows) return rows;
+      if (rows) {
+        const merged = new Map(rows.map((u) => [`${u.email.toLowerCase()}::${u.orgId || ''}`, u]));
+        for (const u of filterByOrg(store.workspaceUsers, orgId)) {
+          const k = `${u.email.toLowerCase()}::${u.orgId || ''}`;
+          if (!merged.has(k)) merged.set(k, u);
+        }
+        return Array.from(merged.values()).filter((u) => !this.isMemberRemovedFromOrg(orgId, u.email));
+      }
       if (!authUsersHydrated) {
         authUsersHydrated = true;
         try {
@@ -1103,7 +1161,12 @@ export class DataService {
             const em = String(authUser.email || '').trim().toLowerCase();
             if (em) supabaseAuthIdCache.set(em, authUser.id);
             const mapped = mapAuthUserToWorkspaceUser(authUser);
-            if (mapped && !store.workspaceUsers.some((u) => u.email.toLowerCase() === mapped.email)) {
+            if (
+              mapped &&
+              !store.workspaceUsers.some(
+                (u) => u.email.toLowerCase() === mapped.email && (u.orgId || '') === (mapped.orgId || '')
+              )
+            ) {
               store.workspaceUsers.push(mapped);
             }
           }
@@ -1112,23 +1175,33 @@ export class DataService {
         }
       }
     }
-    return filterByOrg(store.workspaceUsers, orgId);
+    const local = filterByOrg(store.workspaceUsers, orgId);
+    return orgId ? local.filter((u) => !this.isMemberRemovedFromOrg(orgId, u.email)) : local;
   }
 
-  public static async getWorkspaceUserByEmail(email: string): Promise<WorkspaceUserRecord | null> {
+  public static async getWorkspaceUserByEmail(email: string, orgId?: string): Promise<WorkspaceUserRecord | null> {
     const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanOrg = normalizeOrgId(orgId) || '';
     if (!cleanEmail) return null;
     const sb = getSupabaseClient();
     if (sb) {
-      const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).maybeSingle();
-      if (!error && data) return mapWorkspaceUserFromDb(data);
+      const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).limit(10);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const mapped = data.map(mapWorkspaceUserFromDb);
+        const hit = cleanOrg ? mapped.find((u) => (u.orgId || '') === cleanOrg) : mapped[0];
+        if (hit) return hit;
+        if (!cleanOrg && mapped[0]) return mapped[0];
+      }
     }
-    const localMatch = store.workspaceUsers.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (localMatch) return localMatch;
+    const localMatches = store.workspaceUsers.filter((u) => u.email.toLowerCase() === cleanEmail);
+    const localHit = cleanOrg
+      ? localMatches.find((u) => (u.orgId || '') === cleanOrg) || localMatches.find((u) => !u.orgId)
+      : localMatches[0];
+    if (localHit) return localHit;
     if (sb) {
       const authUser = await findSupabaseAuthUserByEmail(sb, cleanEmail);
       const mapped = mapAuthUserToWorkspaceUser(authUser);
-      if (mapped) {
+      if (mapped && (!cleanOrg || !mapped.orgId || mapped.orgId === cleanOrg)) {
         store.workspaceUsers.unshift(mapped);
         return mapped;
       }
@@ -1157,9 +1230,12 @@ export class DataService {
     const cleanOrg = normalizeOrgId(user.orgId) || '';
     const cleanEmail = user.email.trim().toLowerCase();
     const scopedUser: WorkspaceUserRecord = { ...user, email: cleanEmail, orgId: cleanOrg };
+    this.clearMemberRemovedFromOrg(cleanOrg, cleanEmail);
     rememberRecordOrg('workspace_users', cleanEmail, cleanOrg);
 
-    const idx = store.workspaceUsers.findIndex((u) => u.email.toLowerCase() === cleanEmail);
+    const idx = store.workspaceUsers.findIndex(
+      (u) => u.email.toLowerCase() === cleanEmail && ((u.orgId || '') === cleanOrg || !(u.orgId || ''))
+    );
     if (idx >= 0) store.workspaceUsers[idx] = scopedUser;
     else store.workspaceUsers.unshift(scopedUser);
     saveRuntimeStore();
@@ -1176,10 +1252,13 @@ export class DataService {
     const cleanOrg = normalizeOrgId(orgId) || '';
     if (!cleanEmail) return false;
 
-    const existing = await this.getWorkspaceUserByEmail(cleanEmail);
+    const existing = await this.getWorkspaceUserByEmail(cleanEmail, cleanOrg);
     if (!existing || !matchesOrgScope(existing.orgId, cleanOrg)) return false;
 
-    store.workspaceUsers = store.workspaceUsers.filter((u) => u.email.toLowerCase() !== cleanEmail);
+    store.workspaceUsers = store.workspaceUsers.filter(
+      (u) => !(u.email.toLowerCase() === cleanEmail && (!cleanOrg || (u.orgId || '') === cleanOrg))
+    );
+    if (cleanOrg) this.markMemberRemovedFromOrg(cleanOrg, cleanEmail);
     recordOrgCache.delete(`workspace_users:${cleanEmail}`);
     saveRuntimeStore();
 

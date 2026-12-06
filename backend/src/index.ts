@@ -1205,17 +1205,37 @@ app.patch('/api/team/:email/role', async (req, res) => {
   if ((isHierarchyRole(requestedRole) || isHierarchyRole(currentRole)) && !canDelegateAccess(gate.actor)) {
     return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
-  const updated = await DataService.updateTeamMemberRole(
+  let updated = await DataService.updateTeamMemberRole(
     email,
     requestedRole,
     orgId,
     req.body?.title,
     req.body?.department
   );
+  if (!updated && orgId) {
+    const dir = await getWorkspaceTeamDirectory(orgId);
+    const existing = dir.find((m) => m.email.toLowerCase() === email.toLowerCase());
+    if (existing) {
+      updated = {
+        ...existing,
+        orgId,
+        role: requestedRole,
+        title:
+          typeof req.body?.title === 'string' && req.body.title.trim()
+            ? req.body.title.trim()
+            : requestedRole.replace('_', ' '),
+        department:
+          typeof req.body?.department === 'string' && req.body.department.trim()
+            ? req.body.department.trim()
+            : existing.department,
+      };
+      await DataService.upsertTeamMember(updated);
+    }
+  }
   if (!updated) {
     return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
   }
-  const existingWsUser = await DataService.getWorkspaceUserByEmail(email.toLowerCase());
+  const existingWsUser = await DataService.getWorkspaceUserByEmail(email.toLowerCase(), orgId);
   if (existingWsUser && (!orgId || !existingWsUser.orgId || existingWsUser.orgId === orgId)) {
     await DataService.upsertWorkspaceUser({
       ...existingWsUser,
@@ -1252,11 +1272,13 @@ app.delete('/api/team/:email', async (req, res) => {
   if (isHierarchyRole(getWorkspaceMemberRole(orgId, email)) && !canDelegateAccess(gate.actor)) {
     return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
+  const inDir = orgId ? (await getWorkspaceTeamDirectory(orgId)).some((m) => m.email.toLowerCase() === email.toLowerCase()) : false;
   const leftRoster = removeWorkspaceMember(orgId, email);
   await syncWorkspaceMembership(orgId, email, 'remove');
   const removedLogin = await DataService.removeWorkspaceUser(email, orgId);
   const removedStats = await DataService.removeTeamMember(email, orgId);
-  const removed = leftRoster || removedLogin || removedStats;
+  if (inDir && orgId) DataService.markMemberRemovedFromOrg(orgId, email);
+  const removed = leftRoster || removedLogin || removedStats || inDir;
   if (!removed) {
     return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
   }

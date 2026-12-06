@@ -506,13 +506,167 @@ function buildTeamProfile(member: WorkspaceMemberEntry, managerEmail: string | u
  * their stats row is missing or was written before team_members carried an org_id.
  */
 export async function getWorkspaceTeamDirectory(orgId?: string): Promise<TeamMemberRecord[]> {
-  const rows = await DataService.getTeam(orgId);
   const cleanOrg = normalizeOrgId(orgId);
-  const ws = cleanOrg ? db.workspaces.find((w) => w.workspaceId === cleanOrg) : undefined;
-  if (!ws) return rows;
-  const listed = new Set(rows.map((m) => m.email.toLowerCase()));
-  const missing = ws.members.filter((m) => !listed.has(m.email.toLowerCase()));
-  return [...rows, ...missing.map((m) => buildTeamProfile(m, ws.ownerEmail, ws.workspaceId))];
+  if (!cleanOrg) {
+    return DataService.getTeam();
+  }
+
+  const ws = db.workspaces.find((w) => w.workspaceId === cleanOrg);
+  const [directRows, allRows, wsUsers, tasks, eods, leaves, secEvents, orgs] = await Promise.all([
+    DataService.getTeam(cleanOrg),
+    DataService.getTeam(),
+    DataService.getWorkspaceUsers(cleanOrg).catch(() => []),
+    DataService.getTasks(cleanOrg).catch(() => []),
+    DataService.getEods(cleanOrg).catch(() => []),
+    DataService.getLeaves(cleanOrg).catch(() => []),
+    DataService.getSecurityEvents(500).catch(() => []),
+    DataService.getOrgs().catch(() => []),
+  ]);
+
+  const org = orgs.find((o) => o.id === cleanOrg);
+  const directByEmail = new Map(directRows.map((m) => [m.email.toLowerCase(), m]));
+  const allByEmail = new Map(allRows.map((m) => [m.email.toLowerCase(), m]));
+  const wsMemberByEmail = new Map((ws?.members || []).map((m) => [m.email.toLowerCase(), m]));
+  const iamByEmail = new Map(wsUsers.map((u) => [u.email.toLowerCase(), u]));
+
+  const orgEvents = secEvents.filter((ev) => ev.companyId === cleanOrg);
+  const eventMeta = new Map<string, { name: string; role: string; at: string }>();
+  const lastActivityAt = new Map<string, string>();
+  const lastRemovedAt = new Map<string, string>();
+
+  for (const ev of orgEvents) {
+    const rawEmail = String(
+      ev.action === 'USER_REMOVED' && ev.metadata?.targetEmail
+        ? ev.metadata.targetEmail
+        : ev.actorEmail || ''
+    )
+      .trim()
+      .toLowerCase();
+    if (!rawEmail || !rawEmail.includes('@') || rawEmail === 'admin@questo.app' || rawEmail.includes('anonymous')) {
+      continue;
+    }
+    const ts = ev.createdAt || '';
+    if (ev.action === 'USER_REMOVED') {
+      const prev = lastRemovedAt.get(rawEmail) || '';
+      if (!prev || ts > prev) lastRemovedAt.set(rawEmail, ts);
+      continue;
+    }
+    const prevAct = lastActivityAt.get(rawEmail) || '';
+    if (!prevAct || ts > prevAct) lastActivityAt.set(rawEmail, ts);
+    if (!eventMeta.has(rawEmail)) {
+      eventMeta.set(rawEmail, {
+        name: ev.actorName || rawEmail.split('@')[0],
+        role: String(ev.actorRole || 'DEVELOPER').toUpperCase(),
+        at: ts.slice(0, 10),
+      });
+    }
+  }
+
+  const taskMeta = new Map<string, string>();
+  for (const t of tasks) {
+    const em = String(t.assigneeEmail || '').trim().toLowerCase();
+    if (em && em.includes('@') && !taskMeta.has(em)) {
+      taskMeta.set(em, t.assignee || em.split('@')[0]);
+    }
+  }
+
+  const eodMeta = new Map<string, string>();
+  for (const e of eods) {
+    const em = String(e.internEmail || '').trim().toLowerCase();
+    if (em && em.includes('@') && !eodMeta.has(em)) {
+      eodMeta.set(em, e.internName || em.split('@')[0]);
+    }
+  }
+
+  const leaveMeta = new Map<string, string>();
+  for (const l of leaves) {
+    const em = String(l.employeeEmail || '').trim().toLowerCase();
+    if (em && em.includes('@') && !leaveMeta.has(em)) {
+      leaveMeta.set(em, l.employeeName || em.split('@')[0]);
+    }
+  }
+
+  const candidateEmails = new Set<string>([
+    ...directByEmail.keys(),
+    ...wsMemberByEmail.keys(),
+    ...iamByEmail.keys(),
+    ...eventMeta.keys(),
+    ...taskMeta.keys(),
+    ...eodMeta.keys(),
+    ...leaveMeta.keys(),
+  ]);
+  if (org?.rootAdminEmail && org.rootAdminEmail.includes('@')) {
+    candidateEmails.add(org.rootAdminEmail.toLowerCase());
+  }
+
+  const out: TeamMemberRecord[] = [];
+  for (const email of candidateEmails) {
+    if (!email || email === 'admin@questo.app' || email.includes('anonymous')) continue;
+    if (DataService.isMemberRemovedFromOrg(cleanOrg, email)) continue;
+    const remTs = lastRemovedAt.get(email);
+    const actTs = lastActivityAt.get(email);
+    if (
+      remTs &&
+      !directByEmail.has(email) &&
+      !wsMemberByEmail.has(email) &&
+      !iamByEmail.has(email) &&
+      (!actTs || remTs >= actTs)
+    ) {
+      continue;
+    }
+
+    const direct = directByEmail.get(email);
+    if (direct) {
+      out.push(direct);
+      continue;
+    }
+
+    const wsMem = wsMemberByEmail.get(email);
+    const iam = iamByEmail.get(email);
+    const anyTeam = allByEmail.get(email);
+    const ev = eventMeta.get(email);
+
+    const role = String(wsMem?.role || iam?.role || anyTeam?.role || ev?.role || 'DEVELOPER').toUpperCase();
+    const name =
+      wsMem?.name ||
+      iam?.name ||
+      anyTeam?.name ||
+      ev?.name ||
+      taskMeta.get(email) ||
+      eodMeta.get(email) ||
+      leaveMeta.get(email) ||
+      email.split('@')[0];
+
+    const completedTasksCount = tasks.filter(
+      (t) => String(t.assigneeEmail || '').trim().toLowerCase() === email && t.status === 'Done'
+    ).length;
+
+    const base = buildTeamProfile(
+      {
+        email,
+        name,
+        role,
+        department: wsMem?.department || iam?.department || anyTeam?.department || departmentForRole(role),
+        joinedAt: wsMem?.joinedAt || iam?.invitedAt || anyTeam?.joinedAt || ev?.at || new Date().toISOString().slice(0, 10),
+      },
+      ws?.ownerEmail || org?.rootAdminEmail || '',
+      cleanOrg
+    );
+    out.push({
+      ...base,
+      title: iam?.position || anyTeam?.title || base.title,
+      totalXp: anyTeam?.totalXp ?? completedTasksCount * 40,
+      level: anyTeam?.level ?? 1,
+      streakDays: anyTeam?.streakDays ?? 0,
+      tasksCompleted: anyTeam?.tasksCompleted ?? completedTasksCount,
+      deliveryReliability: anyTeam?.deliveryReliability ?? 100,
+      avatarColor: anyTeam?.avatarColor || base.avatarColor,
+      initials: anyTeam?.initials || base.initials,
+      status: iam?.status === 'Suspended' ? 'Inactive' : anyTeam?.status || 'Active',
+    });
+  }
+
+  return out.sort((a, b) => (b.totalXp || 0) - (a.totalXp || 0));
 }
 
 /**
