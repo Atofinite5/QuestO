@@ -314,9 +314,20 @@ export async function resolveHostingerMailbox(
   return preferred || null;
 }
 
+export interface HostingerInboxMessage {
+  uid: string;
+  subject: string;
+  from: string;
+  fromName?: string;
+  to: string[];
+  date: string;
+  unseen: boolean;
+  attachmentsCount: number;
+}
+
 export async function listHostingerInboxMessages(limit = 5): Promise<{
   address: string;
-  messages: Array<{ uid?: string | number; subject?: string; from?: string; date?: string }>;
+  messages: HostingerInboxMessage[];
 }> {
   const token = getMailToken();
   const mailbox = await resolveHostingerMailbox();
@@ -325,7 +336,7 @@ export async function listHostingerInboxMessages(limit = 5): Promise<{
   }
 
   const res = await fetch(
-    `${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/folders/INBOX/messages?limit=${limit}`,
+    `${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/folders/INBOX/messages?limit=${Math.min(Math.max(1, limit), 100)}`,
     {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       signal: AbortSignal.timeout(8000),
@@ -335,13 +346,45 @@ export async function listHostingerInboxMessages(limit = 5): Promise<{
   if (!res.ok) {
     throw new Error(json.message || `Hostinger inbox fetch failed (HTTP ${res.status})`);
   }
-  const msgs = (Array.isArray(json.data) ? json.data : []).map((m: any) => ({
-    uid: m.uid ?? m.id,
-    subject: String(m.subject || '(No subject)'),
-    from: String(m.from?.address || m.from?.name || m.from || 'unknown'),
-    date: String(m.date || m.receivedAt || ''),
-  }));
+  const msgs: HostingerInboxMessage[] = (Array.isArray(json.data) ? json.data : [])
+    .map((m: any) => ({
+      uid: String(m.uid ?? m.id ?? ''),
+      subject: String(m.subject || '(No subject)'),
+      from: String(m.from?.address || m.from?.name || m.from || 'unknown'),
+      fromName: typeof m.from?.name === 'string' && m.from.name.trim() ? m.from.name.trim() : undefined,
+      to: Array.isArray(m.to)
+        ? m.to.map((r: any) => String(r?.address || r?.name || r || '')).filter(Boolean)
+        : [],
+      date: String(m.date || m.receivedAt || ''),
+      unseen: Boolean(m.unseen),
+      attachmentsCount: Array.isArray(m.attachments) ? m.attachments.length : 0,
+    }))
+    .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
   return { address: mailbox.address, messages: msgs };
+}
+
+export async function getHostingerInboxMessageText(uid: string | number): Promise<{ uid: string; text: string }> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || !/^[a-zA-Z0-9_-]+$/.test(cleanUid)) {
+    throw new Error('Invalid message id.');
+  }
+  const token = getMailToken();
+  const mailbox = await resolveHostingerMailbox();
+  if (!token || !mailbox) {
+    throw new Error('Hostinger Mail API is not configured.');
+  }
+  const res = await fetch(
+    `${HOSTINGER_MAIL_BASE}/mailboxes/${encodeURIComponent(mailbox.resourceId)}/folders/INBOX/messages/${encodeURIComponent(cleanUid)}/text`,
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    }
+  );
+  const json = (await res.json().catch(() => ({}))) as { data?: { text?: string }; message?: string };
+  if (!res.ok) {
+    throw new Error(json.message || `Could not load email body (HTTP ${res.status})`);
+  }
+  return { uid: cleanUid, text: String(json.data?.text || '') };
 }
 
 export async function sendHostingerEmail(params: {

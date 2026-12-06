@@ -4,7 +4,15 @@ import { AiService } from '../services/aiService.js';
 import { buildCompanyPulse } from '../services/companyPulse.js';
 import { HrMailStore, SentMailRecord } from '../services/hrMailStore.js';
 import { resolveRequestOrgId } from '../services/dataService.js';
-import { getMailProviderName, getMailSenderAddress, isMailConfigured, sendEmail } from '../services/mailService.js';
+import {
+  getHostingerInboxMessageText,
+  getMailProviderName,
+  getMailSenderAddress,
+  isHostingerMailConfigured,
+  isMailConfigured,
+  listHostingerInboxMessages,
+  sendEmail,
+} from '../services/mailService.js';
 import {
   authenticateRequestActor,
   getAllWorkspaceDirectoryEntries,
@@ -511,4 +519,51 @@ companyRouter.get('/hr-mail/sent', async (req, res) => {
     mailer: { configured: isMailConfigured(), provider: getMailProviderName(), sender: getMailSenderAddress() },
     items: HrMailStore.list(gate.orgId).slice(0, 100),
   });
+});
+
+companyRouter.get('/hr-mail/inbox', async (req, res) => {
+  const gate = await requireLeadership(req, res, false);
+  if (!gate) return;
+  if (!isHostingerMailConfigured()) {
+    return res.json({
+      status: 'success',
+      configured: false,
+      address: getMailSenderAddress(),
+      unreadCount: 0,
+      items: [],
+    });
+  }
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 30), 100);
+  try {
+    const inbox = await listHostingerInboxMessages(limit);
+    return res.json({
+      status: 'success',
+      configured: true,
+      address: inbox.address,
+      unreadCount: inbox.messages.filter((m) => m.unseen).length,
+      items: inbox.messages,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Failed to load inbox messages.',
+    });
+  }
+});
+
+companyRouter.get('/hr-mail/inbox/:uid', async (req, res) => {
+  const gate = await requireLeadership(req, res, false);
+  if (!gate) return;
+  if (!isHostingerMailConfigured()) {
+    return res.status(400).json({ status: 'error', message: 'Hostinger Mail API is not configured.' });
+  }
+  try {
+    const detail = await getHostingerInboxMessageText(String(req.params.uid || ''));
+    return res.json({ status: 'success', ...detail });
+  } catch (err) {
+    return res.status(502).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Failed to load email body.',
+    });
+  }
 });

@@ -116,6 +116,17 @@ export interface HrSentMail {
   error?: string;
 }
 
+export interface HrReceivedMail {
+  uid: string;
+  subject: string;
+  from: string;
+  fromName?: string;
+  to: string[];
+  date: string;
+  unseen: boolean;
+  attachmentsCount: number;
+}
+
 /** POST /api/hr-mail/compose: a mail drafted from the dictation and the workspace's own records. */
 export interface GroundedMailSource {
   ref: string;

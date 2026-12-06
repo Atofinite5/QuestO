@@ -1643,6 +1643,41 @@ export class ApiService {
     return { items: r.data?.items || [], mailer: r.data?.mailer };
   }
 
+  public static async getHrInboxMail(limit = 30): Promise<{
+    configured: boolean;
+    address: string;
+    unreadCount: number;
+    items: import('../types/company').HrReceivedMail[];
+    error?: string;
+  }> {
+    const r = await this.requestJsonStrict<{
+      configured: boolean;
+      address: string;
+      unreadCount: number;
+      items: import('../types/company').HrReceivedMail[];
+    }>(`/api/hr-mail/inbox?limit=${encodeURIComponent(String(limit))}`, {
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!r.ok || !r.data) {
+      return { configured: false, address: '', unreadCount: 0, items: [], error: r.message || 'Could not load inbox' };
+    }
+    return {
+      configured: Boolean(r.data.configured),
+      address: r.data.address || '',
+      unreadCount: Number(r.data.unreadCount) || 0,
+      items: r.data.items || [],
+    };
+  }
+
+  public static async getHrInboxMessageBody(uid: string): Promise<{ text: string }> {
+    const r = await this.requestJsonStrict<{ uid: string; text: string }>(
+      `/api/hr-mail/inbox/${encodeURIComponent(uid)}`,
+      { signal: AbortSignal.timeout(12000) }
+    );
+    if (!r.ok || !r.data) throw new Error(r.message || 'Could not load email body');
+    return { text: r.data.text || '' };
+  }
+
   // ── Enterprise User Management & Auth (IAM / RBAC) ────────────────────────
 
   public static async loginWithWorkspaceCredentials(
