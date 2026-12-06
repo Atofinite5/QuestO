@@ -405,21 +405,6 @@ export const DashboardLayout: React.FC = () => {
           </NavLink>
         )}
 
-        {/* Back to Governing Org shortcut when Super Admin is impersonating a user */}
-        {canShowOrgSwitcher && activeTenantOrg && (
-          <button
-            type="button"
-            onClick={handleReturnToGoverningOrg}
-            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-rose-500/[0.08] hover:bg-rose-500/[0.15] text-rose-700 dark:text-rose-400 ring-1 ring-rose-500/20 text-[11px] font-medium transition-all active:scale-[0.98] cursor-pointer ${
-              sidebarCollapsed ? 'justify-center px-2' : ''
-            }`}
-            title="Exit impersonation and return to Governing Organization"
-          >
-            <Server className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate font-semibold">← Exit Impersonation</span>}
-          </button>
-        )}
-
         {isHierarchy && workspace?.inviteCode ? (
           <button
             type="button"
@@ -778,26 +763,44 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Super Admin User Impersonation Banner */}
         {canShowOrgSwitcher && activeTenantOrg && (
-          <div className="px-4 sm:px-6 py-2 bg-amber-50/90 dark:bg-amber-950/35 border-b border-amber-200/80 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase tracking-wider">
-                <ShieldCheck className="w-3 h-3" />
-                <span>Impersonating User</span>
-              </span>
-              <span className="text-zinc-800 dark:text-zinc-200 truncate">
-                <strong className="font-semibold">{user?.name}</strong>
-                {impersonatedUser ? ` (${user?.email})` : ''} · <span className="font-mono">{user?.role?.replace('_', ' ')}</span> in{' '}
-                <strong>{activeTenantOrg.name}</strong>
-              </span>
-            </div>
+          <div className="px-4 sm:px-6 py-2 bg-gradient-to-r from-amber-50/95 via-amber-50/80 to-orange-50/60 dark:from-amber-950/45 dark:via-amber-950/30 dark:to-zinc-900 border-b border-amber-200/80 dark:border-amber-500/20">
+            <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0 text-xs">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 ring-1 ring-amber-500/25 font-semibold text-[11px] tracking-tight shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>Impersonating</span>
+                </span>
 
-            <button
-              type="button"
-              onClick={handleReturnToGoverningOrg}
-              className="px-3 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-semibold cursor-pointer"
-            >
-              Exit Impersonation
-            </button>
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="font-semibold text-zinc-900 dark:text-white truncate">
+                    {user?.name}
+                  </span>
+                  {impersonatedUser && user?.email && (
+                    <span className="text-amber-900/65 dark:text-amber-200/60 truncate">
+                      ({user.email})
+                    </span>
+                  )}
+                  <span className="text-amber-400 dark:text-amber-700 select-none">·</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/85 dark:bg-zinc-900/75 border border-amber-300/70 dark:border-amber-700/50 text-amber-900 dark:text-amber-200 font-semibold text-[10px] uppercase tracking-wider">
+                    {user?.role?.replace(/_/g, ' ')}
+                  </span>
+                  <span className="text-amber-900/70 dark:text-amber-200/70">in</span>
+                  <span className="font-semibold text-zinc-900 dark:text-white truncate">
+                    {activeTenantOrg.name}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleReturnToGoverningOrg}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-amber-100/70 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-amber-950 dark:text-amber-200 border border-amber-300/80 dark:border-amber-700/60 shadow-2xs text-xs font-semibold transition-all active:scale-[0.98] cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Exit Impersonation</span>
+              </button>
+            </div>
           </div>
         )}
 
