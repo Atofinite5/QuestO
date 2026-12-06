@@ -16,6 +16,12 @@ import {
   PauseCircle,
   PlayCircle,
   LogIn,
+  Monitor,
+  Smartphone,
+  Tablet,
+  MapPin,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiService, TenantOrgItem } from '../../services/api';
@@ -55,6 +61,7 @@ export const PlatformOrgOverviewPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [memberStatusFilter, setMemberStatusFilter] = useState<'ALL' | 'Active' | 'Invited' | 'Suspended'>('ALL');
+  const [expandedDevicesEmail, setExpandedDevicesEmail] = useState<string | null>(null);
 
   const loadOverview = async () => {
     if (!orgId) return;
@@ -317,17 +324,20 @@ export const PlatformOrgOverviewPage: React.FC = () => {
 
               <div className="p-4 rounded-2xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/75 dark:border-zinc-800 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                  <span>Application Hours Logged</span>
+                  <span>Active Input Hours</span>
                   <Clock className="w-3.5 h-3.5 text-emerald-500" />
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-2xl font-semibold tabular-nums text-zinc-950 dark:text-white">
                     {usage.totalHoursLogged} hrs
                   </span>
-                  <span className="text-[11px] font-mono text-zinc-400">{usage.totalLogins} logins</span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                    <span>{usage.onlineMembersCount ?? 0} online</span>
+                  </span>
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  {usage.activeMembersLast7d} of {usage.identifiedMembers} active in last 7d
+                  {usage.totalActiveDevices ?? 0} active / {usage.totalTrackedDevices ?? 0} devices · {usage.idleCutoffMinutes ?? 15}m idle cutoff
                 </p>
               </div>
 
@@ -518,86 +528,187 @@ export const PlatformOrgOverviewPage: React.FC = () => {
                     <th className="text-left px-5 py-3">Member</th>
                     <th className="text-left px-3 py-3">Role &amp; Access</th>
                     <th className="text-left px-3 py-3">Account Status</th>
-                    <th className="text-left px-3 py-3">App Logins &amp; Last Active</th>
-                    <th className="text-left px-3 py-3">Hours Logged</th>
+                    <th className="text-left px-3 py-3">Devices &amp; Location</th>
+                    <th className="text-left px-3 py-3">Active Hours</th>
                     <th className="text-right px-5 py-3">Impersonate View</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
-                  {filteredMembers.map((m) => (
-                    <tr key={m.email} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/30">
-                      <td className="px-5 py-3.5">
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-zinc-950 dark:text-white">{m.name}</span>
-                            {m.isCreator && (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-bold uppercase">
-                                Creator
-                              </span>
+                  {filteredMembers.map((m) => {
+                    const devices = m.devices || [];
+                    const primaryDevice = devices.find((d) => d.status === 'active') || devices[0];
+                    const isExpanded = expandedDevicesEmail === m.email;
+                    return (
+                      <React.Fragment key={m.email}>
+                        <tr className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/30">
+                          <td className="px-5 py-3.5">
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  title={
+                                    m.isOnline
+                                      ? `Online now (${m.activeDeviceCount || 1} active device)`
+                                      : 'Offline (no active input within idle threshold)'
+                                  }
+                                  className="relative inline-flex items-center justify-center w-2.5 h-2.5 shrink-0"
+                                >
+                                  {m.isOnline ? (
+                                    <>
+                                      <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-2 ring-emerald-500/20" />
+                                    </>
+                                  ) : (
+                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-zinc-300 dark:bg-zinc-600" />
+                                  )}
+                                </span>
+                                <span className="font-semibold text-zinc-950 dark:text-white">{m.name}</span>
+                                {m.isOnline && (
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-semibold">
+                                    Live
+                                  </span>
+                                )}
+                                {m.isCreator && (
+                                  <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-bold uppercase">
+                                    Creator
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-mono text-[10px] text-zinc-400">{m.email}</p>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {m.position} · {m.department}
+                              </p>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3.5 space-y-1">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold font-mono ${
+                                ROLE_BADGE[m.role] || ROLE_BADGE.OTHER
+                              }`}
+                            >
+                              {m.role}
+                            </span>
+                            <p className="text-[10px] text-zinc-400">{m.permissionsCount}/10 capabilities</p>
+                          </td>
+                          <td className="px-3 py-3.5 space-y-1">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                m.status === 'Active'
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                  : m.status === 'Invited'
+                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                                  : 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                              }`}
+                            >
+                              {m.status}
+                            </span>
+                            {m.mustChangePassword && (
+                              <p className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                                <KeyRound className="w-2.5 h-2.5" />
+                                <span>Temp password</span>
+                              </p>
                             )}
-                          </div>
-                          <p className="font-mono text-[10px] text-zinc-400">{m.email}</p>
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                            {m.position} · {m.department}
-                          </p>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3.5 space-y-1">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold font-mono ${
-                            ROLE_BADGE[m.role] || ROLE_BADGE.OTHER
-                          }`}
-                        >
-                          {m.role}
-                        </span>
-                        <p className="text-[10px] text-zinc-400">{m.permissionsCount}/10 capabilities</p>
-                      </td>
-                      <td className="px-3 py-3.5 space-y-1">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            m.status === 'Active'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                              : m.status === 'Invited'
-                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
-                              : 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
-                          }`}
-                        >
-                          {m.status}
-                        </span>
-                        {m.mustChangePassword && (
-                          <p className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                            <KeyRound className="w-2.5 h-2.5" />
-                            <span>Temp password</span>
-                          </p>
+                          </td>
+                          <td className="px-3 py-3.5 space-y-1">
+                            <div className="flex items-center gap-1.5 font-mono text-zinc-900 dark:text-white">
+                              <LogIn className="w-3 h-3 text-indigo-500 shrink-0" />
+                              <span>
+                                {m.loginCount} logins · {m.totalDeviceCount ?? 0} device{(m.totalDeviceCount ?? 0) === 1 ? '' : 's'}
+                              </span>
+                              {devices.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDevicesEmail(isExpanded ? null : m.email)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
+                                >
+                                  <span>{m.activeDeviceCount ?? 0} on / {m.offlineDeviceCount ?? 0} off</span>
+                                  {isExpanded ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
+                                </button>
+                              )}
+                            </div>
+                            {primaryDevice ? (
+                              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1 truncate max-w-[260px]">
+                                <MapPin className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+                                <span className="truncate">
+                                  {primaryDevice.deviceName} · {primaryDevice.location || primaryDevice.ipAddress || 'Unknown'}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-[10px] font-mono text-zinc-400">
+                                {m.lastActiveAt ? `Last: ${m.lastActiveAt.slice(0, 16)}` : m.joinedAt ? `Joined: ${m.joinedAt}` : 'Not yet active'}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5 font-mono">
+                            <p className="font-semibold text-zinc-950 dark:text-white">{m.hoursLogged} hrs</p>
+                            <p className="text-[10px] text-zinc-400">
+                              {m.lastInputAt ? `Input: ${m.lastInputAt.slice(0, 16).replace('T', ' ')}` : `${m.eventsCount} session events`}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <button
+                              type="button"
+                              disabled={!org || org.status === 'SUSPENDED'}
+                              onClick={() => handleImpersonate(m)}
+                              title={`Impersonate ${m.name}'s view across the organization`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Impersonate</span>
+                            </button>
+                          </td>
+                        </tr>
+                        {isExpanded && devices.length > 0 && (
+                          <tr className="bg-zinc-50/70 dark:bg-zinc-950/60">
+                            <td colSpan={6} className="px-5 py-3">
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                {devices.map((dev) => {
+                                  const DevIcon =
+                                    dev.deviceType === 'mobile'
+                                      ? Smartphone
+                                      : dev.deviceType === 'tablet'
+                                      ? Tablet
+                                      : Monitor;
+                                  return (
+                                    <div
+                                      key={dev.id}
+                                      className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 space-y-1.5 text-[11px]"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 font-semibold text-zinc-900 dark:text-white min-w-0">
+                                          <DevIcon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                          <span className="truncate">{dev.deviceName}</span>
+                                        </div>
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                            dev.status === 'active'
+                                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                              : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full ${
+                                              dev.status === 'active' ? 'bg-emerald-500' : 'bg-zinc-400'
+                                            }`}
+                                          />
+                                          <span>{dev.status === 'active' ? 'Online' : 'Offline'}</span>
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-zinc-500 dark:text-zinc-400 space-y-0.5 font-mono">
+                                        <p>OS/Browser: {dev.os} · {dev.browser}</p>
+                                        <p>IP &amp; Location: {dev.ipAddress || '—'} · {dev.location}</p>
+                                        <p>Signed in: {dev.signedInAt.slice(0, 16).replace('T', ' ')}</p>
+                                        <p>Last input: {dev.lastActiveAt.slice(0, 16).replace('T', ' ')} · {dev.activeHours} hrs</p>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                      <td className="px-3 py-3.5 space-y-0.5 font-mono">
-                        <p className="text-zinc-900 dark:text-white flex items-center gap-1.5">
-                          <LogIn className="w-3 h-3 text-indigo-500" />
-                          <span>{m.loginCount} logins · {m.activeDays} active d</span>
-                        </p>
-                        <p className="text-[10px] text-zinc-400">
-                          {m.lastActiveAt ? `Last: ${m.lastActiveAt.slice(0, 16)}` : m.joinedAt ? `Joined: ${m.joinedAt}` : 'Not yet active'}
-                        </p>
-                      </td>
-                      <td className="px-3 py-3.5 font-mono">
-                        <p className="font-semibold text-zinc-950 dark:text-white">{m.hoursLogged} hrs</p>
-                        <p className="text-[10px] text-zinc-400">{m.eventsCount} session events</p>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          disabled={!org || org.status === 'SUSPENDED'}
-                          onClick={() => handleImpersonate(m)}
-                          title={`Impersonate ${m.name}'s view across the organization`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-                        >
-                          <Eye className="w-3 h-3" />
-                          <span>Impersonate</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -11,7 +11,20 @@ import { integrationsRouter } from './routes/integrations.js';
 import { usersRouter } from './routes/users.js';
 import { workspacesRouter } from './routes/workspaces.js';
 import { companyRouter } from './routes/company.js';
+import { devicesRouter } from './routes/devices.js';
+import { adminJobsRouter } from './routes/jobs.js';
 import { startPipelineWatchdog } from './services/pipelineWatchdog.js';
+import { ensureMigrationSchema, closePgPool, getPgStatus } from './services/pgPool.js';
+import { RedisService } from './services/redisService.js';
+import { RabbitService } from './services/rabbitService.js';
+import { OutboxService } from './services/outboxService.js';
+import { registerOutboxWorkers } from './services/outboxWorkers.js';
+import {
+  DeviceSessionService,
+  IDLE_CUTOFF_MINUTES,
+  IDLE_CUTOFF_MS,
+  sanitizeDeviceSummary,
+} from './services/deviceSessionService.js';
 import {
   authenticateRequestActor,
   backfillTeamDirectory,
@@ -72,6 +85,7 @@ app.use('/webhook/github', githubWebhookRouter);
 app.use('/api/ai/transcribe', express.json({ limit: '25mb' }));
 app.use('/api/ai/talent/parse-resume', express.json({ limit: '15mb' }));
 app.use('/api/hr-mail/send', express.json({ limit: '20mb' }));
+app.use('/api/auth/activity', express.text({ type: 'text/plain', limit: '32kb' }));
 // Slack signs the exact request bytes, so keep them for /slack/webhook verification.
 const keepSlackRawBody = (req: express.Request, _res: express.Response, buf: Buffer) => {
   if (req.originalUrl.startsWith('/api/integrations/slack/')) (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
@@ -117,6 +131,10 @@ app.get('/health', async (_req, res) => {
       smtpConfigured: isSmtpConfigured(),
       mailProvider: getMailProviderName(),
       mailFrom: getMailSenderAddress(),
+      postgresDirect: getPgStatus(),
+      redis: RedisService.getStatus(),
+      rabbitmq: RabbitService.getStatus(),
+      outboxWorkerId: OutboxService.getWorkerId(),
     },
     timestamp: new Date().toISOString(),
   });
@@ -225,10 +243,18 @@ app.post('/api/eods', async (req, res) => {
   };
 
   await DataService.createEod(newItem, Boolean(replaceExisting));
-  const verification = await WorkVerificationService.verifyStandup(newItem);
+  const { value: verification } = await OutboxService.executeAndTrack(
+    {
+      orgId: newItem.orgId,
+      jobType: 'verify_standup',
+      routingKey: 'verify.standup',
+      payload: { updateId: newItem.updateId, orgId: newItem.orgId, source: 'eod-create' },
+    },
+    () => WorkVerificationService.verifyStandup(newItem)
+  );
 
   if (hasBlocker) {
-    void SlackService.notifyOperationalEvent({
+    SlackService.enqueueOperationalEvent({
       type: 'BLOCKER_ESCALATED',
       internName: newItem.internName,
       internEmail: newItem.internEmail,
@@ -379,10 +405,20 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   }
   const verification =
     status === 'In Review' || status === 'Done'
-      ? (await WorkVerificationService.verifyTask(result.task)).verification
+      ? (
+          await OutboxService.executeAndTrack(
+            {
+              orgId: result.task.orgId || orgId,
+              jobType: 'verify_task',
+              routingKey: 'verify.task',
+              payload: { taskId: result.task.taskId, orgId: result.task.orgId || orgId, source: 'task-status' },
+            },
+            () => WorkVerificationService.verifyTask(result.task!)
+          )
+        ).value.verification
       : undefined;
   if (status === 'Done') {
-    void SlackService.notifyOperationalEvent({
+    SlackService.enqueueOperationalEvent({
       type: 'TASK_COMPLETED',
       taskId: result.task.taskId,
       title: result.task.title,
@@ -1724,7 +1760,7 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
   const orgId = String(req.params.id || '').trim();
   if (!orgId) return res.status(400).json({ status: 'error', message: 'Organization id is required.' });
 
-  const [orgs, team, workspaceUsers, tasks, eods, leaves, applicants, meetings, allSecurityEvents] = await Promise.all([
+  const [orgs, team, workspaceUsers, tasks, eods, leaves, applicants, meetings, allSecurityEvents, orgDevices] = await Promise.all([
     DataService.getOrgs(),
     getWorkspaceTeamDirectory(orgId),
     Promise.race([
@@ -1739,6 +1775,7 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     DataService.getApplicants(orgId),
     DataService.getMeetings(orgId),
     DataService.getSecurityEvents(250),
+    DeviceSessionService.getOrgDevices(orgId).catch(() => []),
   ]);
 
   const org = orgs.find((o) => o.id.toLowerCase() === orgId.toLowerCase());
@@ -1804,6 +1841,15 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     'WORKSPACE_CREATED',
   ]);
   const sevenDaysAgoMs = Date.now() - 7 * 24 * 3_600_000;
+  const nowMs = Date.now();
+  const devicesByEmail = new Map<string, ReturnType<typeof sanitizeDeviceSummary>[]>();
+  for (const rawDev of orgDevices) {
+    if (rawDev.status === 'revoked') continue;
+    const em = rawDev.email.toLowerCase();
+    const list = devicesByEmail.get(em) || [];
+    list.push(sanitizeDeviceSummary(rawDev));
+    devicesByEmail.set(em, list);
+  }
 
   const members = Array.from(allMemberEmails).map((email) => {
     const tm = teamByEmail.get(email);
@@ -1821,30 +1867,21 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     const activeDaySet = new Set(memberEvents.map((ev) => ev.createdAt.slice(0, 10)).filter(Boolean));
     if (wu?.lastLoginAt) activeDaySet.add(wu.lastLoginAt.slice(0, 10));
 
-    // Estimate logged hours in app from chronologically ordered session events
-    const timestamps = memberEvents
-      .map((ev) => parseTsMs(ev.createdAt))
-      .filter((n): n is number => n !== null)
-      .sort((a, b) => a - b);
-    let loggedMinutes = 0;
-    if (timestamps.length > 0) {
-      loggedMinutes = activeDaySet.size * 20; // baseline 20m per observed active session day
-      for (let i = 1; i < timestamps.length; i += 1) {
-        const diffMin = (timestamps[i] - timestamps[i - 1]) / 60_000;
-        if (diffMin > 0 && diffMin <= 240) {
-          loggedMinutes += diffMin;
-        }
-      }
-    } else if (wu?.lastLoginAt) {
-      loggedMinutes = 15;
-    }
-    const hoursLogged = Math.round((loggedMinutes / 60) * 10) / 10;
+    // Real input-verified active hours from device telemetry (auto-pauses after 15-20m zero input).
+    // Replaces old login-span heuristic that inflated idle tabs.
+    const memberDevices = devicesByEmail.get(email) || [];
+    const totalActiveSeconds = memberDevices.reduce((sum, d) => sum + d.totalActiveSeconds, 0);
+    const hoursLogged = Math.round((totalActiveSeconds / 3600) * 10) / 10;
+    const activeDevices = memberDevices.filter((d) => d.status === 'active');
+    const offlineDevices = memberDevices.filter((d) => d.status === 'offline');
+    const isOnline = activeDevices.length > 0;
+    const latestDeviceInputAt = memberDevices[0]?.lastActiveAt || '';
 
     const latestEventAt = memberEvents[0]?.createdAt || '';
     const lastActiveAt =
-      [latestEventAt, wu?.lastLoginAt || ''].filter(Boolean).sort().reverse()[0] || '';
+      [latestDeviceInputAt, latestEventAt, wu?.lastLoginAt || ''].filter(Boolean).sort().reverse()[0] || '';
     const lastActiveMs = parseTsMs(lastActiveAt);
-    const activeLast7d = Boolean(lastActiveMs && lastActiveMs >= sevenDaysAgoMs);
+    const activeLast7d = Boolean(lastActiveMs && lastActiveMs >= sevenDaysAgoMs) || isOnline;
 
     return {
       email,
@@ -1859,12 +1896,19 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
       joinedAt: tm?.joinedAt || wu?.invitedAt || '',
       lastLoginAt: wu?.lastLoginAt || latestEventAt || '',
       lastActiveAt,
+      lastInputAt: latestDeviceInputAt,
       activeLast7d,
       mustChangePassword: Boolean(wu?.mustChangePassword),
-      loginCount: Math.max(loginCount, wu?.lastLoginAt ? 1 : 0),
+      loginCount: Math.max(loginCount, wu?.lastLoginAt ? 1 : 0, memberDevices.length),
       activeDays: activeDaySet.size,
       eventsCount: memberEvents.length,
       hoursLogged,
+      isOnline,
+      activeDeviceCount: activeDevices.length,
+      offlineDeviceCount: offlineDevices.length,
+      totalDeviceCount: memberDevices.length,
+      devices: memberDevices,
+      presenceCheckedAt: new Date(nowMs).toISOString(),
     };
   });
 
@@ -1902,6 +1946,9 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
   const seatLimit = planSeatLimits[effectiveOrg.plan] || 500;
   const totalHoursLogged = Math.round(members.reduce((sum, m) => sum + m.hoursLogged, 0) * 10) / 10;
   const totalLogins = members.reduce((sum, m) => sum + m.loginCount, 0);
+  const onlineMembersCount = members.filter((m) => m.isOnline).length;
+  const totalActiveDevices = members.reduce((sum, m) => sum + m.activeDeviceCount, 0);
+  const totalTrackedDevices = members.reduce((sum, m) => sum + m.totalDeviceCount, 0);
   const activeLast7dCount = members.filter((m) => m.activeLast7d).length;
   const pendingRotationCount = members.filter((m) => m.mustChangePassword).length;
   const invitedOnlyCount = members.filter((m) => m.status === 'Invited').length;
@@ -1975,6 +2022,10 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
       aiTokensUsed: effectiveOrg.aiTokensUsed || '0',
       totalLogins,
       totalHoursLogged,
+      onlineMembersCount,
+      totalActiveDevices,
+      totalTrackedDevices,
+      idleCutoffMinutes: IDLE_CUTOFF_MINUTES,
       activeMembersLast7d: activeLast7dCount,
       totalAppEvents: nonAdminEvents.length,
       moduleAdoption: {
@@ -2323,8 +2374,10 @@ app.use('/api/integrations', integrationsRouter);
 app.use('/api', companyRouter);
 app.use('/api', workspacesRouter);
 
-/* ─── Enterprise User Management, Auth & Fine-Grained RBAC ─── */
+/* ─── Enterprise User Management, Auth, Devices & Fine-Grained RBAC ─ */
+app.use('/api', devicesRouter);
 app.use('/api', usersRouter);
+app.use('/api/admin/jobs', adminJobsRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
@@ -2440,13 +2493,25 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   });
 });
 
-app.listen(env.port, env.host, async () => {
-  const dbHealth = await DataService.checkHealth();
+async function bootstrapPipeline(): Promise<void> {
+  registerOutboxWorkers();
+  const [dbHealth, migrationStatus, redisConnected] = await Promise.all([
+    DataService.checkHealth(),
+    ensureMigrationSchema(),
+    RedisService.init(),
+    OutboxService.startPipeline(),
+  ]).then(([db, mig, red]) => [db, mig, red] as const);
+
   const aiStatus = AiService.getStatus();
+  const rabbitStatus = RabbitService.getStatus();
   console.log(`\n🚀 Questo Backend Microservice running at ${env.publicUrl} (bound ${env.host}:${env.port})`);
   console.log(`   ├─ Allowed Origins:        ${allowedOrigins.join(', ')}`);
   console.log(`   ├─ Health Check:           ${env.publicUrl}/health`);
   console.log(`   ├─ Supabase Postgres:      ${dbHealth.connected ? 'Connected ✓' : `Fallback mode (${dbHealth.message})`}`);
+  console.log(`   ├─ Outbox/Device Schema:   ${migrationStatus.applied ? 'Synced ✓' : `Fallback (${migrationStatus.reason})`}`);
+  console.log(`   ├─ Redis Lock/Dedup:       ${redisConnected ? 'Connected ✓' : 'Memory fallback (REDIS_URL unset/offline)'}`);
+  console.log(`   ├─ RabbitMQ Broker:        ${rabbitStatus.connected ? 'Connected ✓ (prefetch=1, DLQ active)' : rabbitStatus.configured ? `Offline (${rabbitStatus.lastError})` : 'In-process Outbox fallback (RABBITMQ_URL unset)'}`);
+  console.log(`   ├─ Session Idle Cutoff:    ${IDLE_CUTOFF_MINUTES} minutes`);
   console.log(`   ├─ AI Primary LLM:         ${aiStatus.provider} (${aiStatus.model})`);
   console.log(`   ├─ AI Audio STT:           ${aiStatus.audioProvider} (${aiStatus.audioModel})`);
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
@@ -2459,4 +2524,17 @@ app.listen(env.port, env.host, async () => {
   } catch (err) {
     console.error('   Team directory backfill failed:', err instanceof Error ? err.message : err);
   }
+}
+
+void bootstrapPipeline().finally(() => {
+  app.listen(env.port, env.host);
 });
+
+const shutdownPipeline = async () => {
+  await OutboxService.stopPipeline();
+  await RabbitService.close();
+  await RedisService.close();
+  await closePgPool();
+};
+process.once('SIGINT', () => void shutdownPipeline().finally(() => process.exit(0)));
+process.once('SIGTERM', () => void shutdownPipeline().finally(() => process.exit(0)));

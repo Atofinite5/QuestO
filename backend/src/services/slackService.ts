@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../config/env.js';
 import { store } from '../store/memoryStore.js';
+import { OutboxService } from './outboxService.js';
 /**
  * n8n is QuestO's own backend automation, not a user integration. Its webhook comes only from N8N_WEBHOOK_URL in the
  * server environment: no API lists it, returns it or lets anyone change it, and users never see or connect n8n.
@@ -61,20 +62,51 @@ function truncate(value: string, max = 180): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+export async function postN8nDirect(
+  source: string,
+  payload: Record<string, unknown>,
+  explicitOrgId?: string
+): Promise<{ ok: boolean; configured: boolean; error?: string }> {
+  const n8nUrl = resolveN8nWebhookUrl();
+  if (!n8nUrl) return { ok: false, configured: false };
+  const resolvedOrgId = explicitOrgId || n8nOrgContext.getStore()?.orgId;
+  try {
+    const res = await fetch(n8nUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source,
+        timestamp: new Date().toISOString(),
+        ...(resolvedOrgId ? { orgId: resolvedOrgId } : {}),
+        ...payload,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { ok: false, configured: true, error: `n8n webhook HTTP ${res.status}` };
+    }
+    return { ok: true, configured: true };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'n8n webhook request failed',
+    };
+  }
+}
+
 export function forwardToN8n(source: string, payload: Record<string, unknown>): void {
   const n8nUrl = resolveN8nWebhookUrl();
   if (!n8nUrl) return;
-  fetch(n8nUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      source,
-      timestamp: new Date().toISOString(),
-      ...(n8nOrgContext.getStore()?.orgId ? { orgId: n8nOrgContext.getStore()?.orgId } : {}),
-      ...payload,
-    }),
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => {});
+  const orgId = n8nOrgContext.getStore()?.orgId || (typeof payload.orgId === 'string' ? payload.orgId : '');
+  void OutboxService.enqueueJob({
+    orgId,
+    jobType: 'dispatch_n8n',
+    routingKey: 'sync.n8n',
+    payload: { source, payload, orgId },
+  }).catch(() => {
+    void postN8nDirect(source, payload, orgId);
+  });
 }
 
 function getSlackBotToken(): string {
@@ -143,7 +175,7 @@ export const SlackService = {
     return { sent: false, reason: 'SLACK_WEBHOOK_URL (or SLACK_BOT_TOKEN + SLACK_CHANNEL) is not configured' };
   },
 
-  async notifySection(headline: string, detail?: string): Promise<SlackSendResult> {
+  async notifySectionDirect(headline: string, detail?: string): Promise<SlackSendResult> {
     if (!this.isConfigured()) {
       return { sent: false, reason: 'Slack is not configured' };
     }
@@ -160,7 +192,30 @@ export const SlackService = {
     return this.sendMessage(fallbackText, blocks);
   },
 
-  async notifyGitHubEvent(info: GitHubSlackNotification): Promise<SlackSendResult> {
+  async notifySection(headline: string, detail?: string): Promise<SlackSendResult> {
+    if (!this.isConfigured()) {
+      return { sent: false, reason: 'Slack is not configured' };
+    }
+    const orgId = n8nOrgContext.getStore()?.orgId || '';
+    const { value } = await OutboxService.executeAndTrack(
+      {
+        orgId,
+        jobType: 'dispatch_slack',
+        routingKey: 'sync.slack',
+        payload: { kind: 'section', headline, detail },
+      },
+      async () => {
+        const res = await this.notifySectionDirect(headline, detail);
+        if (!res.sent) throw new Error(res.reason || 'Slack section send failed');
+        return res as unknown as Record<string, unknown>;
+      }
+    ).catch((err) => ({
+      value: { sent: false, reason: err instanceof Error ? err.message : 'Slack send failed' } as unknown as Record<string, unknown>,
+    }));
+    return value as unknown as SlackSendResult;
+  },
+
+  async notifyGitHubEventDirect(info: GitHubSlackNotification): Promise<SlackSendResult> {
     if (!this.isConfigured()) {
       return { sent: false, reason: 'Slack is not configured' };
     }
@@ -200,11 +255,33 @@ export const SlackService = {
       headline = `🧪 Check suite \`${info.conclusion || 'completed'}\` on *${info.repo}*`;
     }
 
-    return this.notifySection(headline, detail || undefined);
+    return this.notifySectionDirect(headline, detail || undefined);
   },
 
-  async notifyOperationalEvent(ev: OperationalSlackEvent): Promise<SlackSendResult> {
-    forwardToN8n('questo-ops-event', ev as unknown as Record<string, unknown>);
+  async notifyGitHubEvent(info: GitHubSlackNotification): Promise<SlackSendResult> {
+    if (!this.isConfigured()) {
+      return { sent: false, reason: 'Slack is not configured' };
+    }
+    const orgId = n8nOrgContext.getStore()?.orgId || '';
+    const { value } = await OutboxService.executeAndTrack(
+      {
+        orgId,
+        jobType: 'dispatch_slack',
+        routingKey: 'sync.slack',
+        payload: { kind: 'github', info },
+      },
+      async () => {
+        const res = await this.notifyGitHubEventDirect(info);
+        if (!res.sent) throw new Error(res.reason || 'Slack GitHub notification failed');
+        return res as unknown as Record<string, unknown>;
+      }
+    ).catch((err) => ({
+      value: { sent: false, reason: err instanceof Error ? err.message : 'Slack GitHub notification failed' } as unknown as Record<string, unknown>,
+    }));
+    return value as unknown as SlackSendResult;
+  },
+
+  async notifyOperationalEventDirect(ev: OperationalSlackEvent): Promise<SlackSendResult> {
 
     let headline = '';
     let detail: string | undefined;
@@ -255,6 +332,42 @@ export const SlackService = {
         break;
     }
 
-    return this.notifySection(headline, detail || undefined);
+    return this.notifySectionDirect(headline, detail || undefined);
+  },
+
+  enqueueOperationalEvent(ev: OperationalSlackEvent): void {
+    const orgId = n8nOrgContext.getStore()?.orgId || '';
+    forwardToN8n('questo-ops-event', ev as unknown as Record<string, unknown>);
+    if (!this.isConfigured()) return;
+    void OutboxService.enqueueJob({
+      orgId,
+      jobType: 'dispatch_slack',
+      routingKey: 'sync.slack',
+      payload: { kind: 'operational', event: ev },
+    }).catch(() => {});
+  },
+
+  async notifyOperationalEvent(ev: OperationalSlackEvent): Promise<SlackSendResult> {
+    forwardToN8n('questo-ops-event', ev as unknown as Record<string, unknown>);
+    if (!this.isConfigured()) {
+      return { sent: false, reason: 'Slack is not configured' };
+    }
+    const orgId = n8nOrgContext.getStore()?.orgId || '';
+    const { value } = await OutboxService.executeAndTrack(
+      {
+        orgId,
+        jobType: 'dispatch_slack',
+        routingKey: 'sync.slack',
+        payload: { kind: 'operational', event: ev },
+      },
+      async () => {
+        const res = await this.notifyOperationalEventDirect(ev);
+        if (!res.sent) throw new Error(res.reason || 'Slack operational notification failed');
+        return res as unknown as Record<string, unknown>;
+      }
+    ).catch((err) => ({
+      value: { sent: false, reason: err instanceof Error ? err.message : 'Slack operational notification failed' } as unknown as Record<string, unknown>,
+    }));
+    return value as unknown as SlackSendResult;
   },
 };

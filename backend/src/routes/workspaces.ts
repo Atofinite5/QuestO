@@ -23,6 +23,7 @@ import {
   updateWorkspaceDomain,
   upsertWorkspaceTeam,
 } from '../services/workspaceService.js';
+import { DeviceSessionService } from '../services/deviceSessionService.js';
 
 export const workspacesRouter = Router();
 
@@ -84,6 +85,11 @@ workspacesRouter.post('/workspaces/create', async (req, res) => {
       role: String(role || 'CTO'),
       frontendOrigin: getFrontendOrigin(req.headers.origin),
     });
+    await DeviceSessionService.recordSignIn(req, {
+      email: String(email),
+      orgId: (result as any)?.user?.companyId || (result as any)?.workspace?.workspaceId || '',
+      deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+    }).catch(() => {});
     return res.status(201).json({ status: 'success', ...result });
   } catch (err) {
     return sendErr(res, err, 'Failed to create workspace');
@@ -116,6 +122,11 @@ workspacesRouter.post('/workspaces/join', async (req, res) => {
       role: role ? String(role) : undefined,
       frontendOrigin: getFrontendOrigin(req.headers.origin, req.headers.referer),
     });
+    await DeviceSessionService.recordSignIn(req, {
+      email: String(email),
+      orgId: (result as any)?.user?.companyId || (result as any)?.workspace?.workspaceId || '',
+      deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+    }).catch(() => {});
     return res.status(201).json({ status: 'success', ...result });
   } catch (err) {
     return sendErr(res, err, 'Failed to join workspace');
@@ -134,6 +145,11 @@ workspacesRouter.post('/auth/login', async (req, res, next) => {
       workspaceId: workspaceId ? String(workspaceId) : undefined,
       frontendOrigin: getFrontendOrigin(req.headers.origin),
     });
+    await DeviceSessionService.recordSignIn(req, {
+      email: String(email),
+      orgId: (result as any)?.user?.companyId || (result as any)?.workspace?.workspaceId || '',
+      deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+    }).catch(() => {});
     return res.json({ status: 'success', ...result });
   } catch (err) {
     // 401 = not a self-serve workspace account: defer to the IAM credential login (usersRouter).
@@ -304,13 +320,20 @@ workspacesRouter.delete('/workspaces/:id/connections/:partnerId', async (req, re
   }
 });
 
-workspacesRouter.post('/auth/google/exchange', (req, res) => {
+workspacesRouter.post('/auth/google/exchange', async (req, res) => {
   const { code } = req.body || {};
   if (!code || !String(code).trim()) {
     return res.status(401).json({ status: 'error', message: 'Valid Google login code is required.' });
   }
   try {
     const result = exchangeGoogleHandoff(String(code).trim());
+    if ((result as any)?.user?.email) {
+      await DeviceSessionService.recordSignIn(req, {
+        email: String((result as any).user.email),
+        orgId: String((result as any).user.companyId || ''),
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+      }).catch(() => {});
+    }
     return res.json({ status: 'success', ...result });
   } catch (err) {
     return res.status(401).json({
@@ -335,6 +358,13 @@ workspacesRouter.post('/workspaces/create-google', async (req, res) => {
       role: String(role || 'CEO'),
       frontendOrigin: getFrontendOrigin(req.headers.origin),
     });
+    if ((result as any)?.user?.email) {
+      await DeviceSessionService.recordSignIn(req, {
+        email: String((result as any).user.email),
+        orgId: String((result as any).user.companyId || ''),
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+      }).catch(() => {});
+    }
     return res.status(201).json({ status: 'success', ...result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to create workspace via Google';
@@ -358,6 +388,13 @@ workspacesRouter.post('/workspaces/join-google', async (req, res) => {
       role: String(role || 'DEVELOPER'),
       frontendOrigin: getFrontendOrigin(req.headers.origin),
     });
+    if ((result as any)?.user?.email) {
+      await DeviceSessionService.recordSignIn(req, {
+        email: String((result as any).user.email),
+        orgId: String((result as any).user.companyId || ''),
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+      }).catch(() => {});
+    }
     return res.json({ status: 'success', ...result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to join workspace via Google';

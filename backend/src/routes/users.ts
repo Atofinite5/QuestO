@@ -28,6 +28,7 @@ import {
 } from '../services/workspaceService.js';
 import { PermissionKey, store, WorkspaceUserRecord } from '../store/memoryStore.js';
 import { isValidEmail } from '../utils/security.js';
+import { DeviceSessionService, resolveDeviceIdFromRequest } from '../services/deviceSessionService.js';
 
 export const usersRouter = Router();
 
@@ -234,7 +235,7 @@ async function countActiveAdmins(orgId: string): Promise<WorkspaceUserRecord[]> 
 }
 
 /* ─── 1. Enterprise Credential Login & Password Rotation ────── */
-usersRouter.get('/auth/session', (req: Request, res: Response) => {
+usersRouter.get('/auth/session', async (req: Request, res: Response) => {
   const authHeader = String(req.headers.authorization || '').trim();
   const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
   if (!bearer) {
@@ -243,6 +244,14 @@ usersRouter.get('/auth/session', (req: Request, res: Response) => {
   const payload = verifyAuthToken(bearer);
   if (!payload) {
     return res.status(401).json({ status: 'error', message: 'Invalid or expired session token.' });
+  }
+  const explicitDeviceId = typeof req.headers['x-questo-device-id'] === 'string' ? req.headers['x-questo-device-id'].trim() : '';
+  if (explicitDeviceId) {
+    const devices = await DeviceSessionService.getUserDevices(payload.email, payload.orgId !== GOVERNING_ORG_ID ? payload.orgId : undefined);
+    const match = devices.find((d) => d.deviceId === explicitDeviceId);
+    if (match?.status === 'revoked') {
+      return res.status(401).json({ status: 'error', code: 'DEVICE_REVOKED', message: 'This device session has been signed out.' });
+    }
   }
   return res.json({
     status: 'success',
@@ -264,6 +273,11 @@ usersRouter.post('/auth/login', async (req: Request, res: Response) => {
   const rootAdminPw = process.env.SUPER_ADMIN_PASSWORD || 'demo';
   if (email === 'admin@questo.app' && password === rootAdminPw) {
     const token = signAuthToken({ email: 'admin@questo.app', role: 'SUPER_ADMIN', orgId: GOVERNING_ORG_ID });
+    await DeviceSessionService.recordSignIn(req, {
+      email: 'admin@questo.app',
+      orgId: GOVERNING_ORG_ID,
+      deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : resolveDeviceIdFromRequest(req),
+    }).catch(() => {});
     return res.json({
       status: 'success',
       token,
@@ -358,6 +372,12 @@ usersRouter.post('/auth/login', async (req: Request, res: Response) => {
     role: updatedRecord.role,
     orgId: updatedRecord.orgId || GOVERNING_ORG_ID,
   });
+
+  await DeviceSessionService.recordSignIn(req, {
+    email: updatedRecord.email,
+    orgId: updatedRecord.orgId || GOVERNING_ORG_ID,
+    deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined,
+  }).catch(() => {});
 
   await DataService.recordSecurityEvent({
     id: `auth-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,

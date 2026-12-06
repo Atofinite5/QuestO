@@ -3,6 +3,8 @@ import { store, WorkspaceSheetsAuthRecord } from '../store/memoryStore.js';
 import { DataService } from './dataService.js';
 import { forwardToN8n, n8nOrgContext } from './slackService.js';
 import { getWorkspaceName } from './workspaceService.js';
+import { OutboxService } from './outboxService.js';
+import { RedisService } from './redisService.js';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const SHEET_TABS = ['Overview', 'Team', 'Tasks', 'Standups', 'Leaves', 'Meetings', 'Talent'] as const;
@@ -480,25 +482,23 @@ export async function syncWorkspaceGoogleSheet(
   };
 }
 
-const pendingSyncTimers = new Map<string, NodeJS.Timeout>();
-
 export function scheduleWorkspaceSheetSync(orgId?: string, reason = 'data_mutation'): void {
   const key = normalizeOrgKey(orgId);
   const targetRec = store.workspaceSheetsAuth[key] || (key !== 'default' ? store.workspaceSheetsAuth.default : undefined);
   if (!targetRec) return;
 
   const targetKey = targetRec.orgId;
-  const prev = pendingSyncTimers.get(targetKey);
-  if (prev) clearTimeout(prev);
-
-  const timer = setTimeout(() => {
-    pendingSyncTimers.delete(targetKey);
-    syncWorkspaceGoogleSheet(targetKey, reason).catch((err) => {
-      console.warn(`[googleSheetsService] Auto-sync failed for org "${targetKey}":`, err instanceof Error ? err.message : err);
+  void RedisService.scheduleDebouncedTask(`sheets:${targetKey}`, 2000, async () => {
+    await OutboxService.enqueueJob({
+      orgId: targetKey,
+      jobType: 'sync_sheets',
+      routingKey: 'sync.sheets',
+      payload: { orgId: targetKey, reason },
+      idempotencyKey: `sheets:${targetKey}:${Math.floor(Date.now() / 2000)}`,
+    }).catch((err) => {
+      console.warn(`[googleSheetsService] Outbox enqueue failed for org "${targetKey}":`, err instanceof Error ? err.message : err);
     });
-  }, 2000);
-  timer.unref?.();
-  pendingSyncTimers.set(targetKey, timer);
+  });
 }
 
 export function disconnectWorkspaceSheet(orgId?: string): void {

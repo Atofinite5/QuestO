@@ -502,6 +502,7 @@ export interface SlackWorkspaceStatus {
 }
 
 const SETTINGS_KEY = 'questo_backend_settings';
+const DEVICE_ID_KEY = 'questo_device_id';
 const STORAGE_EOD_KEY = 'questo_eods';
 const STORAGE_APPS_KEY = 'questo_applicants';
 const STORAGE_TASKS_KEY = 'questo_tasks';
@@ -514,6 +515,24 @@ const DEFAULT_EODS: InternEodItem[] = [];
 const DEFAULT_APPLICANTS: ApplicantItem[] = [];
 const DEFAULT_ORGS: TenantOrgItem[] = [];
 
+export interface UserDeviceSummary {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  deviceType: 'desktop' | 'mobile' | 'tablet';
+  os: string;
+  browser: string;
+  ipAddress: string;
+  location: string;
+  signedInAt: string;
+  lastActiveAt: string;
+  activeHours: number;
+  activeMinutesToday: number;
+  totalActiveSeconds: number;
+  status: 'active' | 'offline' | 'revoked';
+  isCurrent?: boolean;
+}
+
 export class ApiService {
   public static readonly API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
   public static readonly DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzfKfERN-CkVpQkVjJ6lTi8tsZPFULo9MnCz4b2N4gebAgbxsoostzHZ1ahlpkzGcPaQg/exec';
@@ -521,6 +540,26 @@ export class ApiService {
   private static authToken = '';
   private static actorRole = '';
   private static actorEmail = '';
+
+  public static getOrCreateDeviceId(): string {
+    if (typeof window === 'undefined') return 'ssr-device';
+    try {
+      const existing = localStorage.getItem(DEVICE_ID_KEY);
+      if (existing && existing.trim()) return existing.trim();
+      const generated =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `dev-${crypto.randomUUID()}`
+          : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(DEVICE_ID_KEY, generated);
+      return generated;
+    } catch {
+      return `dev-ephemeral-${Date.now()}`;
+    }
+  }
+
+  public static getAuthToken(): string {
+    return this.authToken;
+  }
 
   public static setActiveOrgId(orgId?: string | null): void {
     const clean = String(orgId || '').trim();
@@ -545,6 +584,7 @@ export class ApiService {
   private static buildHeaders(extra?: HeadersInit): Record<string, string> {
     const base: Record<string, string> = {
       'Content-Type': 'application/json',
+      'X-Questo-Device-Id': this.getOrCreateDeviceId(),
     };
     if (this.activeOrgId) {
       base['X-Questo-Org-Id'] = this.activeOrgId;
@@ -1958,6 +1998,10 @@ export class ApiService {
       aiTokensUsed: string;
       totalLogins: number;
       totalHoursLogged: number;
+      onlineMembersCount?: number;
+      totalActiveDevices?: number;
+      totalTrackedDevices?: number;
+      idleCutoffMinutes?: number;
       activeMembersLast7d: number;
       totalAppEvents: number;
       moduleAdoption: {
@@ -1983,12 +2027,18 @@ export class ApiService {
       joinedAt: string;
       lastLoginAt: string;
       lastActiveAt: string;
+      lastInputAt?: string;
       activeLast7d: boolean;
       mustChangePassword: boolean;
       loginCount: number;
       activeDays: number;
       eventsCount: number;
       hoursLogged: number;
+      isOnline?: boolean;
+      activeDeviceCount?: number;
+      offlineDeviceCount?: number;
+      totalDeviceCount?: number;
+      devices?: UserDeviceSummary[];
     }>;
     recentUsageEvents?: Array<{
       id: string;
@@ -2820,5 +2870,92 @@ export class ApiService {
       return { success: false, message: res?.message || 'Failed to update Slack channel' };
     }
     return { success: true, channel: res.channel };
+  }
+
+  public static async sendActivityHeartbeat(payload: {
+    activeSecondsDelta: number;
+    inputEventsCount: number;
+    status: 'active' | 'offline';
+    lastInputAt?: string;
+    orgIdOverride?: string;
+    clientHints?: { platform?: string; mobile?: boolean; model?: string; browser?: string };
+  }): Promise<{ ok: boolean; idleCutoffMinutes?: number; device?: UserDeviceSummary }> {
+    if (!this.authToken) return { ok: false };
+    const { orgIdOverride, ...rest } = payload;
+    const resolvedOrg = orgIdOverride !== undefined ? orgIdOverride : this.activeOrgId || undefined;
+    const res = await this.requestJsonStrict<{
+      status: string;
+      idleCutoffMinutes?: number;
+      device?: UserDeviceSummary;
+    }>('/api/auth/activity', {
+      method: 'POST',
+      body: JSON.stringify({
+        deviceId: this.getOrCreateDeviceId(),
+        orgId: resolvedOrg || undefined,
+        ...rest,
+      }),
+      keepalive: true,
+    });
+    return {
+      ok: res.ok,
+      idleCutoffMinutes: res.data?.idleCutoffMinutes,
+      device: res.data?.device,
+    };
+  }
+
+  public static sendActivityOfflineBeacon(orgIdOverride?: string): void {
+    if (typeof navigator === 'undefined' || !this.authToken) return;
+    const resolvedOrg = orgIdOverride !== undefined ? orgIdOverride : this.activeOrgId || undefined;
+    const payload = JSON.stringify({
+      token: this.authToken,
+      deviceId: this.getOrCreateDeviceId(),
+      orgId: resolvedOrg || undefined,
+      activeSecondsDelta: 0,
+      inputEventsCount: 0,
+      status: 'offline',
+    });
+    try {
+      if (typeof navigator.sendBeacon === 'function') {
+        const blob = new Blob([payload], { type: 'text/plain' });
+        navigator.sendBeacon(`${this.API_BASE_URL}/api/auth/activity`, blob);
+        return;
+      }
+      void fetch(`${this.API_BASE_URL}/api/auth/activity`, {
+        method: 'POST',
+        headers: this.buildHeaders(),
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* ignore unload errors */
+    }
+  }
+
+  public static async getUserDevices(): Promise<{
+    ok: boolean;
+    idleCutoffMinutes: number;
+    summary: { total: number; active: number; offline: number; revoked: number; totalActiveHours: number };
+    devices: UserDeviceSummary[];
+  }> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      idleCutoffMinutes?: number;
+      summary?: { total: number; active: number; offline: number; revoked: number; totalActiveHours: number };
+      devices?: UserDeviceSummary[];
+    }>('/api/auth/devices');
+    return {
+      ok: res.ok,
+      idleCutoffMinutes: res.data?.idleCutoffMinutes || 15,
+      summary: res.data?.summary || { total: 0, active: 0, offline: 0, revoked: 0, totalActiveHours: 0 },
+      devices: Array.isArray(res.data?.devices) ? res.data.devices : [],
+    };
+  }
+
+  public static async revokeUserDevice(deviceId: string): Promise<boolean> {
+    const res = await this.requestJsonStrict<{ status: string }>(
+      `/api/auth/devices/${encodeURIComponent(deviceId)}/revoke`,
+      { method: 'POST' }
+    );
+    return res.ok;
   }
 }

@@ -310,6 +310,59 @@ export interface IntegrationSignalRecord {
   severity: 'info' | 'warning' | 'critical';
 }
 
+export type OutboxJobStatus = 'pending' | 'queued' | 'processing' | 'retry_scheduled' | 'completed' | 'failed';
+
+export type OutboxJobType =
+  | 'verify_task'
+  | 'verify_standup'
+  | 'ai_async'
+  | 'dispatch_email'
+  | 'dispatch_slack'
+  | 'dispatch_n8n'
+  | 'sync_sheets';
+
+export interface JobOutboxRecord {
+  id: string;
+  orgId: string;
+  jobType: OutboxJobType;
+  routingKey: string;
+  payload: Record<string, unknown>;
+  status: OutboxJobStatus;
+  idempotencyKey?: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string;
+  nextRetryAt?: string | null;
+  workerId: string;
+  result?: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface UserDeviceRecord {
+  id: string;
+  deviceId: string;
+  email: string;
+  orgId: string;
+  deviceName: string;
+  deviceType: 'desktop' | 'mobile' | 'tablet';
+  os: string;
+  browser: string;
+  ipAddress: string;
+  location: string;
+  signedInAt: string;
+  lastActiveAt: string;
+  activeSecondsToday: number;
+  totalActiveSeconds: number;
+  activeDate: string;
+  status: 'active' | 'offline' | 'revoked';
+  userAgent: string;
+  metadata?: Record<string, unknown>;
+  updatedAt: string;
+}
+
 export const store = {
   eods: [] as StandupRecord[],
   tasks: [] as TaskRecord[],
@@ -463,4 +516,6 @@ export const store = {
     updatedBy: '',
     updatedAt: '',
   },
+  jobOutbox: [] as JobOutboxRecord[],
+  userDevices: {} as Record<string, UserDeviceRecord>,
 };

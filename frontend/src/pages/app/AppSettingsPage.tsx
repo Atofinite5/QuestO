@@ -3,7 +3,7 @@ import {
   Database, RefreshCw, CheckCircle2, AlertCircle, LogOut, Shield,
   Sparkles, GitPullRequest, MessageSquare, Mail, Calendar, FileSpreadsheet,
   Workflow, Copy, Check, SlidersHorizontal, ExternalLink, X, KeyRound,
-  Kanban, Layers, FileText, Palette
+  Kanban, Layers, FileText, Palette, Monitor, Smartphone, Tablet, MapPin, Clock
 } from 'lucide-react';
 import { QuestoLoader } from '../../components/ui/Loading';
 import { useAuth } from '../../contexts/AuthContext';
@@ -16,6 +16,7 @@ import {
   IntegrationSignalItem,
   IntegrationProviderId,
   SlackWorkspaceStatus,
+  UserDeviceSummary,
 } from '../../services/api';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PERMISSIONS } from '../../lib/permissions';
@@ -186,6 +187,30 @@ export const AppSettingsPage: React.FC = () => {
   const [smtpFrom, setSmtpFrom] = useState('');
   const [slackStatus, setSlackStatus] = useState<SlackWorkspaceStatus | null>(null);
   const [slackChannelBusy, setSlackChannelBusy] = useState(false);
+  const [devices, setDevices] = useState<UserDeviceSummary[]>([]);
+  const [deviceSummary, setDeviceSummary] = useState<{ total: number; active: number; offline: number; revoked: number; totalActiveHours: number }>({
+    total: 0,
+    active: 0,
+    offline: 0,
+    revoked: 0,
+    totalActiveHours: 0,
+  });
+  const [idleCutoffMinutes, setIdleCutoffMinutes] = useState(15);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+
+  const loadDevices = async () => {
+    setDevicesLoading(true);
+    try {
+      const res = await ApiService.getUserDevices();
+      if (res.ok) {
+        setDevices(res.devices);
+        setDeviceSummary(res.summary);
+        setIdleCutoffMinutes(res.idleCutoffMinutes);
+      }
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
 
   const loadAll = async () => {
     const [h, ai, intg, slk] = await Promise.all([
@@ -201,6 +226,12 @@ export const AppSettingsPage: React.FC = () => {
     setGoogleAuthReady(Boolean(intg.authProviders?.googleAuthReady));
     setSlackStatus(slk);
   };
+
+  useEffect(() => {
+    if (activeTab === 'account') {
+      void loadDevices();
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     setSettings(ApiService.getSettings());
@@ -761,6 +792,118 @@ export const AppSettingsPage: React.FC = () => {
                 <span className="text-zinc-500 block">{user?.companyName}</span>
               </div>
             </div>
+          </div>
+
+          {/* Google-Style Signed-in Devices & Security Activity */}
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+                  <Monitor className="w-4 h-4 text-indigo-500" />
+                  <span>Your Devices &amp; Active Sessions</span>
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Where you&apos;re signed in · {deviceSummary.active} active, {deviceSummary.offline} offline ({deviceSummary.total} total) · Auto-offline after {idleCutoffMinutes}m of zero input
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadDevices()}
+                disabled={devicesLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${devicesLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            {devices.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-4 text-center">
+                {devicesLoading ? 'Loading your signed-in devices...' : 'No tracked devices recorded yet for this account.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {devices.map((dev) => {
+                  const DevIcon =
+                    dev.deviceType === 'mobile'
+                      ? Smartphone
+                      : dev.deviceType === 'tablet'
+                      ? Tablet
+                      : Monitor;
+                  return (
+                    <div key={dev.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                          <DevIcon className="w-4 h-4 text-indigo-500" />
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-zinc-950 dark:text-white">{dev.deviceName}</span>
+                            {dev.isCurrent && (
+                              <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                This device
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                dev.status === 'active'
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                  : dev.status === 'revoked'
+                                  ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                                  : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  dev.status === 'active'
+                                    ? 'bg-emerald-500'
+                                    : dev.status === 'revoked'
+                                    ? 'bg-rose-500'
+                                    : 'bg-zinc-400'
+                                }`}
+                              />
+                              <span>{dev.status === 'active' ? 'Online' : dev.status === 'revoked' ? 'Signed out' : 'Offline'}</span>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-zinc-400" />
+                              <span>{dev.location}</span>
+                            </span>
+                            <span className="font-mono text-[10px]">IP: {dev.ipAddress || '—'}</span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+                              <Clock className="w-3 h-3 text-zinc-400" />
+                              <span>{dev.activeHours} hrs active</span>
+                            </span>
+                          </div>
+                          <p className="text-[10px] font-mono text-zinc-400">
+                            OS: {dev.os} · Browser: {dev.browser} · Signed in: {dev.signedInAt.slice(0, 16).replace('T', ' ')} · Last input: {dev.lastActiveAt.slice(0, 16).replace('T', ' ')}
+                          </p>
+                        </div>
+                      </div>
+                      {dev.status !== 'revoked' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await ApiService.revokeUserDevice(dev.deviceId);
+                            if (ok) {
+                              if (dev.isCurrent) {
+                                await logout();
+                              } else {
+                                await loadDevices();
+                              }
+                            }
+                          }}
+                          className="self-start sm:self-center px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/30 dark:hover:text-rose-300 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer shrink-0"
+                        >
+                          Sign out device
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Collapsible Advanced Settings */}

@@ -5,6 +5,8 @@ import { DataService, resolveRequestOrgId } from '../services/dataService.js';
 import { GitHubSlackNotification, forwardToN8n, SlackService } from '../services/slackService.js';
 import { ActivityLedger, emailForGithubLogin, resolveGithubOrg } from '../services/activityLedger.js';
 import { WorkVerificationService } from '../services/workVerificationService.js';
+import { OutboxService } from '../services/outboxService.js';
+import { RedisService } from '../services/redisService.js';
 import { PullRequestRecord, store, TaskRecord } from '../store/memoryStore.js';
 
 export const githubWebhookRouter = Router();
@@ -109,13 +111,19 @@ export async function syncIssueToBacklog(orgId: string, repo: string, issue: any
   return task;
 }
 
-async function verifyLinkedTaskAsync(linkedTaskId?: string): Promise<void> {
+async function enqueueVerifyTaskJob(linkedTaskId?: string, orgId?: string, source = 'github-webhook'): Promise<void> {
   if (!linkedTaskId) return;
-  const tasks = await DataService.getTasks();
-  const match = tasks.find((t) => t.taskId.toUpperCase() === linkedTaskId.toUpperCase());
-  if (match) {
-    await WorkVerificationService.verifyTask(match);
-  }
+  const cleanTaskId = linkedTaskId.toUpperCase();
+  const cleanOrg = String(orgId || '').trim();
+  await OutboxService.enqueueJob({
+    orgId: cleanOrg,
+    jobType: 'verify_task',
+    routingKey: 'verify.task',
+    payload: { taskId: cleanTaskId, orgId: cleanOrg, source },
+    idempotencyKey: `verify_task:${cleanOrg || 'global'}:${cleanTaskId}:${Math.floor(Date.now() / 5000)}`,
+  }).catch((err) => {
+    console.warn('[github] Failed to enqueue verify_task job:', err instanceof Error ? err.message : err);
+  });
 }
 
 /* ─── GitHub Webhook Receiver (Raw Body for HMAC-SHA256) ────── */
@@ -140,8 +148,11 @@ githubWebhookRouter.post(
       return res.status(503).json({ status: 'error', message: 'GITHUB_WEBHOOK_SECRET is not configured.' });
     }
 
-    if (deliveryId && store.processedDeliveries.has(deliveryId)) {
-      return res.json({ status: 'ok', duplicate: true, deliveryId });
+    if (deliveryId) {
+      const claimed = await RedisService.claimWebhookDelivery(deliveryId, 86_400);
+      if (!claimed) {
+        return res.json({ status: 'ok', duplicate: true, deliveryId });
+      }
     }
 
     let payload: any;
@@ -149,14 +160,6 @@ githubWebhookRouter.post(
       payload = JSON.parse(rawBody.toString('utf8'));
     } catch {
       return res.status(400).json({ status: 'error', message: 'Invalid JSON payload' });
-    }
-
-    if (deliveryId) {
-      if (store.processedDeliveries.size >= 2000) {
-        const oldest = store.processedDeliveries.values().next().value;
-        if (oldest) store.processedDeliveries.delete(oldest);
-      }
-      store.processedDeliveries.add(deliveryId);
     }
 
     const repo = String(payload?.repository?.full_name || 'unknown/repo');
@@ -237,7 +240,7 @@ githubWebhookRouter.post(
       const sync = targetTaskStatus
         ? await syncTaskFromPullRequest(linkedTaskId, targetTaskStatus)
         : { taskSynced: false };
-      void verifyLinkedTaskAsync(linkedTaskId);
+      void enqueueVerifyTaskJob(linkedTaskId, orgId, 'github-pr');
       automationResult = { ...automationResult, action, prId, linkedTaskId, state: nextState, ...sync };
       slackPayload = {
         event,
@@ -310,7 +313,7 @@ githubWebhookRouter.post(
           at: submittedAt,
         });
       }
-      void verifyLinkedTaskAsync(record.linkedTaskId);
+      void enqueueVerifyTaskJob(record.linkedTaskId, orgId, 'github-pr-review');
       automationResult = { ...automationResult, prId, reviewState, reviewer, timeToFirstReviewHours: record.timeToFirstReviewHours };
       slackPayload = {
         event,
@@ -422,7 +425,7 @@ githubWebhookRouter.post(
         const existing = store.pullRequests.find((item) => item.id === prId);
         if (existing) {
           existing.checksConclusion = conclusion;
-          void verifyLinkedTaskAsync(existing.linkedTaskId);
+          void enqueueVerifyTaskJob(existing.linkedTaskId, existing.orgId || orgId, 'github-check-suite');
         }
       }
       automationResult = { ...automationResult, conclusion, updatedPrs: prs.length };
@@ -592,13 +595,30 @@ githubApiRouter.get('/verifications', (req: Request, res: Response) => {
 githubApiRouter.post('/verify-task/:taskId', async (req: Request, res: Response) => {
   const orgId = resolveRequestOrgId(req);
   const { taskId } = req.params;
-  const { prUrl, repo } = (req.body || {}) as { prUrl?: string; repo?: string };
+  const { prUrl, repo, async: asyncFlag } = (req.body || {}) as { prUrl?: string; repo?: string; async?: boolean };
   const tasks = await DataService.getTasks(orgId);
   const task = tasks.find((t) => t.taskId.toUpperCase() === String(taskId).toUpperCase());
   if (!task) {
     return res.status(404).json({ status: 'error', message: `Task ${taskId} not found` });
   }
-  const result = await WorkVerificationService.verifyTask(task, { prUrl, repo });
+  if (asyncFlag === true || req.query.async === 'true') {
+    const { job } = await OutboxService.enqueueJob({
+      orgId: task.orgId || orgId,
+      jobType: 'verify_task',
+      routingKey: 'verify.task',
+      payload: { taskId: task.taskId, orgId: task.orgId || orgId, prUrl, repo, source: 'manual-async' },
+    });
+    return res.status(202).json({ status: 'queued', jobId: job.id, jobStatus: job.status });
+  }
+  const { value: result } = await OutboxService.executeAndTrack(
+    {
+      orgId: task.orgId || orgId,
+      jobType: 'verify_task',
+      routingKey: 'verify.task',
+      payload: { taskId: task.taskId, orgId: task.orgId || orgId, prUrl, repo, source: 'manual-sync' },
+    },
+    () => WorkVerificationService.verifyTask(task, { prUrl, repo })
+  );
   res.json({ status: 'success', ...result });
 });
 
@@ -610,6 +630,23 @@ githubApiRouter.post('/verify-standup/:updateId', async (req: Request, res: Resp
   if (!standup) {
     return res.status(404).json({ status: 'error', message: `Standup ${updateId} not found` });
   }
-  const verification = await WorkVerificationService.verifyStandup(standup);
-  res.json({ status: 'success', verification });
+  if (req.body?.async === true || req.query.async === 'true') {
+    const { job } = await OutboxService.enqueueJob({
+      orgId: standup.orgId || orgId,
+      jobType: 'verify_standup',
+      routingKey: 'verify.standup',
+      payload: { updateId: standup.updateId, orgId: standup.orgId || orgId, source: 'manual-async' },
+    });
+    return res.status(202).json({ status: 'queued', jobId: job.id, jobStatus: job.status });
+  }
+  const { value: verification } = await OutboxService.executeAndTrack(
+    {
+      orgId: standup.orgId || orgId,
+      jobType: 'verify_standup',
+      routingKey: 'verify.standup',
+      payload: { updateId: standup.updateId, orgId: standup.orgId || orgId, source: 'manual-sync' },
+    },
+    async () => ({ verification: await WorkVerificationService.verifyStandup(standup) })
+  );
+  res.json({ status: 'success', verification: verification.verification });
 });

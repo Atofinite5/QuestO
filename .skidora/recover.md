@@ -1,5 +1,4 @@
-- [2026-11-18] Added Supabase identity/RLS foundation and DeepSeek V4.1 Flash routing; frontend build passes, database migration UNVERIFIED without a Supabase endpoint.
-- [2026-11-20] Wired ApiService data layer to TasksPage, LeavesPage, MeetingsPage, TeamPage — all CRUD now persists to localStorage; added getTasks/saveTask/updateTaskStatus/getLeaves/submitLeave/updateLeaveStatus/getMeetings/saveMeeting/getTeam to api.ts.
+- [2026-11-18..20] Added Supabase identity/RLS foundation, DeepSeek V4.1 Flash routing, and wired ApiService CRUD/localStorage persistence across Tasks, Leaves, Meetings, and Team.
 - [2026-11-20] Made DashboardHome KPI metrics dynamic via ApiService (active tasks, team XP pool, standup rate, blockers).
 - [2026-11-20] Connected RoadmapsPage "Accept & Provision" to ApiService.saveTasksBatch for atomic quest generation.
 - [2026-11-20] Implemented Gamification Loop (XP, level, Team Leaderboard) and fixed duplicate submitApplication in api.ts.
@@ -34,3 +33,4 @@
 - [2026-12-06] Added public `/privacy` and `/terms` pages (`privacy.html`, `terms.html`, `LegalPage.tsx`, `Footer.tsx`, `vercel.json`) for Google OAuth Branding & `Publish App` verification.
 - [2026-12-06] Merged `origin/develop` (`f1a94ac`: PlatformOrgOverview, Mail HTML reader modal, per-org connector & session epoch isolation, roster seat count fix) + committed Slack `workspaceId` case-insensitive match -> `develop` -> `main` (Vercel deploy).
 - [2026-12-06] Unified all loading screens/cards/spinners around a smooth seamless 1.7s repetitive QuestO grid mark loop (`index.css`, `Logo.tsx`, `Loading.tsx`, `Hero.tsx` no 360-spin, and inline `QuestoLoader` buttons across all pages); frontend build clean -> `develop` -> `main`.
+- [2026-12-07] Added Postgres `job_outbox` + RabbitMQ (`questo.jobs` / `verify` / `ai` / `sync` / TTL retry / `questo.dlq`) + Redis distributed locks/webhook dedup/Sheets debounce/rate-limits (`docker-compose.yml`, `outboxService.ts`, `rabbitService.ts`, `redisService.ts`) + real input-driven 15m idle cutoff & Google-style `user_devices` tracking with live green dot (`deviceSessionService.ts`, `SecurityWatcher.tsx`, `PlatformOrgOverviewPage.tsx`, `AppSettingsPage.tsx`); tsc, builds, and live RabbitMQ/Redis/HTTP checks pass.

@@ -4,6 +4,8 @@ import type { Transporter } from 'nodemailer';
 import { env } from '../config/env.js';
 import { store } from '../store/memoryStore.js';
 import { isValidEmail, stripHeaderControls } from '../utils/security.js';
+import { OutboxService } from './outboxService.js';
+import { n8nOrgContext } from './slackService.js';
 
 const HOSTINGER_MAIL_BASE = 'https://api.mail.hostinger.com/api/v1';
 
@@ -518,7 +520,7 @@ export async function sendHostingerEmail(params: {
   }
 }
 
-export async function sendEmail(params: {
+export async function sendEmailDirect(params: {
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -547,6 +549,96 @@ export async function sendEmail(params: {
     to: recipients,
     error: 'Email provider is not configured. Set SMTP_HOST, SMTP_USER, and SMTP_PASS in backend/.env or connect SMTP in Settings.',
   };
+}
+
+export async function enqueueEmail(params: {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  replyTo?: string;
+  fromEmail?: string;
+  subject: string;
+  text: string;
+  html: string;
+  displayName?: string;
+  overrideToken?: string;
+  orgId?: string;
+}): Promise<{ jobId: string }> {
+  const orgId = params.orgId || n8nOrgContext.getStore()?.orgId || '';
+  const { job } = await OutboxService.enqueueJob({
+    orgId,
+    jobType: 'dispatch_email',
+    routingKey: 'sync.email',
+    payload: {
+      to: params.to,
+      cc: params.cc,
+      bcc: params.bcc,
+      replyTo: params.replyTo,
+      fromEmail: params.fromEmail,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+      displayName: params.displayName,
+      overrideToken: params.overrideToken,
+    },
+  });
+  return { jobId: job.id };
+}
+
+export async function sendEmail(params: {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  replyTo?: string;
+  fromEmail?: string;
+  subject: string;
+  text: string;
+  html: string;
+  displayName?: string;
+  overrideToken?: string;
+  attachments?: EmailAttachment[];
+}): Promise<SendMailResult> {
+  if (!isSmtpConfigured() && !isHostingerMailConfigured() && !params.overrideToken) {
+    return sendEmailDirect(params);
+  }
+  const serializedAttachments = Array.isArray(params.attachments)
+    ? params.attachments.filter((att) => String(att.content || '').length <= 256 * 1024)
+    : undefined;
+  const orgId = n8nOrgContext.getStore()?.orgId || '';
+  try {
+    const { value } = await OutboxService.executeAndTrack(
+      {
+        orgId,
+        jobType: 'dispatch_email',
+        routingKey: 'sync.email',
+        payload: {
+          to: params.to,
+          cc: params.cc,
+          bcc: params.bcc,
+          replyTo: params.replyTo,
+          fromEmail: params.fromEmail,
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+          displayName: params.displayName,
+          ...(serializedAttachments && serializedAttachments.length > 0 ? { attachments: serializedAttachments } : {}),
+        },
+      },
+      async () => {
+        const res = await sendEmailDirect(params);
+        if (!res.sent) throw new Error(res.error || 'Email delivery failed');
+        return res as unknown as Record<string, unknown>;
+      }
+    );
+    return value as unknown as SendMailResult;
+  } catch (err) {
+    return {
+      sent: false,
+      from: getMailSenderAddress(),
+      to: params.to,
+      error: err instanceof Error ? err.message : 'Email delivery failed',
+    };
+  }
 }
 
 function escapeHtml(str: string): string {

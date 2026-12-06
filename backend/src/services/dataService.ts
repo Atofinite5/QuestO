@@ -19,6 +19,7 @@ import {
   SecurityAuditRecord,
 } from '../store/memoryStore.js';
 import { sanitizePermissionsList } from './userAuthService.js';
+import { RedisService } from './redisService.js';
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -200,6 +201,20 @@ function loadRuntimeStore(): void {
       }
       store.orgs = Array.from(byOrg.values());
     }
+    if (raw.userDevices && typeof raw.userDevices === 'object') {
+      for (const [k, d] of Object.entries(raw.userDevices)) {
+        if (d && typeof d === 'object' && (d as any).deviceId) {
+          store.userDevices[k] = d as any;
+        }
+      }
+    }
+    if (Array.isArray(raw.jobOutbox)) {
+      const byId = new Map(store.jobOutbox.map((j) => [j.id, j]));
+      for (const j of raw.jobOutbox) {
+        if (j?.id) byId.set(j.id, j);
+      }
+      store.jobOutbox = Array.from(byId.values()).slice(0, 500);
+    }
   } catch {
     /* ignore malformed runtime snapshot */
   }
@@ -226,6 +241,8 @@ function saveRuntimeStore(): void {
           team: store.team,
           orgs: store.orgs,
           removedOrgMembers: store.removedOrgMembers,
+          userDevices: store.userDevices,
+          jobOutbox: store.jobOutbox.slice(0, 150),
         },
         null,
         2
@@ -663,12 +680,8 @@ const mapSecurityToDb = (s: SecurityAuditRecord) => ({
   metadata: s.metadata || {},
 });
 
-let taskXpMutex: Promise<unknown> = Promise.resolve();
-
-function withTaskXpLock<T>(fn: () => Promise<T>): Promise<T> {
-  const next = taskXpMutex.then(fn, fn);
-  taskXpMutex = next.catch(() => {});
-  return next;
+function withTaskXpLock<T>(lockScope: string, fn: () => Promise<T>): Promise<T> {
+  return RedisService.withDistributedLock(`task-xp:${lockScope}`, 10_000, fn);
 }
 
 async function execDbWrite(label: string, op: PromiseLike<{ error: { message: string } | null }>): Promise<boolean> {
@@ -903,7 +916,8 @@ export class DataService {
     status: TaskRecord['status'],
     orgId?: string
   ): Promise<{ task?: TaskRecord; xpAwarded?: number; assigneeName?: string }> {
-    return withTaskXpLock(async () => {
+    const xpLockKey = `${normalizeOrgId(orgId) || 'global'}:${String(taskId).toUpperCase()}`;
+    return withTaskXpLock(xpLockKey, async () => {
       const sb = getSupabaseClient();
       let task: TaskRecord | undefined;
       if (sb) {

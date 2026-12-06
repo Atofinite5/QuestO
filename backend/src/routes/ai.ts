@@ -5,8 +5,11 @@ import { store, PermissionKey } from '../store/memoryStore.js';
 import { authenticateRequestActor, getAllWorkspaceDirectoryEntries, getWorkspaceName } from '../services/workspaceService.js';
 import { isInternalIntegration } from '../services/slackService.js';
 import { computeEffectivePermissions, DEFAULT_ROLE_PERMISSIONS, verifyAuthToken } from '../services/userAuthService.js';
+import { aiJobsRouter } from './jobs.js';
+import { OutboxService } from '../services/outboxService.js';
 
 export const aiRouter = Router();
+aiRouter.use('/jobs', aiJobsRouter);
 
 /* ─── 1. AI Capability Status ──────────────────────────────── */
 aiRouter.get('/status', (_req, res) => {
@@ -42,6 +45,20 @@ aiRouter.post('/agent', async (req, res) => {
   }
   const authedActor = auth.actor;
   const userPrompt = String(req.body?.prompt || 'Executive workspace brief').trim();
+  if (req.body?.async === true || req.query.async === 'true') {
+    const { job } = await OutboxService.enqueueJob({
+      orgId: orgId || authedActor.orgId,
+      jobType: 'ai_async',
+      routingKey: 'ai.async',
+      payload: {
+        operation: 'workspace_brief',
+        promptText: userPrompt,
+        actorEmail: authedActor.email,
+        orgId: orgId || authedActor.orgId,
+      },
+    });
+    return res.status(202).json({ status: 'queued', jobId: job.id, jobStatus: job.status, pollUrl: `/api/ai/jobs/${job.id}` });
+  }
   const role =
     authedActor.role === 'SUPER_ADMIN'
       ? String(req.body?.role || authedActor.role).toUpperCase()

@@ -968,6 +968,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     const currentUser = user;
+    ApiService.sendActivityOfflineBeacon();
     if (currentUser) {
       recordAuthAudit(currentUser, 'USER_LOGOUT', 'manual-signout');
     }
