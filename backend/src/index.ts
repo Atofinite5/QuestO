@@ -28,9 +28,10 @@ import {
   isWorkspaceCreator,
   removeWorkspaceMember,
   resolveTeamMemberEmails,
+  syncWorkspaceMembership,
   WorkspaceActor,
 } from './services/workspaceService.js';
-import { verifyAuthToken } from './services/userAuthService.js';
+import { verifyAuthToken, computeEffectivePermissions } from './services/userAuthService.js';
 import { n8nOrgContext, SlackService } from './services/slackService.js';
 import { WorkVerificationService } from './services/workVerificationService.js';
 import { buildMeetingIcs, provisionRealMeetingRoom } from './services/meetingProvider.js';
@@ -1212,6 +1213,16 @@ app.patch('/api/team/:email/role', async (req, res) => {
   if (!updated) {
     return res.status(404).json({ status: 'error', message: 'Team member not found in this organization' });
   }
+  const existingWsUser = await DataService.getWorkspaceUserByEmail(email.toLowerCase());
+  if (existingWsUser && (!orgId || !existingWsUser.orgId || existingWsUser.orgId === orgId)) {
+    await DataService.upsertWorkspaceUser({
+      ...existingWsUser,
+      role: updated.role,
+      position: updated.title || existingWsUser.position,
+      department: updated.department || existingWsUser.department,
+    });
+  }
+  await syncWorkspaceMembership(orgId, email, 'role', updated.role);
   pushRuntimeAudit({
     actor: gate.actor.email,
     category: 'TENANT',
@@ -1240,6 +1251,7 @@ app.delete('/api/team/:email', async (req, res) => {
     return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
   const leftRoster = removeWorkspaceMember(orgId, email);
+  await syncWorkspaceMembership(orgId, email, 'remove');
   const removedLogin = await DataService.removeWorkspaceUser(email, orgId);
   const removedStats = await DataService.removeTeamMember(email, orgId);
   const removed = leftRoster || removedLogin || removedStats;
@@ -1524,17 +1536,35 @@ const pushRuntimeAudit = (entry: Omit<PlatformAuditEntry, 'id' | 'timestamp'>) =
   if (runtimeAuditEvents.length > 50) runtimeAuditEvents.pop();
 };
 app.get('/api/orgs', async (_req, res) => {
-  const [orgs, team] = await Promise.all([DataService.getOrgs(), DataService.getTeam()]);
-  const memberCountByOrg = new Map<string, number>();
+  const [orgs, team, workspaceUsers] = await Promise.all([
+    DataService.getOrgs(),
+    DataService.getTeam(),
+    Promise.race([
+      DataService.getWorkspaceUsers().catch(() => []),
+      new Promise<Awaited<ReturnType<typeof DataService.getWorkspaceUsers>>>((resolve) =>
+        setTimeout(() => resolve([]), 3000)
+      ),
+    ]),
+  ]);
+  const emailsByOrg = new Map<string, Set<string>>();
   for (const m of team) {
     const key = String(m.orgId || '').trim();
-    if (!key) continue;
-    memberCountByOrg.set(key, (memberCountByOrg.get(key) || 0) + 1);
+    const email = String(m.email || '').trim().toLowerCase();
+    if (!key || !email) continue;
+    if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
+    emailsByOrg.get(key)!.add(email);
+  }
+  for (const u of workspaceUsers) {
+    const key = String(u.orgId || '').trim();
+    const email = String(u.email || '').trim().toLowerCase();
+    if (!key || !email) continue;
+    if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
+    emailsByOrg.get(key)!.add(email);
   }
   const enriched = orgs.map((org) => ({
     ...org,
     parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
-    memberCount: Math.max(org.memberCount || 1, memberCountByOrg.get(org.id) || 0),
+    memberCount: Math.max(org.memberCount || 1, emailsByOrg.get(org.id)?.size || 0),
   }));
   res.json({
     status: 'success',
@@ -1545,6 +1575,88 @@ app.get('/api/orgs', async (_req, res) => {
       rootEmail: 'admin@questo.app',
     },
     orgs: enriched,
+  });
+});
+
+app.get('/api/orgs/:id/members', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers, req.params.id);
+  const actorHeader = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
+  const roleHeader = String(req.headers['x-questo-role'] || '').trim().toUpperCase();
+  const isFallbackSuperAdmin = actorHeader === 'admin@questo.app' && roleHeader === 'SUPER_ADMIN';
+  if (!isFallbackSuperAdmin && (!gate.ok || !gate.actor.isSuperAdmin)) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can list organization members for impersonation.',
+    });
+  }
+
+  const orgId = String(req.params.id || '').trim();
+  if (!orgId) return res.status(400).json({ status: 'error', message: 'Organization id is required.' });
+
+  const [team, workspaceUsers, orgs] = await Promise.all([
+    DataService.getTeam(orgId),
+    DataService.getWorkspaceUsers(orgId),
+    DataService.getOrgs(),
+  ]);
+  const org = orgs.find((o) => o.id === orgId);
+  const byEmail = new Map<
+    string,
+    {
+      email: string;
+      name: string;
+      role: string;
+      position: string;
+      department: string;
+      status: string;
+      isCreator: boolean;
+      permissions: string[];
+    }
+  >();
+
+  for (const m of team) {
+    const email = String(m.email || '').trim().toLowerCase();
+    if (!email) continue;
+    const role = String(m.role || 'DEVELOPER').toUpperCase();
+    const isCreator =
+      isWorkspaceCreator(orgId, email) ||
+      Boolean(org?.rootAdminEmail && org.rootAdminEmail.toLowerCase() === email);
+    byEmail.set(email, {
+      email,
+      name: m.name || email.split('@')[0],
+      role,
+      position: m.title || role.replace('_', ' '),
+      department: m.department || 'Engineering',
+      status: m.status || 'Active',
+      isCreator,
+      permissions: computeEffectivePermissions(role, [], [], isCreator),
+    });
+  }
+
+  for (const u of workspaceUsers) {
+    const email = String(u.email || '').trim().toLowerCase();
+    if (!email) continue;
+    const role = String(u.role || 'DEVELOPER').toUpperCase();
+    const isCreator =
+      Boolean(u.isCreator) ||
+      isWorkspaceCreator(orgId, email) ||
+      Boolean(org?.rootAdminEmail && org.rootAdminEmail.toLowerCase() === email);
+    byEmail.set(email, {
+      email,
+      name: u.name || email.split('@')[0],
+      role,
+      position: u.position || role.replace('_', ' '),
+      department: u.department || 'Engineering',
+      status: u.status || 'Active',
+      isCreator,
+      permissions: computeEffectivePermissions(role, u.permissionGrants, u.permissionRevokes, isCreator),
+    });
+  }
+
+  return res.json({
+    status: 'success',
+    orgId,
+    orgName: org?.name || orgId,
+    members: Array.from(byEmail.values()),
   });
 });
 

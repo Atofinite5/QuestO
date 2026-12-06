@@ -419,6 +419,22 @@ export async function authenticateRequestActor(
   if (!bearer) return { ok: false, status: 401, message: 'Sign-in required.' };
   const signed = verifyAuthToken(bearer);
   if (!signed) return { ok: false, status: 401, message: 'Invalid or expired session token.' };
+  if (signed.role === 'SUPER_ADMIN' || signed.email === 'admin@questo.app') {
+    const cleanOrg = normalizeOrgId(orgId) || '';
+    return {
+      ok: true,
+      actor: {
+        email: signed.email,
+        orgId: cleanOrg,
+        role: 'SUPER_ADMIN',
+        isCreator: false,
+        isSuperAdmin: true,
+        isHierarchy: true,
+        suspended: false,
+        permissions: [...ALL_PERMISSIONS],
+      },
+    };
+  }
   const actor = await resolveWorkspaceActor(normalizeOrgId(orgId) || signed.orgId, signed.email);
   if (!actor) return { ok: false, status: 403, message: 'You are not a member of this organization.' };
   if (actor.suspended) return { ok: false, status: 403, message: 'Your account is suspended.' };
@@ -646,6 +662,7 @@ export async function createWorkspaceWithOwner(params: {
     aiTokensUsed: '0',
     createdAt: nowIso.slice(0, 10),
     region: 'ap-south-1',
+    rootAdminEmail: email,
   });
   await syncMemberToTeam(ownerMember, undefined, workspaceId);
 
@@ -677,53 +694,180 @@ export async function createWorkspaceWithOwner(params: {
   };
 }
 
-export async function joinWorkspaceByInviteCode(params: {
-  inviteCode: string;
-  name: string;
-  email: string;
-  password: string;
-  role: string;
-  frontendOrigin: string;
-}) {
-  const code = params.inviteCode.trim().toUpperCase();
-  const email = params.email.trim().toLowerCase();
-  const name = params.name.trim() || email.split('@')[0];
-  const requestedRole = String(params.role || 'DEVELOPER').trim().toUpperCase();
+async function hydrateWorkspaceForOrg(orgId?: string): Promise<WorkspaceRecord | null> {
+  const cleanOrg = normalizeOrgId(orgId);
+  if (!cleanOrg) return null;
+  const existing = db.workspaces.find((w) => w.workspaceId === cleanOrg);
+  if (existing) return existing;
 
-  if (isHierarchyRole(requestedRole)) {
-    const err = new Error('Hierarchy roles (CEO, CTO, CMO, CBO, HR) cannot be self-assigned when joining via invite.');
-    (err as any).statusCode = 403;
-    throw err;
-  }
-  if (!isFunctionalRole(requestedRole)) {
-    const err = new Error('Role must be DEVELOPER, MARKETER, or OTHER when joining a workspace.');
-    (err as any).statusCode = 400;
-    throw err;
-  }
+  const [orgs, team] = await Promise.all([DataService.getOrgs(), DataService.getTeam(cleanOrg)]);
+  const matchedOrg = orgs.find((o) => o.id === cleanOrg);
+  if (!matchedOrg && team.length === 0) return null;
+
+  const ownerRow =
+    (matchedOrg?.rootAdminEmail
+      ? team.find((m) => m.email.toLowerCase() === matchedOrg.rootAdminEmail!.toLowerCase())
+      : undefined) ||
+    team.find((m) => isHierarchyRole(m.role)) ||
+    team[0];
+
+  const ownerEmail = String(matchedOrg?.rootAdminEmail || ownerRow?.email || 'owner@questo.app')
+    .trim()
+    .toLowerCase();
+  const ownerName = ownerRow?.name || ownerEmail.split('@')[0];
+  const ownerRoleRaw = String(ownerRow?.role || 'CTO').toUpperCase();
+  const ownerRole: HierarchyRole = isHierarchyRole(ownerRoleRaw) ? (ownerRoleRaw as HierarchyRole) : 'CTO';
+  const name = matchedOrg?.name || 'QuestO Workspace';
+
+  const hydrated: WorkspaceRecord = {
+    workspaceId: cleanOrg,
+    name,
+    slug: matchedOrg?.slug || makeSlug(name),
+    domain: deriveDomainFromEmail(ownerEmail, makeSlug(name)),
+    inviteCode: makeInviteCode(),
+    ownerEmail,
+    ownerName,
+    ownerRole,
+    createdAt: matchedOrg?.createdAt || new Date().toISOString(),
+    members: team.map((m) => ({
+      email: m.email.toLowerCase(),
+      name: m.name,
+      role: String(m.role || 'DEVELOPER').toUpperCase(),
+      department: m.department || departmentForRole(String(m.role || 'DEVELOPER')),
+      joinedAt: m.joinedAt || new Date().toISOString().slice(0, 10),
+      invitedBy: ownerEmail,
+    })),
+    invites: [],
+    teams: [],
+  };
+  db.workspaces.unshift(hydrated);
+  saveDb();
+  return hydrated;
+}
+
+export async function resolveInviteContext(params: {
+  email?: string;
+  inviteCode?: string;
+}): Promise<{
+  invited: boolean;
+  email?: string;
+  name?: string;
+  role?: string;
+  position?: string;
+  companyName?: string;
+  workspaceId?: string;
+}> {
+  const email = String(params.email || '').trim().toLowerCase();
+  const code = String(params.inviteCode || '').trim().toUpperCase();
+  if (!email || !code) return { invited: false };
 
   const ws = db.workspaces.find(
     (w) =>
       w.inviteCode.toUpperCase() === code ||
       w.invites.some((inv) => inv.code.toUpperCase() === code && (!inv.email || inv.email.toLowerCase() === email))
   );
+  if (!ws) return { invited: false };
+
+  const inv = ws.invites.find((i) => i.email.toLowerCase() === email);
+  const member = ws.members.find((m) => m.email.toLowerCase() === email);
+  const iam = await DataService.getWorkspaceUserByEmail(email);
+  const iamHere = iam && (!iam.orgId || normalizeOrgId(iam.orgId) === ws.workspaceId) ? iam : null;
+
+  if (!inv && !member && !iamHere) {
+    return { invited: false };
+  }
+
+  const role = String(iamHere?.role || member?.role || inv?.role || 'DEVELOPER').toUpperCase();
+  return {
+    invited: true,
+    email,
+    name: iamHere?.name || member?.name || inv?.name || email.split('@')[0],
+    role,
+    position: iamHere?.position || titleForRole(role),
+    companyName: ws.name,
+    workspaceId: ws.workspaceId,
+  };
+}
+
+export async function joinWorkspaceByInviteCode(params: {
+  inviteCode?: string;
+  name?: string;
+  email: string;
+  password: string;
+  role?: string;
+  frontendOrigin: string;
+}) {
+  const code = String(params.inviteCode || '').trim().toUpperCase();
+  const email = params.email.trim().toLowerCase();
+  const iam = await DataService.getWorkspaceUserByEmail(email);
+  if (iam?.status === 'Suspended') {
+    fail(403, 'Your account has been suspended by your Organizational Head.');
+  }
+
+  let acc = db.users.find((u) => u.email.toLowerCase() === email);
+  const validIamPw = iam?.passwordHash ? verifyPassword(params.password, iam.passwordHash) : false;
+  const validAccPw = acc?.passwordHash ? verifyPassword(params.password, acc.passwordHash) : false;
+  const validSbPw =
+    !validIamPw && !validAccPw && (iam || !acc)
+      ? (await DataService.verifySupabasePassword(email, params.password)).verified
+      : false;
+
+  let ws = code
+    ? db.workspaces.find(
+        (w) =>
+          w.inviteCode.toUpperCase() === code ||
+          w.invites.some((inv) => inv.code.toUpperCase() === code && (!inv.email || inv.email.toLowerCase() === email))
+      )
+    : undefined;
+
+  if (!ws && (validIamPw || validAccPw || validSbPw)) {
+    const fallbackOrgId = iam?.orgId || acc?.defaultWorkspaceId || acc?.workspaceIds[0];
+    if (fallbackOrgId) {
+      ws = (await hydrateWorkspaceForOrg(fallbackOrgId)) || undefined;
+    }
+    if (!ws) {
+      const team = await DataService.getTeam();
+      const tm = team.find((m) => m.email.toLowerCase() === email && m.orgId);
+      if (tm?.orgId) {
+        ws = (await hydrateWorkspaceForOrg(tm.orgId)) || undefined;
+      }
+    }
+    if (!ws) {
+      ws = db.workspaces.find((w) => w.members.some((m) => m.email.toLowerCase() === email));
+    }
+  }
+
   if (!ws) {
     const err = new Error('Invalid or expired workspace invite code.');
     (err as any).statusCode = 404;
     throw err;
   }
 
-  let acc = db.users.find((u) => u.email.toLowerCase() === email);
-  if (acc) {
-    if (!verifyPassword(params.password, acc.passwordHash)) {
-      const err = new Error('Account already exists. Please provide your valid account password.');
+  if (iam || acc) {
+    if (!validIamPw && !validAccPw && !validSbPw) {
+      const err = new Error('Incorrect password for this invited email. Use the temporary password from your invite email.');
       (err as any).statusCode = 401;
       throw err;
+    }
+    if (!acc) {
+      acc = {
+        id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+        email,
+        name: iam?.name || String(params.name || '').trim() || email.split('@')[0],
+        passwordHash: iam?.passwordHash || hashPassword(params.password),
+        workspaceIds: [],
+        defaultWorkspaceId: ws.workspaceId,
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(acc);
+    } else if (validIamPw && iam?.passwordHash) {
+      acc.passwordHash = iam.passwordHash;
     }
   } else {
     acc = {
       id: `usr-${crypto.randomBytes(6).toString('hex')}`,
       email,
-      name,
+      name: String(params.name || '').trim() || email.split('@')[0],
       passwordHash: hashPassword(params.password),
       workspaceIds: [],
       defaultWorkspaceId: ws.workspaceId,
@@ -732,24 +876,51 @@ export async function joinWorkspaceByInviteCode(params: {
     db.users.push(acc);
   }
 
-  const matchingInvite = ws.invites.find((inv) => inv.email.toLowerCase() === email || inv.code.toUpperCase() === code);
+  const matchingInvite = ws.invites.find(
+    (inv) => inv.email.toLowerCase() === email || (code && inv.code.toUpperCase() === code)
+  );
   const existingMember = ws.members.find((m) => m.email.toLowerCase() === email);
-  let member: WorkspaceMemberEntry;
+  const preAssignedRole =
+    (iam && (!iam.orgId || normalizeOrgId(iam.orgId) === ws.workspaceId) ? iam.role : undefined) ||
+    existingMember?.role ||
+    (matchingInvite && matchingInvite.email.toLowerCase() === email ? matchingInvite.role : undefined);
 
-  if (existingMember) {
-    if (!isHierarchyRole(existingMember.role)) {
-      existingMember.role = requestedRole;
-      existingMember.department = departmentForRole(requestedRole);
+  const requestedRole = String(params.role || 'DEVELOPER').trim().toUpperCase();
+  if (!preAssignedRole) {
+    if (isHierarchyRole(requestedRole)) {
+      const err = new Error('Hierarchy roles (CEO, CTO, CMO, CBO, HR) cannot be self-assigned when joining via invite.');
+      (err as any).statusCode = 403;
+      throw err;
     }
+    if (!isFunctionalRole(requestedRole)) {
+      const err = new Error('Role must be DEVELOPER, MARKETER, or OTHER when joining a workspace.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+  }
+
+  const resolvedRole = String(preAssignedRole || requestedRole).toUpperCase();
+  const resolvedName =
+    iam?.name ||
+    (matchingInvite?.email.toLowerCase() === email ? matchingInvite.name : '') ||
+    existingMember?.name ||
+    String(params.name || '').trim() ||
+    email.split('@')[0];
+
+  let member: WorkspaceMemberEntry;
+  if (existingMember) {
+    existingMember.role = resolvedRole;
+    existingMember.name = resolvedName;
+    existingMember.department = iam?.department || existingMember.department || departmentForRole(resolvedRole);
     member = existingMember;
   } else {
     member = {
       email,
-      name,
-      role: requestedRole,
-      department: departmentForRole(requestedRole),
+      name: resolvedName,
+      role: resolvedRole,
+      department: iam?.department || departmentForRole(resolvedRole),
       joinedAt: new Date().toISOString().slice(0, 10),
-      invitedBy: matchingInvite?.createdBy || ws.ownerEmail,
+      invitedBy: iam?.invitedBy || matchingInvite?.createdBy || ws.ownerEmail,
     };
     ws.members.push(member);
   }
@@ -767,9 +938,10 @@ export async function joinWorkspaceByInviteCode(params: {
   await DataService.updateOrg(ws.workspaceId, { memberCount: ws.members.length });
   await syncMemberToTeam(member, ws.ownerEmail, ws.workspaceId);
 
-  const existingIam = await DataService.getWorkspaceUserByEmail(email);
+  const existingIam = iam || (await DataService.getWorkspaceUserByEmail(email));
   const resolved = await resolveMemberPermissions(ws, member);
   const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+  const keepMustChange = Boolean(existingIam?.mustChangePassword && validIamPw);
   await DataService.upsertWorkspaceUser({
     email,
     orgId: ws.workspaceId,
@@ -780,7 +952,7 @@ export async function joinWorkspaceByInviteCode(params: {
     permissionGrants: existingIam?.permissionGrants || [],
     permissionRevokes: existingIam?.permissionRevokes || [],
     passwordHash: acc.passwordHash,
-    mustChangePassword: false,
+    mustChangePassword: keepMustChange,
     isCreator: resolved.isCreator,
     status: 'Active',
     invitedBy: existingIam?.invitedBy || member.invitedBy || ws.ownerEmail,
@@ -791,7 +963,7 @@ export async function joinWorkspaceByInviteCode(params: {
   const token = signAuthToken({ email, role: member.role, orgId: ws.workspaceId });
   return {
     token,
-    user: buildPublicUser(acc, ws, member, resolved.permissions, false),
+    user: buildPublicUser(acc, ws, member, resolved.permissions, keepMustChange),
     workspace: sanitizeWorkspaceView(ws, member.role, params.frontendOrigin, resolved.permissions.includes('manage_users')),
   };
 }
@@ -821,13 +993,17 @@ export async function loginWorkspaceAccount(params: {
     throw err;
   }
 
-  const targetWsId = params.workspaceId || acc?.defaultWorkspaceId || acc?.workspaceIds[0] || iam?.orgId;
-  const ws =
-    db.workspaces.find((w) => w.workspaceId === targetWsId) ||
+  const targetWsId = params.workspaceId || iam?.orgId || acc?.defaultWorkspaceId || acc?.workspaceIds[0];
+  let ws =
+    (targetWsId ? db.workspaces.find((w) => w.workspaceId === targetWsId) : undefined) ||
     db.workspaces.find((w) => w.members.some((m) => m.email.toLowerCase() === email));
+  if (!ws && targetWsId) {
+    ws = (await hydrateWorkspaceForOrg(targetWsId)) || undefined;
+  }
   if (!ws) {
-    const err = new Error('No workspace membership found for this user. Create a workspace or join with an invite code.');
-    (err as any).statusCode = 403;
+    // Defer to IAM login route (/api/users / usersRouter) when user has no workspace shell
+    const err = new Error('Workspace membership not hydrated.');
+    (err as any).statusCode = 401;
     throw err;
   }
 
@@ -1648,20 +1824,26 @@ export async function handleGoogleAuthCallback(params: {
     throw err;
   }
 
+  const teamFallback = !iam ? (await DataService.getTeam()).find((m) => m.email.toLowerCase() === email) : undefined;
   const cleanInvite = String(params.inviteCode || '').trim().toUpperCase();
+  const lookupOrgId = iam?.orgId || teamFallback?.orgId;
   let ws =
-    (iam?.orgId ? db.workspaces.find((w) => w.workspaceId === iam.orgId) : undefined) ||
+    (lookupOrgId ? db.workspaces.find((w) => w.workspaceId === lookupOrgId) : undefined) ||
     db.workspaces.find((w) => w.members.some((m) => m.email.toLowerCase() === email)) ||
     db.workspaces.find((w) => w.invites.some((inv) => inv.email.toLowerCase() === email && inv.status === 'Pending')) ||
     (cleanInvite ? db.workspaces.find((w) => w.inviteCode.toUpperCase() === cleanInvite) : undefined);
 
-  if (iam || ws) {
+  if (!ws && lookupOrgId) {
+    ws = (await hydrateWorkspaceForOrg(lookupOrgId)) || undefined;
+  }
+
+  if (iam || ws || teamFallback) {
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
-    const resolvedOrgId = ws?.workspaceId || iam?.orgId || 'questo-default-org';
+    const resolvedOrgId = ws?.workspaceId || lookupOrgId || 'questo-default-org';
     const pendingInvite = ws?.invites.find((inv) => inv.email.toLowerCase() === email);
     let member = ws?.members.find((m) => m.email.toLowerCase() === email);
 
-    const role = String(iam?.role || member?.role || pendingInvite?.role || 'DEVELOPER').toUpperCase();
+    const role = String(iam?.role || member?.role || pendingInvite?.role || teamFallback?.role || 'DEVELOPER').toUpperCase();
     const isCreator = Boolean(ws && ws.ownerEmail.toLowerCase() === email) || Boolean(iam?.isCreator);
 
     let acc = db.users.find((u) => u.email.toLowerCase() === email);
@@ -1816,7 +1998,7 @@ export async function createWorkspaceViaGoogle(params: {
 export async function joinWorkspaceViaGoogle(params: {
   onboardingToken: string;
   inviteCode: string;
-  role: string;
+  role?: string;
   frontendOrigin: string;
 }) {
   const claims = decodeGoogleOnboardingTicket(params.onboardingToken);
@@ -1824,27 +2006,43 @@ export async function joinWorkspaceViaGoogle(params: {
   const code = params.inviteCode.trim().toUpperCase();
   const requestedRole = String(params.role || 'DEVELOPER').trim().toUpperCase();
 
-  if (isHierarchyRole(requestedRole)) {
-    const err = new Error('Hierarchy roles (CEO, CTO, CMO, CBO, HR) cannot be self-assigned when joining with a code.');
-    (err as any).statusCode = 403;
-    throw err;
-  }
-  if (!isFunctionalRole(requestedRole)) {
-    const err = new Error('Role must be DEVELOPER, MARKETER, or OTHER when joining via Workspace Code.');
-    (err as any).statusCode = 400;
-    throw err;
-  }
-
-  const ws = db.workspaces.find(
+  const existingIam = await DataService.getWorkspaceUserByEmail(email);
+  let ws = db.workspaces.find(
     (w) =>
       w.inviteCode.toUpperCase() === code ||
       w.invites.some((inv) => inv.code.toUpperCase() === code && (!inv.email || inv.email.toLowerCase() === email))
   );
+  if (!ws && existingIam?.orgId) {
+    ws = (await hydrateWorkspaceForOrg(existingIam.orgId)) || undefined;
+  }
   if (!ws) {
     const err = new Error('Invalid or expired workspace code.');
     (err as any).statusCode = 404;
     throw err;
   }
+
+  const matchingInvite = ws.invites.find((inv) => inv.email.toLowerCase() === email);
+  let member = ws.members.find((m) => m.email.toLowerCase() === email);
+  const preAssignedRole =
+    (existingIam && (!existingIam.orgId || normalizeOrgId(existingIam.orgId) === ws.workspaceId) ? existingIam.role : undefined) ||
+    member?.role ||
+    matchingInvite?.role;
+
+  if (!preAssignedRole) {
+    if (isHierarchyRole(requestedRole)) {
+      const err = new Error('Hierarchy roles (CEO, CTO, CMO, CBO, HR) cannot be self-assigned when joining with a code.');
+      (err as any).statusCode = 403;
+      throw err;
+    }
+    if (!isFunctionalRole(requestedRole)) {
+      const err = new Error('Role must be DEVELOPER, MARKETER, or OTHER when joining via Workspace Code.');
+      (err as any).statusCode = 400;
+      throw err;
+    }
+  }
+
+  const resolvedRole = String(preAssignedRole || requestedRole).toUpperCase();
+  const resolvedName = existingIam?.name || matchingInvite?.name || member?.name || claims.name;
 
   const randomPassword = hashPassword(crypto.randomBytes(24).toString('hex'));
   let acc = db.users.find((u) => u.email.toLowerCase() === email);
@@ -1852,8 +2050,8 @@ export async function joinWorkspaceViaGoogle(params: {
     acc = {
       id: `usr-${crypto.randomBytes(6).toString('hex')}`,
       email,
-      name: claims.name,
-      passwordHash: randomPassword,
+      name: resolvedName,
+      passwordHash: existingIam?.passwordHash || randomPassword,
       workspaceIds: [ws.workspaceId],
       defaultWorkspaceId: ws.workspaceId,
       createdAt: new Date().toISOString(),
@@ -1864,25 +2062,27 @@ export async function joinWorkspaceViaGoogle(params: {
     acc.defaultWorkspaceId = ws.workspaceId;
   }
 
-  let member = ws.members.find((m) => m.email.toLowerCase() === email);
   if (!member) {
     member = {
       email,
-      name: claims.name,
-      role: requestedRole,
-      department: departmentForRole(requestedRole),
+      name: resolvedName,
+      role: resolvedRole,
+      department: existingIam?.department || departmentForRole(resolvedRole),
       joinedAt: new Date().toISOString().slice(0, 10),
-      invitedBy: `google:${ws.ownerEmail}`,
+      invitedBy: existingIam?.invitedBy || matchingInvite?.createdBy || `google:${ws.ownerEmail}`,
     };
     ws.members.push(member);
+  } else {
+    member.role = resolvedRole;
+    member.name = resolvedName;
   }
+  if (matchingInvite) matchingInvite.status = 'Accepted';
   saveDb();
 
   await DataService.updateOrg(ws.workspaceId, { memberCount: ws.members.length });
   await syncMemberToTeam(member, ws.ownerEmail, ws.workspaceId);
 
   const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
-  const existingIam = await DataService.getWorkspaceUserByEmail(email);
   const isCreator = ws.ownerEmail.toLowerCase() === email;
   const grants = existingIam?.permissionGrants || [];
   const revokes = existingIam?.permissionRevokes || [];
@@ -1890,7 +2090,7 @@ export async function joinWorkspaceViaGoogle(params: {
   await DataService.upsertWorkspaceUser({
     email,
     orgId: ws.workspaceId,
-    name: claims.name,
+    name: resolvedName,
     position: existingIam?.position || titleForRole(member.role),
     department: member.department,
     role: member.role,
@@ -2036,4 +2236,41 @@ export async function getNetworkTeamDirectory(orgId: string) {
     }
   }
   return rows;
+}
+
+/** Keep `.questo-workspaces.json` member roles/removals in sync with `/api/team` and `/api/users` mutations. */
+export async function syncWorkspaceMembership(
+  orgId: string | undefined,
+  email: string,
+  action: 'role' | 'remove',
+  role?: string
+): Promise<void> {
+  const emailLow = String(email || '').trim().toLowerCase();
+  if (!emailLow) return;
+  const cleanOrg = normalizeOrgId(orgId);
+  const targets = cleanOrg
+    ? db.workspaces.filter((w) => w.workspaceId === cleanOrg)
+    : db.workspaces.filter((w) => w.members.some((m) => m.email.toLowerCase() === emailLow));
+  let dirty = false;
+
+  for (const ws of targets) {
+    if (action === 'role' && role) {
+      const member = ws.members.find((m) => m.email.toLowerCase() === emailLow);
+      if (member) {
+        member.role = role.toUpperCase();
+        dirty = true;
+      }
+    } else if (action === 'remove') {
+      const before = ws.members.length;
+      ws.members = ws.members.filter((m) => m.email.toLowerCase() !== emailLow);
+      if (ws.members.length !== before) dirty = true;
+      for (const team of ws.teams || []) {
+        const tBefore = team.memberEmails.length;
+        team.memberEmails = team.memberEmails.filter((e) => e.toLowerCase() !== emailLow);
+        if (team.memberEmails.length !== tBefore) dirty = true;
+      }
+    }
+  }
+
+  if (dirty) saveDb();
 }

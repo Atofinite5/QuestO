@@ -77,8 +77,8 @@ type LeaveCategoryKey =
 type RoleTier = 'executive' | 'staff' | 'intern';
 
 const getRoleTier = (role?: string): RoleTier => {
-  if (role === 'INTERN') return 'intern';
-  if (role === 'CEO' || role === 'CTO' || role === 'SUPER_ADMIN') return 'executive';
+  if (role === 'INTERN' || role === 'TRIAL_CANDIDATE') return 'intern';
+  if (['CEO', 'CTO', 'CMO', 'CBO', 'HR', 'SUPER_ADMIN'].includes(role || '')) return 'executive';
   return 'staff';
 };
 

@@ -580,7 +580,7 @@ export class ApiService {
       const res = await fetch(`${this.API_BASE_URL}${path}`, {
         ...init,
         headers: this.buildHeaders(init?.headers),
-        signal: init?.signal || AbortSignal.timeout(12000),
+        signal: init?.signal || AbortSignal.timeout(20000),
       });
       const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
       this.notifyIfSessionExpired(res.status, data?.message);
@@ -591,11 +591,17 @@ export class ApiService {
         message: data?.message || (!res.ok ? `HTTP ${res.status}` : undefined),
       };
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isTimeout =
+        (err instanceof DOMException && err.name === 'TimeoutError') ||
+        rawMsg.toLowerCase().includes('timed out');
       return {
         ok: false,
         status: 0,
         data: null,
-        message: err instanceof Error ? err.message : 'Backend service unreachable',
+        message: isTimeout
+          ? 'Request timed out — please retry in a moment.'
+          : rawMsg || 'Backend service unreachable',
       };
     }
   }
@@ -1162,12 +1168,49 @@ export class ApiService {
     return { user: data.user, workspace: data.workspace, token: data.token };
   }
 
+  public static async resolveWorkspaceInvite(
+    email: string,
+    inviteCode: string
+  ): Promise<{
+    invited: boolean;
+    email?: string;
+    name?: string;
+    role?: string;
+    position?: string;
+    companyName?: string;
+    workspaceId?: string;
+  }> {
+    const res = await this.requestJsonStrict<{
+      status: string;
+      invited?: boolean;
+      email?: string;
+      name?: string;
+      role?: string;
+      position?: string;
+      companyName?: string;
+      workspaceId?: string;
+    }>('/api/workspaces/resolve-invite', {
+      method: 'POST',
+      body: JSON.stringify({ email, inviteCode }),
+    });
+    if (!res.ok || !res.data?.invited) return { invited: false };
+    return {
+      invited: true,
+      email: res.data.email,
+      name: res.data.name,
+      role: res.data.role,
+      position: res.data.position,
+      companyName: res.data.companyName,
+      workspaceId: res.data.workspaceId,
+    };
+  }
+
   public static async joinWorkspace(payload: {
-    inviteCode: string;
-    name: string;
+    inviteCode?: string;
+    name?: string;
     email: string;
     password: string;
-    role: string;
+    role?: string;
   }): Promise<{ user: import('../types').User; workspace: import('../types').WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join`, {
       method: 'POST',
@@ -1839,12 +1882,47 @@ export class ApiService {
   // ── Platform Organizations ────────────────────────────────────────────────
 
   public static async getOrganizations(): Promise<TenantOrgItem[]> {
-    const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs');
-    if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
-      this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
-      return remote.orgs;
+    const delays = [0, 600, 1200];
+    for (let i = 0; i < delays.length; i += 1) {
+      if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
+      const remote = await this.requestBackend<{ status: string; orgs?: TenantOrgItem[] }>('/api/orgs', {
+        signal: AbortSignal.timeout(15000),
+      });
+      if (remote?.status === 'success' && Array.isArray(remote.orgs)) {
+        if (remote.orgs.length > 0) {
+          this.writeLocal(STORAGE_ORGS_KEY, remote.orgs);
+        }
+        return remote.orgs;
+      }
     }
     return this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
+  }
+
+  public static async getOrganizationMembersForImpersonation(orgId: string): Promise<Array<{
+    email: string;
+    name: string;
+    role: string;
+    position: string;
+    department: string;
+    status: string;
+    isCreator: boolean;
+    permissions: PermissionKey[];
+  }>> {
+    if (!orgId) return [];
+    const res = await this.requestJsonStrict<{
+      status: string;
+      members?: Array<{
+        email: string;
+        name: string;
+        role: string;
+        position: string;
+        department: string;
+        status: string;
+        isCreator: boolean;
+        permissions: PermissionKey[];
+      }>;
+    }>(`/api/orgs/${encodeURIComponent(orgId)}/members`);
+    return res.ok && Array.isArray(res.data?.members) ? res.data.members : [];
   }
 
   public static async createOrganization(
@@ -2579,7 +2657,7 @@ export class ApiService {
   public static async joinWorkspaceViaGoogle(payload: {
     onboardingToken: string;
     inviteCode: string;
-    role: string;
+    role?: string;
   }): Promise<{ user: User; workspace: WorkspaceSummary; token?: string }> {
     const res = await fetch(`${this.API_BASE_URL}/api/workspaces/join-google`, {
       method: 'POST',

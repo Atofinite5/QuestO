@@ -26,8 +26,139 @@ const RUNTIME_STORE_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../.questo-runtime-store.json'
 );
+const LEGACY_WORKSPACE_USERS_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../.questo-workspace-users.json'
+);
+
+const supabaseAuthIdCache = new Map<string, string>();
+let authUsersHydrated = false;
+
+function mapAuthUserToWorkspaceUser(authUser: any): WorkspaceUserRecord | null {
+  const iam = authUser?.app_metadata?.questo_iam;
+  const email = String(authUser?.email || '').trim().toLowerCase();
+  if (!iam || typeof iam !== 'object' || !email) return null;
+  return {
+    email,
+    orgId: String(iam.orgId || '').trim(),
+    name: String(iam.name || authUser?.user_metadata?.name || email.split('@')[0]),
+    position: String(iam.position || ''),
+    department: String(iam.department || 'Engineering'),
+    role: String(iam.role || 'ENGINEER').toUpperCase(),
+    permissionGrants: sanitizePermissionsList(iam.permissionGrants),
+    permissionRevokes: sanitizePermissionsList(iam.permissionRevokes),
+    passwordHash: String(iam.passwordHash || ''),
+    mustChangePassword: Boolean(iam.mustChangePassword),
+    isCreator: Boolean(iam.isCreator),
+    status: iam.status === 'Suspended' || iam.status === 'Invited' ? iam.status : 'Active',
+    invitedBy: String(iam.invitedBy || ''),
+    invitedAt: String(iam.invitedAt || ''),
+    lastLoginAt: String(iam.lastLoginAt || ''),
+  };
+}
+
+async function findSupabaseAuthUserByEmail(sb: SupabaseClient, email: string): Promise<any | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const cachedId = supabaseAuthIdCache.get(cleanEmail);
+  if (cachedId) {
+    try {
+      const { data, error } = await sb.auth.admin.getUserById(cachedId);
+      if (!error && data?.user) return data.user;
+    } catch {
+      /* cache miss or deleted user */
+    }
+    supabaseAuthIdCache.delete(cleanEmail);
+  }
+  try {
+    for (let page = 1; page <= 10; page += 1) {
+      const { data, error } = await sb.auth.admin.listUsers({ page, perPage: 200 });
+      if (error || !data?.users?.length) break;
+      let matched: any = null;
+      for (const u of data.users) {
+        const em = String(u.email || '').trim().toLowerCase();
+        if (em) supabaseAuthIdCache.set(em, u.id);
+        if (em === cleanEmail) matched = u;
+      }
+      if (matched) return matched;
+      if (data.users.length < 200) break;
+    }
+  } catch {
+    /* ignore auth admin read failures */
+  }
+  return null;
+}
+
+async function syncIamToSupabaseAuth(user: WorkspaceUserRecord, rawPassword?: string): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) return;
+  const cleanEmail = user.email.trim().toLowerCase();
+  const iamPayload = {
+    orgId: user.orgId || '',
+    name: user.name,
+    position: user.position,
+    department: user.department,
+    role: user.role,
+    permissionGrants: user.permissionGrants,
+    permissionRevokes: user.permissionRevokes,
+    passwordHash: user.passwordHash,
+    mustChangePassword: Boolean(user.mustChangePassword),
+    isCreator: Boolean(user.isCreator),
+    status: user.status,
+    invitedBy: user.invitedBy,
+    invitedAt: user.invitedAt,
+    lastLoginAt: user.lastLoginAt,
+  };
+  const userMeta = {
+    name: user.name,
+    role: user.role,
+    position: user.position,
+    department: user.department,
+    orgId: user.orgId || '',
+  };
+
+  try {
+    const existing = await findSupabaseAuthUserByEmail(sb, cleanEmail);
+    if (existing?.id) {
+      supabaseAuthIdCache.set(cleanEmail, existing.id);
+      await sb.auth.admin.updateUserById(existing.id, {
+        ...(rawPassword ? { password: rawPassword } : {}),
+        email_confirm: true,
+        user_metadata: { ...(existing.user_metadata || {}), ...userMeta },
+        app_metadata: { ...(existing.app_metadata || {}), questo_iam: iamPayload },
+      });
+      return;
+    }
+    if (rawPassword) {
+      const { data } = await sb.auth.admin.createUser({
+        email: cleanEmail,
+        password: rawPassword,
+        email_confirm: true,
+        user_metadata: userMeta,
+        app_metadata: { questo_iam: iamPayload },
+      });
+      if (data?.user?.id) supabaseAuthIdCache.set(cleanEmail, data.user.id);
+    }
+  } catch {
+    /* non-fatal fallback: runtime store and workspace_users still persist */
+  }
+}
 
 function loadRuntimeStore(): void {
+  try {
+    if (fs.existsSync(LEGACY_WORKSPACE_USERS_PATH)) {
+      const legacy = JSON.parse(fs.readFileSync(LEGACY_WORKSPACE_USERS_PATH, 'utf8'));
+      if (Array.isArray(legacy)) {
+        const byEmail = new Map(store.workspaceUsers.map((u) => [u.email.toLowerCase(), u]));
+        for (const u of legacy) {
+          if (u?.email) byEmail.set(String(u.email).toLowerCase(), u);
+        }
+        store.workspaceUsers = Array.from(byEmail.values());
+      }
+    }
+  } catch {
+    /* ignore legacy file errors */
+  }
   try {
     if (!fs.existsSync(RUNTIME_STORE_PATH)) return;
     const raw = JSON.parse(fs.readFileSync(RUNTIME_STORE_PATH, 'utf8'));
@@ -130,7 +261,7 @@ export function resolveRequestOrgId(req: {
   query?: Record<string, unknown>;
   body?: Record<string, unknown>;
 }): string | undefined {
-  const hdr = req.headers?.['x-questo-org-id'];
+  const hdr = req.headers?.['x-questo-org-id'] ?? req.headers?.['x-questo-org'];
   const hdrVal = Array.isArray(hdr) ? hdr[0] : hdr;
   const qVal = typeof req.query?.orgId === 'string' ? req.query.orgId : undefined;
   const bVal = typeof req.body?.orgId === 'string' ? req.body.orgId : undefined;
@@ -889,9 +1020,15 @@ export class DataService {
     const scopedMember = { ...member, orgId: cleanOrg };
     rememberRecordOrg('team_members', scopedMember.email, cleanOrg);
 
-    const idx = store.team.findIndex(
+    let idx = store.team.findIndex(
       (m) => m.email.toLowerCase() === scopedMember.email.toLowerCase() && (m.orgId || '') === cleanOrg
     );
+    if (idx < 0 && cleanOrg) {
+      // Upgrade legacy unscoped team record (orgId === '') instead of leaving a duplicate
+      idx = store.team.findIndex(
+        (m) => m.email.toLowerCase() === scopedMember.email.toLowerCase() && !(m.orgId || '')
+      );
+    }
     if (idx >= 0) store.team[idx] = { ...store.team[idx], ...scopedMember };
     else store.team.push(scopedMember);
     saveRuntimeStore();
@@ -958,6 +1095,22 @@ export class DataService {
     if (sb) {
       const rows = await fetchTableScoped(sb, 'workspace_users', 'invited_at', 300, mapWorkspaceUserFromDb, orgId);
       if (rows) return rows;
+      if (!authUsersHydrated) {
+        authUsersHydrated = true;
+        try {
+          const { data } = await sb.auth.admin.listUsers({ page: 1, perPage: 200 });
+          for (const authUser of data?.users || []) {
+            const em = String(authUser.email || '').trim().toLowerCase();
+            if (em) supabaseAuthIdCache.set(em, authUser.id);
+            const mapped = mapAuthUserToWorkspaceUser(authUser);
+            if (mapped && !store.workspaceUsers.some((u) => u.email.toLowerCase() === mapped.email)) {
+              store.workspaceUsers.push(mapped);
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
     }
     return filterByOrg(store.workspaceUsers, orgId);
   }
@@ -970,10 +1123,37 @@ export class DataService {
       const { data, error } = await sb.from('workspace_users').select('*').ilike('email', cleanEmail).maybeSingle();
       if (!error && data) return mapWorkspaceUserFromDb(data);
     }
-    return store.workspaceUsers.find((u) => u.email.toLowerCase() === cleanEmail) || null;
+    const localMatch = store.workspaceUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (localMatch) return localMatch;
+    if (sb) {
+      const authUser = await findSupabaseAuthUserByEmail(sb, cleanEmail);
+      const mapped = mapAuthUserToWorkspaceUser(authUser);
+      if (mapped) {
+        store.workspaceUsers.unshift(mapped);
+        return mapped;
+      }
+    }
+    return null;
   }
 
-  public static async upsertWorkspaceUser(user: WorkspaceUserRecord): Promise<void> {
+  public static async verifySupabasePassword(email: string, password: string): Promise<{ verified: boolean; user?: any }> {
+    if (!env.supabaseUrl || !env.supabaseServiceRoleKey || !email || !password) return { verified: false };
+    try {
+      const stateless = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await stateless.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      if (!error && data?.user) return { verified: true, user: data.user };
+    } catch {
+      /* ignore */
+    }
+    return { verified: false };
+  }
+
+  public static async upsertWorkspaceUser(user: WorkspaceUserRecord, rawPassword?: string): Promise<void> {
     const cleanOrg = normalizeOrgId(user.orgId) || '';
     const cleanEmail = user.email.trim().toLowerCase();
     const scopedUser: WorkspaceUserRecord = { ...user, email: cleanEmail, orgId: cleanOrg };
@@ -987,6 +1167,7 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       await execDbWrite('upsert-workspace-user', sb.from('workspace_users').upsert(mapWorkspaceUserToDb(scopedUser)));
+      await syncIamToSupabaseAuth(scopedUser, rawPassword);
     }
   }
 
@@ -1008,6 +1189,16 @@ export class DataService {
         ? sb.from('workspace_users').delete().ilike('email', cleanEmail).eq('org_id', cleanOrg)
         : sb.from('workspace_users').delete().ilike('email', cleanEmail);
       await execDbWrite('delete-workspace-user', q);
+      try {
+        const authUser = await findSupabaseAuthUserByEmail(sb, cleanEmail);
+        if (authUser?.id && authUser?.app_metadata?.questo_iam) {
+          const nextAppMeta = { ...authUser.app_metadata };
+          delete nextAppMeta.questo_iam;
+          await sb.auth.admin.updateUserById(authUser.id, { app_metadata: nextAppMeta });
+        }
+      } catch {
+        /* ignore */
+      }
     }
     return true;
   }

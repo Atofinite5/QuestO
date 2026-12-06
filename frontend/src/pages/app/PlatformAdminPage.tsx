@@ -100,22 +100,32 @@ export const PlatformAdminPage: React.FC = () => {
     setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 3000);
   };
 
-  const loadAll = async () => {
+  const loadAll = async (retryOnEmpty = false) => {
     setAuditLoading(true);
     try {
       const [orgList, logs] = await Promise.all([
         ApiService.getOrganizations(),
         ApiService.getPlatformAuditLogs(),
       ]);
-      setOrgs(orgList);
-      setAuditLogs(logs);
+      if (retryOnEmpty && orgList.length === 0 && logs.length === 0) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const [retryOrgs, retryLogs] = await Promise.all([
+          ApiService.getOrganizations(),
+          ApiService.getPlatformAuditLogs(),
+        ]);
+        setOrgs(retryOrgs);
+        setAuditLogs(retryLogs);
+      } else {
+        setOrgs(orgList);
+        setAuditLogs(logs);
+      }
     } finally {
       setAuditLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, []);
 
   const filteredOrgs = useMemo(() => {
@@ -252,6 +262,14 @@ export const PlatformAdminPage: React.FC = () => {
                   <span>{toastMsg}</span>
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => void loadAll(false)}
+                disabled={auditLoading}
+                className="px-3.5 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <span>{auditLoading ? 'Refreshing...' : 'Refresh'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowProvisionModal(true)}
@@ -499,6 +517,20 @@ export const PlatformAdminPage: React.FC = () => {
                         <td className="px-4 py-3.5 font-mono text-zinc-500">{org.region}</td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={org.status === 'SUSPENDED'}
+                              onClick={() => {
+                                handleOpenTenantWorkspace(org, '/app');
+                                window.setTimeout(() => {
+                                  window.dispatchEvent(new CustomEvent('questo:open-impersonation'));
+                                }, 80);
+                              }}
+                              title={org.status === 'SUSPENDED' ? 'Reactivate org first' : `Impersonate any member or role inside ${org.name}`}
+                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <span>Impersonate</span>
+                            </button>
                             <button
                               type="button"
                               disabled={org.status === 'SUSPENDED'}

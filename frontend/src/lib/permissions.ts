@@ -98,12 +98,53 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
   SUPER_ADMIN: PERMISSION_CATALOG.map((p) => p.key),
-  CEO: [],
-  CTO: [],
-  CMO: [],
-  CBO: [],
-  HR: [],
-  TEAM_LEAD: [],
+  CEO: [
+    'manage_users',
+    'manage_settings',
+    'view_analytics',
+    'access_talent',
+    'make_hiring_decisions',
+    'create_roadmaps',
+    'assign_tasks',
+    'resolve_blockers',
+    'approve_leaves',
+    'manage_meeting_policy',
+  ],
+  CTO: [
+    'manage_settings',
+    'view_analytics',
+    'access_talent',
+    'create_roadmaps',
+    'assign_tasks',
+    'resolve_blockers',
+    'approve_leaves',
+    'manage_meeting_policy',
+  ],
+  CMO: [
+    'view_analytics',
+    'access_talent',
+    'create_roadmaps',
+    'assign_tasks',
+    'approve_leaves',
+    'manage_meeting_policy',
+  ],
+  CBO: [
+    'view_analytics',
+    'access_talent',
+    'create_roadmaps',
+    'assign_tasks',
+    'approve_leaves',
+    'manage_meeting_policy',
+  ],
+  HR: [
+    'manage_settings',
+    'access_talent',
+    'make_hiring_decisions',
+    'resolve_blockers',
+    'approve_leaves',
+    'manage_meeting_policy',
+  ],
+  TEAM_LEAD: ['view_analytics', 'access_talent', 'assign_tasks', 'approve_leaves'],
   DEVELOPER: [],
   MARKETER: [],
   OTHER: [],
@@ -281,7 +322,7 @@ export const PERMISSIONS = {
 
   canAccessSettings: (target?: RoleOrUser): boolean => {
     const r = extractRole(target);
-    return isHierarchyAccount(target) && (r === 'SUPER_ADMIN' || hasPermission(target, 'manage_settings'));
+    return (isHierarchyAccount(target) && r === 'SUPER_ADMIN') || hasPermission(target, 'manage_settings');
   },
 
   canViewTeamAnalytics: (target?: RoleOrUser): boolean =>
@@ -320,6 +361,7 @@ export const PERMISSIONS = {
     const r = extractRole(target);
     return (
       r === 'SUPER_ADMIN' ||
+      Boolean(r && EXECUTIVE_HIERARCHY_ROLES.has(r)) ||
       (typeof target === 'object' && target !== null && Boolean(target.isCreator)) ||
       hasPermission(target, 'manage_meeting_policy') ||
       hasPermission(target, 'manage_users')

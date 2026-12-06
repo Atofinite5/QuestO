@@ -16,6 +16,7 @@ import {
   removeWorkspaceConnection,
   requestWorkspaceConnection,
   respondWorkspaceConnection,
+  resolveInviteContext,
   loginWorkspaceAccount,
   rotateWorkspaceInvite,
   updateMemberFunctionalRole,
@@ -25,8 +26,15 @@ import {
 
 export const workspacesRouter = Router();
 
-function getFrontendOrigin(reqOrigin?: string): string {
+function getFrontendOrigin(reqOrigin?: string, reqReferer?: string): string {
   if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) return reqOrigin.replace(/\/$/, '');
+  if (reqReferer && /^https?:\/\//i.test(reqReferer)) {
+    try {
+      return new URL(reqReferer).origin.replace(/\/$/, '');
+    } catch {
+      /* ignore */
+    }
+  }
   return env.frontendUrl.split(',')[0]?.trim().replace(/\/$/, '') || 'http://localhost:5173';
 }
 
@@ -79,22 +87,31 @@ workspacesRouter.post('/workspaces/create', async (req, res) => {
   }
 });
 
+workspacesRouter.post('/workspaces/resolve-invite', async (req, res) => {
+  const { email, inviteCode } = req.body || {};
+  const result = await resolveInviteContext({
+    email: typeof email === 'string' ? email : undefined,
+    inviteCode: typeof inviteCode === 'string' ? inviteCode : undefined,
+  });
+  return res.json({ status: 'success', ...result });
+});
+
 workspacesRouter.post('/workspaces/join', async (req, res) => {
   const { inviteCode, name, email, password, role } = req.body || {};
-  if (!inviteCode || !email || !String(email).includes('@') || !password || String(password).length < 4) {
+  if (!email || !String(email).includes('@') || !password || String(password).length < 4) {
     return res.status(400).json({
       status: 'error',
-      message: 'Invite code, valid email, and password (min 4 chars) are required.',
+      message: 'Valid work email and password (min 4 chars) are required.',
     });
   }
   try {
     const result = await joinWorkspaceByInviteCode({
-      inviteCode: String(inviteCode),
-      name: String(name || ''),
+      inviteCode: inviteCode ? String(inviteCode) : undefined,
+      name: name ? String(name) : undefined,
       email: String(email),
       password: String(password),
-      role: String(role || 'DEVELOPER'),
-      frontendOrigin: getFrontendOrigin(req.headers.origin),
+      role: role ? String(role) : undefined,
+      frontendOrigin: getFrontendOrigin(req.headers.origin, req.headers.referer),
     });
     return res.status(201).json({ status: 'success', ...result });
   } catch (err) {
