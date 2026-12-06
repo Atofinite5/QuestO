@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { QuestoLogo } from '../../components/ui/Logo';
+import { QuestoLoader } from '../../components/ui/Loading';
 import { ApiService } from '../../services/api';
 import type { FunctionalRole } from '../../types';
 
@@ -758,7 +759,7 @@ export const LoginPage: React.FC = () => {
                 className="w-full h-9 px-4 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] dark:bg-[#818CF8] dark:hover:bg-[#6366F1] text-white dark:text-[#09090B] font-semibold text-xs transition-ui flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {isLoading ? (
-                  <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                  <QuestoLoader size="sm" tone="white" />
                 ) : (
                   <>
                     <span>

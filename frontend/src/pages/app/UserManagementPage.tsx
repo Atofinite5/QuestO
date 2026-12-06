@@ -19,6 +19,7 @@ import {
 } from '../../lib/permissions';
 import { PermissionKey, UserRole } from '../../types';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
+import { QuestoLoader } from '../../components/ui/Loading';
 
 const ROLE_BADGE_CLASS: Record<string, string> = {
   SUPER_ADMIN: 'bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30',
@@ -710,8 +711,10 @@ export const UserManagementPage: React.FC = () => {
                     {loading && users.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-5 py-12 text-center text-zinc-400">
-                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />
-                          <span>Loading organization users...</span>
+                          <div className="flex flex-col items-center gap-2.5">
+                            <QuestoLoader size="lg" />
+                            <span>Loading organization users...</span>
+                          </div>
                         </td>
                       </tr>
                     ) : filteredUsers.length === 0 ? (
@@ -1076,8 +1079,10 @@ export const UserManagementPage: React.FC = () => {
                     {loading && auditEvents.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-5 py-12 text-center text-zinc-400">
-                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-500" />
-                          Loading audit trail...
+                          <div className="flex flex-col items-center gap-2.5">
+                            <QuestoLoader size="lg" />
+                            <span>Loading audit trail...</span>
+                          </div>
                         </td>
                       </tr>
                     ) : filteredAuditEvents.length === 0 ? (

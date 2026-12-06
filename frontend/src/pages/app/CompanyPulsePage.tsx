@@ -4,6 +4,7 @@ import {
   RefreshCw, TrendingDown, TrendingUp,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { LoadingCard } from '../../components/ui/Loading';
 import { ApiService } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import type { CompanyPulse, Direction, PulseForecast, PulsePerson } from '../../types/company';
@@ -295,7 +296,7 @@ export const CompanyPulsePage: React.FC = () => {
         <div className="rounded-2xl border border-rose-200 bg-rose-50 dark:bg-rose-500/10 dark:border-rose-500/30 px-4 py-3 text-[13px] text-rose-800 dark:text-rose-200">{error}</div>
       )}
       {!pulse && !error && (
-        <div className="flex items-center gap-2 text-[13px] text-zinc-500"><Loader2 className="w-4 h-4 animate-spin" /> Reading quests, standups, GitHub and Slack activity…</div>
+        <LoadingCard message="Reading quests, standups, GitHub and Slack activity…" height="h-56" />
       )}
 
       {pulse && (

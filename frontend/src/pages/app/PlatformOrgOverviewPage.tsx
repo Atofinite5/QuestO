@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiService, TenantOrgItem } from '../../services/api';
+import { LoadingCard } from '../../components/ui/Loading';
 import type { UserRole } from '../../types';
 
 type OverviewData = Awaited<ReturnType<typeof ApiService.getOrganizationOverview>>;
@@ -138,16 +139,8 @@ export const PlatformOrgOverviewPage: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="min-h-full bg-[#F7F7F8] dark:bg-zinc-950 p-8">
-        <div className="max-w-7xl mx-auto space-y-4">
-          <div className="h-8 w-56 rounded-lg bg-zinc-200 dark:bg-zinc-800 animate-pulse" />
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-24 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 animate-pulse" />
-            ))}
-          </div>
-          <div className="h-80 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 animate-pulse" />
-        </div>
+      <div className="min-h-full bg-[#F7F7F8] dark:bg-zinc-950 p-8 flex items-center justify-center">
+        <LoadingCard message="Loading organization telemetry..." height="min-h-[420px] max-w-md" />
       </div>
     );
   }

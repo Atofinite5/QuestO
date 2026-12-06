@@ -6,10 +6,7 @@
 - [2026-11-20] Implemented Role-Based Views (Intern vs CTO/Execs) and native Google Sheets visual charts in GAS AnalyticsService.
 - [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
 - [2026-11-18] QA: disabled unsafe false-success GAS browser mode and corrected preview-only action labels. (frontend build and GAS syntax checks pass)
-- [2026-11-28] Added HMAC-SHA256 GitHub webhook engine (`POST /api/webhooks/github`), `/webhook/github`, PR->Task/XP auto-sync, `/api/github/metrics`, `/api/github/standup-autofill`, `TRIAL_CANDIDATE` trial scorecard, and Supabase telemetry migration (`AnalyticsPage.tsx`, `StandupsPage.tsx`, `TalentPage.tsx`).
-- [2026-11-28] Added SlackService (`SLACK_WEBHOOK_URL` / `SLACK_BOT_TOKEN`), `/webhook/github` route alias, `pull_request_review_comment` handling, and `GITHUB_WEBHOOK_SECRET` in `backend/.env`.
-- [2026-11-28] Integrated Slack alerts across Standup Nudges (`POST /api/slack/nudge`), EOD blockers, Tasks, Leaves, Meetings, Talent/Trial events, and Settings (`AppSettingsPage.tsx`, `StandupsPage.tsx`).
-- [2026-11-29] Unified SlackService with `store.integrationSecrets.slack`, defaulted Slack connector target to `env.slackChannel`, and added `not_in_channel` auto-join/hint in `integrations.ts`.
+- [2026-11-28] Added HMAC-SHA256 GitHub & Slack pipelines (`SlackService`, `WorkVerificationService`, `/api/github/verify-*`, `/api/slack/nudge`), `AppSettingsPage`, `TasksPage`, and `StandupsPage` audit cards.
 - [2026-12-02] Added independent work/PR/code-quality verification (`WorkVerificationService`, `/api/github/verify-task/:id`, `/api/github/verify-standup/:id`, `/api/github/verifications`) + UI audit cards in `TasksPage.tsx` and `StandupsPage.tsx`.
 - [2026-12-02] Switched verification to per-developer GitHub OAuth (`developerGithubAuth`, `/api/integrations/github/status`, OAuth `state`) + per-task `repo` (`202612020001_task_repo.sql`, `TasksPage.tsx`, `StandupsPage.tsx`).
 - [2026-12-02] Integrated SMTP (`nodemailer`) as primary email provider in `mailService.ts`, `env.ts`, `index.ts` (`/api/mail/test`, `/health`, invites), `integrations.ts`, and `AppSettingsPage.tsx`.
@@ -36,3 +33,4 @@
 - [2026-12-06] Built 1-click Google Sheets auto-create & live 7-tab sync (`googleSheetsService.ts`, non-sensitive `drive.file` scope, `DataService` live mutation hook, `POST /api/integrations/sheets/webhook`, `Open Live Sheet` UI link) + deployed & activated rotated n8n Master Orchestrator (`WtdCAE1S4Uj6rw2j`) & Hourly Sheets Sync (`0xK1e3xTjSMtvibe`) on `quest01.app.n8n.cloud`.
 - [2026-12-06] Added public `/privacy` and `/terms` pages (`privacy.html`, `terms.html`, `LegalPage.tsx`, `Footer.tsx`, `vercel.json`) for Google OAuth Branding & `Publish App` verification.
 - [2026-12-06] Merged `origin/develop` (`f1a94ac`: PlatformOrgOverview, Mail HTML reader modal, per-org connector & session epoch isolation, roster seat count fix) + committed Slack `workspaceId` case-insensitive match -> `develop` -> `main` (Vercel deploy).
+- [2026-12-06] Unified all loading screens/cards/spinners around a smooth seamless 1.7s repetitive QuestO grid mark loop (`index.css`, `Logo.tsx`, `Loading.tsx`, Dashboard/Standups/Tasks/Roadmaps/OrgOverview/Pulse/Users/Mail/Login); frontend build clean -> `develop` -> `main`.

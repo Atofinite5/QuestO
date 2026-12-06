@@ -5,7 +5,7 @@ export interface UnblockedGridMarkProps {
   size?: number;
   className?: string;
   /** 'auto' adapts to Tailwind dark mode; 'light' = #141414/#5046E5; 'dark' = #FAFAFA/#5046E5 */
-  variant?: 'auto' | 'light' | 'dark' | 'muted' | 'app-icon';
+  variant?: 'auto' | 'light' | 'dark' | 'muted' | 'app-icon' | 'inverted';
   /** Animate the freed bottom-right Q-tail tile sliding out (loop, respects reduced-motion) */
   animated?: boolean;
   /** Render the 25% and 50% motion ghost tiles along the breakout path */
@@ -38,8 +38,10 @@ export const UnblockedGridMark: React.FC<UnblockedGridMarkProps> = ({
         ? 'fill-[#FAFAFA]'
         : variant === 'muted'
           ? 'fill-[#E4E4E7] dark:fill-[#27272A]'
-          : variant === 'app-icon'
-            ? 'fill-white'
+        : variant === 'app-icon'
+          ? 'fill-white'
+          : variant === 'inverted'
+            ? 'fill-current'
             : 'fill-[#18181B] dark:fill-[#FAFAFA]';
 
   const tailClass =
@@ -51,7 +53,9 @@ export const UnblockedGridMark: React.FC<UnblockedGridMarkProps> = ({
           ? 'fill-[#D4D4D8] dark:fill-[#3F3F46]'
           : variant === 'app-icon'
             ? 'fill-[#FBBF24]'
-            : 'fill-[#4F46E5] dark:fill-[#818CF8]';
+            : variant === 'inverted'
+              ? 'fill-current opacity-85'
+              : 'fill-[#4F46E5] dark:fill-[#818CF8]';
 
   const renderTiles = () => (
     <>
@@ -67,13 +71,13 @@ export const UnblockedGridMark: React.FC<UnblockedGridMarkProps> = ({
               className={animated ? 'qGhostA' : undefined}
               d={FREED_TILE_PATH}
               transform="translate(66 66)"
-              fillOpacity={0.25}
+              fillOpacity={animated ? 1 : 0.25}
             />
             <path
               className={animated ? 'qGhostB' : undefined}
               d={FREED_TILE_PATH}
               transform="translate(71 71) rotate(5 12 12)"
-              fillOpacity={0.5}
+              fillOpacity={animated ? 1 : 0.5}
             />
           </>
         )}

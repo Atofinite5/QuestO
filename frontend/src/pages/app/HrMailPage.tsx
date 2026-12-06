@@ -3,6 +3,7 @@ import {
   AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, ExternalLink, Inbox, Loader2, Paperclip, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Undo2, X,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { QuestoLoader } from '../../components/ui/Loading';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 import { ApiService } from '../../services/api';
 import type { TeamMember } from '../../types';
@@ -623,8 +624,9 @@ export const HrMailPage: React.FC = () => {
 
           {mailTab === 'received' ? (
             inboxLoading && inbox.length === 0 ? (
-              <div className="px-4 py-8 flex items-center justify-center gap-2 text-[12px] text-zinc-500">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading inbox…
+              <div className="px-4 py-10 flex flex-col items-center justify-center gap-2.5 text-[12px] text-zinc-500">
+                <QuestoLoader size="lg" />
+                <span>Loading inbox…</span>
               </div>
             ) : inboxError ? (
               <p className="px-4 py-6 text-[12px] text-rose-700 dark:text-rose-300">{inboxError}</p>
@@ -862,8 +864,8 @@ export const HrMailPage: React.FC = () => {
                 {/* Email Body */}
                 <div className="flex-1 overflow-y-auto px-6 py-5 bg-white dark:bg-zinc-900">
                   {isLoading ? (
-                    <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500">
-                      <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
+                    <div className="py-16 flex flex-col items-center justify-center gap-3 text-xs text-zinc-500">
+                      <QuestoLoader size="lg" />
                       <span>Loading email content…</span>
                     </div>
                   ) : cached?.error ? (

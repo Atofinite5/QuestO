@@ -81,27 +81,39 @@
   }
 }
 
-/* ─── Unblocked Grid Loading Animation (2.8s loop) ─── */
+/* ─── QuestO Repetitive Grid Loading Animation (1.7s seamless loop) ─── */
 @keyframes qPop {
-  0%, 15% { transform: translate(-11px, -11px) rotate(-10deg); }
-  45%, 100% { transform: translate(0, 0) rotate(0); }
+  0%, 12%, 88%, 100% {
+    transform: translate(-11px, -11px) rotate(-10deg) scale(1);
+  }
+  42%, 58% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1.02);
+  }
 }
 
-@keyframes qGhost {
-  0%, 20% { opacity: 0; }
-  45%, 85% { opacity: 1; }
-  100% { opacity: 0; }
+@keyframes qGhostFadeA {
+  0%, 10%, 90%, 100% { opacity: 0.08; }
+  36%, 64% { opacity: 0.36; }
+}
+
+@keyframes qGhostFadeB {
+  0%, 14%, 86%, 100% { opacity: 0; }
+  38%, 62% { opacity: 0.22; }
 }
 
 .qPop {
-  animation: qPop 2.8s cubic-bezier(0.2, 0.9, 0.3, 1.2) infinite;
+  animation: qPop 1.7s cubic-bezier(0.32, 0.72, 0, 1) infinite;
   transform-box: fill-box;
   transform-origin: center;
+  will-change: transform;
 }
 
-.qGhostA,
+.qGhostA {
+  animation: qGhostFadeA 1.7s ease-in-out infinite;
+}
+
 .qGhostB {
-  animation: qGhost 2.8s ease-out infinite;
+  animation: qGhostFadeB 1.7s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

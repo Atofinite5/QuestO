@@ -22,6 +22,7 @@ import { useNotifications } from '../contexts/NotificationContext';
 import { ApiService, AgentResponse, AgentProposedAction } from '../services/api';
 import { PERMISSIONS } from '../lib/permissions';
 import { QuestoLogo } from '../components/ui/Logo';
+import { QuestoLoader } from '../components/ui/Loading';
 import type { FunctionalRole } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 
@@ -1004,7 +1005,7 @@ export const DashboardLayout: React.FC = () => {
 
                 {agentLoading && !agentResult ? (
                   <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
-                    <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
+                    <QuestoLoader size="lg" />
                     <p className="text-xs font-medium text-zinc-500">Aggregating live tasks, standups, PTO & talent telemetry...</p>
                   </div>
                 ) : agentResult ? (
