@@ -44,7 +44,8 @@ const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'About questo', target: 'stats' },
       { label: 'Careers', href: 'mailto:tech@questo.sbs', badge: "We're hiring" },
       { label: 'Contact support', href: 'mailto:tech@questo.sbs' },
-      { label: 'Book a demo', href: '/login?mode=signup' },
+      { label: 'Privacy Policy', href: '/privacy' },
+      { label: 'Terms of Service', href: '/terms' },
     ],
   },
 ];
