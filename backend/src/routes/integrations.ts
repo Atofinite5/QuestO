@@ -35,7 +35,15 @@ import {
 } from '../store/memoryStore.js';
 import { ActivityLedger, resolveSlackOrg } from '../services/activityLedger.js';
 import { isInternalIntegration, n8nOrgContext, SlackService } from '../services/slackService.js';
-import { DataService } from '../services/dataService.js';
+import { DataService, registerWorkspaceMutationHook, resolveRequestOrgId } from '../services/dataService.js';
+import {
+  connectAndProvisionWorkspaceSheet,
+  disconnectWorkspaceSheet,
+  getWorkspaceSheetsConnection,
+  registerSheetsPersistHook,
+  scheduleWorkspaceSheetSync,
+  syncWorkspaceGoogleSheet,
+} from '../services/googleSheetsService.js';
 
 export const integrationsRouter = Router();
 
@@ -101,6 +109,7 @@ interface PersistedIntegrationsState {
   integrationSecrets?: typeof store.integrationSecrets;
   developerGithubAuth?: typeof store.developerGithubAuth;
   workspaceSlackAuth?: typeof store.workspaceSlackAuth;
+  workspaceSheetsAuth?: typeof store.workspaceSheetsAuth;
   manuallyDisconnected?: Partial<Record<string, boolean>>;
   connectors?: Array<{
     id: IntegrationProviderId;
@@ -122,6 +131,7 @@ function loadPersistedIntegrations(): void {
     if (raw.integrationSecrets) Object.assign(store.integrationSecrets, raw.integrationSecrets);
     if (raw.developerGithubAuth) Object.assign(store.developerGithubAuth, raw.developerGithubAuth);
     if (raw.workspaceSlackAuth) Object.assign(store.workspaceSlackAuth, raw.workspaceSlackAuth);
+    if (raw.workspaceSheetsAuth) Object.assign(store.workspaceSheetsAuth, raw.workspaceSheetsAuth);
     if (raw.manuallyDisconnected) Object.assign(manuallyDisconnected, raw.manuallyDisconnected);
     if (Array.isArray(raw.connectors)) {
       for (const saved of raw.connectors) {
@@ -148,6 +158,7 @@ function savePersistedIntegrations(): void {
     integrationSecrets: store.integrationSecrets,
     developerGithubAuth: store.developerGithubAuth,
     workspaceSlackAuth: store.workspaceSlackAuth,
+    workspaceSheetsAuth: store.workspaceSheetsAuth,
     manuallyDisconnected,
     connectors: store.integrations.map((c) => ({
       id: c.id,
@@ -167,6 +178,10 @@ function savePersistedIntegrations(): void {
 }
 
 loadPersistedIntegrations();
+registerSheetsPersistHook(() => savePersistedIntegrations());
+registerWorkspaceMutationHook((orgId, label) => {
+  scheduleWorkspaceSheetSync(orgId, `auto:${label}`);
+});
 
 function nowTimestamp(): string {
   return new Date().toISOString().replace('T', ' ').substring(0, 19);
@@ -221,20 +236,22 @@ function isOAuthConfigured(id: IntegrationProviderId): boolean {
   return Boolean(clientId && clientSecret);
 }
 
-function getEnrichedConnectors() {
+function getEnrichedConnectors(orgId?: string) {
   const smtpCfg = getSmtpConfig();
   const smtpReady = isSmtpConfigured();
+  const orgSheets = getWorkspaceSheetsConnection(orgId);
   return store.integrations.filter((c) => !isInternalIntegration(c.id)).map((c) => {
-    const token = getEffectiveToken(c.id);
+    const token = c.id === 'sheets' && orgSheets ? orgSheets.accessToken : getEffectiveToken(c.id);
     const hasToken = Boolean(
       token ||
         (c.id === 'mail' && isMailConfigured()) ||
-        (c.id === 'sheets' && c.target)
+        (c.id === 'sheets' && (orgSheets?.spreadsheetUrl || c.target))
     );
     const isDisconnected = Boolean(manuallyDisconnected[c.id]);
     const enabled =
       !isDisconnected &&
       (c.enabled ||
+        (c.id === 'sheets' && Boolean(orgSheets?.spreadsheetId)) ||
         (c.id === 'github' && Boolean(env.githubToken)) ||
         (c.id === 'slack' && Boolean(env.slackBotToken)) ||
         (c.id === 'mail' && isMailConfigured()));
@@ -242,6 +259,7 @@ function getEnrichedConnectors() {
       ...c,
       enabled,
       connectedAccount:
+        (c.id === 'sheets' && orgSheets?.account) ||
         store.integrationSecrets[c.id]?.account ||
         c.connectedAccount ||
         (c.id === 'mail' && smtpReady
@@ -250,7 +268,9 @@ function getEnrichedConnectors() {
           ? env.hostingerMailFrom
           : undefined),
       target:
-        c.id === 'mail' && smtpReady && !c.target
+        c.id === 'sheets' && orgSheets?.spreadsheetUrl
+          ? orgSheets.spreadsheetUrl
+          : c.id === 'mail' && smtpReady && !c.target
           ? `${smtpCfg.host}:${smtpCfg.port}`
           : c.id === 'mail' && isHostingerMailConfigured() && !c.target
           ? env.hostingerMailFrom
@@ -261,7 +281,13 @@ function getEnrichedConnectors() {
       hasToken,
       publicUrl: env.publicUrl,
       frontendUrl: primaryFrontendOrigin(),
-      eventsIngested: c.id === 'github' ? Math.max(c.eventsIngested, store.pullRequests.length) : c.eventsIngested,
+      lastSyncAt: (c.id === 'sheets' && orgSheets?.lastSyncAt) || c.lastSyncAt,
+      eventsIngested:
+        c.id === 'github'
+          ? Math.max(c.eventsIngested, store.pullRequests.length)
+          : c.id === 'sheets' && orgSheets
+          ? orgSheets.rowsSynced
+          : c.eventsIngested,
     };
   });
 }
@@ -273,8 +299,8 @@ integrationsRouter.param('id', (req: Request, res: Response, next, id: string) =
 });
 
 /* ─── List Real Connectors & Telemetry ───────────────────────── */
-integrationsRouter.get('/', (_req: Request, res: Response) => {
-  const connectors = getEnrichedConnectors();
+integrationsRouter.get('/', (req: Request, res: Response) => {
+  const connectors = getEnrichedConnectors(resolveRequestOrgId(req));
   const signals = store.integrationSignals.filter((sig) => !isInternalIntegration(sig.provider)).slice(0, 25);
   res.json({
     status: 'success',
@@ -572,18 +598,23 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
       return res.redirect(`${frontendOrigin}${returnPath}?oauth_setup=google`);
     }
     const inviteCode = String(req.query.invite || req.query.inviteCode || '').trim().toUpperCase();
+    const companyId = String(req.query.companyId || resolveRequestOrgId(req) || 'default').trim().toLowerCase() || 'default';
+    const email = String(req.query.email || '').trim().toLowerCase();
     const redirectUri = `${env.publicUrl}/api/integrations/google/oauth/callback`;
     const scopes =
       mode === 'auth_login'
         ? 'openid email profile'
+        : id === 'sheets'
+        ? ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/drive.file'].join(' ')
+        : id === 'calendar'
+        ? ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/calendar.events'].join(' ')
         : [
             'openid',
             'email',
             'profile',
             'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/calendar.events',
-            'https://www.googleapis.com/auth/drive.metadata.readonly',
-            'https://www.googleapis.com/auth/spreadsheets.readonly',
+            'https://www.googleapis.com/auth/drive.file',
           ].join(' ');
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', creds.clientId);
@@ -598,6 +629,8 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
         {
           provider: id === 'google' ? 'mail' : id,
           mode,
+          email: email || undefined,
+          companyId,
           returnTo: returnPath,
           inviteCode: inviteCode || undefined,
         },
@@ -1049,7 +1082,12 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         body: form.toString(),
         signal: AbortSignal.timeout(10_000),
       });
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; error_description?: string };
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        error_description?: string;
+      };
       if (!tokenJson.access_token) throw new Error(tokenJson.error_description || 'Google OAuth failed');
 
       const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -1078,9 +1116,64 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
 
       const account = userJson.email;
       const gHeaders = { Authorization: `Bearer ${tokenJson.access_token}` };
+      const primary = (isGoogleProvider(decodedState.provider || '') ? decodedState.provider : 'mail') as IntegrationProviderId;
+      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
 
-      // Auto-pull Gmail, Calendar, and Google Sheets right on 1-click OAuth callback
-      const [gmailRes, calRes, driveRes] = await Promise.all([
+      // Dedicated 1-click Google Sheets auto-provisioning & live 7-tab sync
+      if (primary === 'sheets') {
+        delete manuallyDisconnected.sheets;
+        const provisioned = await connectAndProvisionWorkspaceSheet({
+          orgId: decodedState.companyId,
+          account,
+          accessToken: tokenJson.access_token,
+          refreshToken: tokenJson.refresh_token,
+          expiresIn: tokenJson.expires_in,
+        });
+        store.integrationSecrets.sheets = { accessToken: tokenJson.access_token, account };
+        savePersistedIntegrations();
+
+        pushSignal({
+          provider: 'sheets',
+          kind: 'acp_pull',
+          title: provisioned.createdNew ? `Google Sheet Auto-Created & Synced` : `Google Sheet Reconnected & Synced`,
+          summary: `${provisioned.record.spreadsheetTitle} (${account}) — synced ${provisioned.rowsSynced} live workspace record(s) across 7 tabs.`,
+          author: account,
+          severity: 'info',
+        });
+        return res.redirect(`${frontendOrigin}${returnPath}?connected=sheets`);
+      }
+
+      if (primary === 'calendar') {
+        delete manuallyDisconnected.calendar;
+        const calRes = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&timeMin=${encodeURIComponent(new Date().toISOString())}`,
+          { headers: gHeaders, signal: AbortSignal.timeout(8000) }
+        ).catch(() => null);
+        const calJson = calRes?.ok ? ((await calRes.json().catch(() => ({}))) as { items?: unknown[] }) : {};
+        const calCount = Array.isArray(calJson.items) ? calJson.items.length : 0;
+        const calConnector = store.integrations.find((item) => item.id === 'calendar');
+        store.integrationSecrets.calendar = { accessToken: tokenJson.access_token, account };
+        if (calConnector) {
+          calConnector.enabled = true;
+          calConnector.connectedAccount = account;
+          calConnector.target = calConnector.target || 'primary';
+          calConnector.eventsIngested += calCount;
+          calConnector.lastSyncAt = nowTimestamp();
+        }
+        savePersistedIntegrations();
+        pushSignal({
+          provider: 'calendar',
+          kind: 'acp_pull',
+          title: `Google Calendar Connected`,
+          summary: `Verified ${account}; pulled ${calCount} upcoming calendar event(s).`,
+          author: account,
+          severity: 'info',
+        });
+        return res.redirect(`${frontendOrigin}${returnPath}?connected=calendar`);
+      }
+
+      // Full Google Workspace connect (Gmail + Calendar + auto-provisioned Google Sheet)
+      const [gmailRes, calRes, provisionedSheet] = await Promise.all([
         fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10', {
           headers: gHeaders,
           signal: AbortSignal.timeout(8000),
@@ -1089,23 +1182,23 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
           `https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&timeMin=${encodeURIComponent(new Date().toISOString())}`,
           { headers: gHeaders, signal: AbortSignal.timeout(8000) }
         ).catch(() => null),
-        fetch(
-          "https://www.googleapis.com/drive/v3/files?q=mimeType%3D'application%2Fvnd.google-apps.spreadsheet'&pageSize=10&fields=files(id,name,webViewLink)",
-          { headers: gHeaders, signal: AbortSignal.timeout(8000) }
-        ).catch(() => null),
+        connectAndProvisionWorkspaceSheet({
+          orgId: decodedState.companyId,
+          account,
+          accessToken: tokenJson.access_token,
+          refreshToken: tokenJson.refresh_token,
+          expiresIn: tokenJson.expires_in,
+        }).catch(() => null),
       ]);
 
       const gmailJson = gmailRes?.ok ? ((await gmailRes.json().catch(() => ({}))) as { messages?: unknown[] }) : {};
       const calJson = calRes?.ok ? ((await calRes.json().catch(() => ({}))) as { items?: unknown[] }) : {};
-      const driveJson = driveRes?.ok
-        ? ((await driveRes.json().catch(() => ({}))) as { files?: Array<{ id?: string; name?: string; webViewLink?: string }> })
-        : {};
 
       const mailCount = Array.isArray(gmailJson.messages) ? gmailJson.messages.length : 0;
       const calCount = Array.isArray(calJson.items) ? calJson.items.length : 0;
-      const sheetFiles = Array.isArray(driveJson.files) ? driveJson.files : [];
 
       for (const gId of ['mail', 'calendar', 'sheets'] as const) {
+        delete manuallyDisconnected[gId];
         const c = store.integrations.find((item) => item.id === gId);
         if (c) {
           store.integrationSecrets[gId] = { accessToken: tokenJson.access_token, account };
@@ -1117,25 +1210,23 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
           } else if (gId === 'calendar') {
             c.target = c.target || 'primary';
             c.eventsIngested += calCount;
-          } else if (gId === 'sheets') {
-            c.target = sheetFiles[0]?.name || sheetFiles[0]?.webViewLink || c.target;
-            c.eventsIngested += sheetFiles.length;
+          } else if (gId === 'sheets' && provisionedSheet) {
+            c.target = provisionedSheet.record.spreadsheetUrl;
+            c.eventsIngested = provisionedSheet.rowsSynced;
           }
           c.lastSyncAt = nowTimestamp();
         }
       }
       savePersistedIntegrations();
 
-      const primary = (isGoogleProvider(decodedState.provider || '') ? decodedState.provider : 'mail') as IntegrationProviderId;
       pushSignal({
         provider: primary,
         kind: 'acp_pull',
         title: `Google Workspace Connected & Auto-Pulled`,
-        summary: `Verified ${account}; pulled ${mailCount} Gmail message(s), ${calCount} calendar event(s), and ${sheetFiles.length} Google Sheet(s).`,
+        summary: `Verified ${account}; pulled ${mailCount} Gmail message(s), ${calCount} calendar event(s), and provisioned live Google Sheet.`,
         author: account,
         severity: 'info',
       });
-      const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
       return res.redirect(`${frontendOrigin}${returnPath}?connected=${primary}`);
     }
 
@@ -1168,6 +1259,10 @@ integrationsRouter.post('/:id/connect', async (req: Request, res: Response) => {
       }
     }
     if (id === 'mail') clearCachedMailbox();
+    if (id === 'sheets') {
+      disconnectWorkspaceSheet(resolveRequestOrgId(req));
+      connector.target = '';
+    }
     savePersistedIntegrations();
     return res.json({ status: 'success', connector });
   }
@@ -1395,8 +1490,9 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
     return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
   }
 
-  const token = getEffectiveToken(id);
-  if (!token && !(id === 'sheets' && connector.target.startsWith('http'))) {
+  const orgSheetsConn = id === 'sheets' ? getWorkspaceSheetsConnection(resolveRequestOrgId(req)) : undefined;
+  const token = orgSheetsConn?.accessToken || getEffectiveToken(id);
+  if (!token && !(id === 'sheets' && (orgSheetsConn || connector.target.startsWith('http')))) {
     return res.status(400).json({
       status: 'error',
       message: `${connector.name} is not connected. Authorize via OAuth or connect credentials first.`,
@@ -1648,47 +1744,53 @@ integrationsRouter.post('/:id/pull', async (req: Request, res: Response) => {
         severity: 'info',
       });
     } else if (id === 'sheets') {
-      const sheetOrToken = token || connector.target;
-      if (sheetOrToken.startsWith('http')) {
-        const gasRes = await callGasGateway('GET_INTERN_EODS', { limit: 15 }, sheetOrToken);
-        if (!gasRes || gasRes.status !== 'success') {
-          return res.status(502).json({ status: 'error', message: 'Google Sheets Apps Script sync failed.' });
-        }
-        const rows = Array.isArray(gasRes.eods) ? gasRes.eods.length : 0;
-        connector.enabled = true;
-        connector.eventsIngested += rows;
-        connector.lastSyncAt = nowTimestamp();
-        savePersistedIntegrations();
+      const reqOrgId = resolveRequestOrgId(req);
+      const orgSheets = getWorkspaceSheetsConnection(reqOrgId);
+      if (orgSheets) {
+        const synced = await syncWorkspaceGoogleSheet(reqOrgId, 'manual_pull');
         signal = pushSignal({
           provider: 'sheets',
           kind: 'acp_pull',
-          title: `Google Sheets Synced (Apps Script)`,
-          summary: `Pulled ${rows} live row(s) from Apps Script operational ledger.`,
-          author: 'Google Sheets API',
+          title: `Google Sheet Synced Live (${synced.account})`,
+          summary: `Wrote ${synced.rowsSynced} live workspace record(s) into "${synced.spreadsheetTitle}" across 7 tabs.`,
+          author: synced.account,
           severity: 'info',
         });
       } else {
-        const driveRes = await fetch(
-          `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent("mimeType='application/vnd.google-apps.spreadsheet'")}&pageSize=5&fields=files(id,name,modifiedTime)`,
-          { headers: { Authorization: `Bearer ${sheetOrToken}` } }
-        );
-        const driveJson = (await driveRes.json()) as { files?: Array<{ id: string; name: string }>; error?: { message?: string } };
-        if (!driveRes.ok) {
-          return res.status(driveRes.status).json({ status: 'error', message: driveJson.error?.message || 'Google Sheets API sync failed.' });
+        const sheetOrToken = token || connector.target;
+        if (sheetOrToken.startsWith('http') && sheetOrToken.includes('script.google.com')) {
+          const gasRes = await callGasGateway('GET_INTERN_EODS', { limit: 15 }, sheetOrToken);
+          if (!gasRes || gasRes.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: 'Google Sheets Apps Script sync failed.' });
+          }
+          const rows = Array.isArray(gasRes.eods) ? gasRes.eods.length : 0;
+          connector.enabled = true;
+          connector.eventsIngested += rows;
+          connector.lastSyncAt = nowTimestamp();
+          savePersistedIntegrations();
+          signal = pushSignal({
+            provider: 'sheets',
+            kind: 'acp_pull',
+            title: `Google Sheets Synced (Apps Script)`,
+            summary: `Pulled ${rows} live row(s) from Apps Script operational ledger.`,
+            author: 'Google Sheets API',
+            severity: 'info',
+          });
+        } else {
+          const synced = await connectAndProvisionWorkspaceSheet({
+            orgId: reqOrgId,
+            account: connector.connectedAccount || 'Google OAuth',
+            accessToken: sheetOrToken,
+          });
+          signal = pushSignal({
+            provider: 'sheets',
+            kind: 'acp_pull',
+            title: `Google Sheet Created & Synced`,
+            summary: `Provisioned "${synced.record.spreadsheetTitle}" and synced ${synced.rowsSynced} record(s).`,
+            author: synced.record.account,
+            severity: 'info',
+          });
         }
-        const files = driveJson.files || [];
-        connector.enabled = true;
-        connector.eventsIngested += files.length;
-        connector.lastSyncAt = nowTimestamp();
-        savePersistedIntegrations();
-        signal = pushSignal({
-          provider: 'sheets',
-          kind: 'acp_pull',
-          title: `Google Sheets Synced (OAuth)`,
-          summary: files.length > 0 ? `Found ${files.length} spreadsheet(s) — latest: "${files[0].name}"` : 'Connected via Google OAuth — 0 spreadsheets found.',
-          author: connector.connectedAccount || 'Google Sheets API',
-          severity: 'info',
-        });
       }
     } else {
       return res.status(404).json({ status: 'error', message: `Unknown integration "${id}"` });
@@ -1911,4 +2013,30 @@ integrationsRouter.post('/mail/webhook', (req: Request, res: Response) => {
   });
 
   return res.status(200).json({ status: 'ok', ingested: true, signal });
+});
+
+/* ─── n8n / Admin Google Sheets Live Sync Trigger ─────────────── */
+integrationsRouter.post('/sheets/webhook', async (req: Request, res: Response) => {
+  if (!(await requireIntegrationAdmin(req, res))) return;
+  const targetOrg = String(req.body?.orgId || resolveRequestOrgId(req) || '').trim().toLowerCase() || undefined;
+  try {
+    if (targetOrg && store.workspaceSheetsAuth[targetOrg]) {
+      const synced = await syncWorkspaceGoogleSheet(targetOrg, 'n8n_webhook');
+      return res.json({ status: 'success', synced: [synced] });
+    }
+    const keys = Object.keys(store.workspaceSheetsAuth);
+    if (keys.length === 0) {
+      return res.json({ status: 'success', synced: [], message: 'No Google Sheets workspaces connected yet.' });
+    }
+    const results = [];
+    for (const key of keys) {
+      results.push(await syncWorkspaceGoogleSheet(key, 'n8n_webhook'));
+    }
+    return res.json({ status: 'success', synced: results });
+  } catch (err) {
+    return res.status(502).json({
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Google Sheets webhook sync failed.',
+    });
+  }
 });

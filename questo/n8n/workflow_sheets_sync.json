@@ -1,0 +1,66 @@
+{
+  "name": "questo.n8n — Google Sheets Live Workspace Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "node-sheets-schedule",
+      "name": "Hourly Workspace Sheet Sync",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars && $vars.QUESTO_API_URL ? $vars.QUESTO_API_URL : 'https://api.questo.sbs') + '/api/integrations/sheets/webhook' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($vars && $vars.QUESTO_ADMIN_TOKEN ? $vars.QUESTO_ADMIN_TOKEN : '') }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-sheets-http",
+      "name": "Trigger QuestO Multi-Workspace Sheet Sync",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [480, 260]
+    }
+  ],
+  "connections": {
+    "Hourly Workspace Sheet Sync": {
+      "main": [
+        [
+          {
+            "node": "Trigger QuestO Multi-Workspace Sheet Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

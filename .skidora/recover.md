@@ -2,8 +2,7 @@
 - [2026-11-20] Wired ApiService data layer to TasksPage, LeavesPage, MeetingsPage, TeamPage — all CRUD now persists to localStorage; added getTasks/saveTask/updateTaskStatus/getLeaves/submitLeave/updateLeaveStatus/getMeetings/saveMeeting/getTeam to api.ts.
 - [2026-11-20] Made DashboardHome KPI metrics dynamic via ApiService (active tasks, team XP pool, standup rate, blockers).
 - [2026-11-20] Connected RoadmapsPage "Accept & Provision" to ApiService.saveTasksBatch for atomic quest generation.
-- [2026-11-20] Implemented Gamification Loop: Task completion grants XP, increments completed count, recalculates level, and updates Team Leaderboard.
-- [2026-11-20] Fixed duplicate submitApplication in api.ts; TypeScript build passes cleanly with 0 errors.
+- [2026-11-20] Implemented Gamification Loop (XP, level, Team Leaderboard) and fixed duplicate submitApplication in api.ts.
 - [2026-11-20] Implemented Role-Based Views: tailored Dashboard and Leaves workflows for Intern vs CTO/Execs.
 - [2026-11-20] Added native Google Sheets visual charts (Pie, Bar, Column) and menu trigger in GAS AnalyticsService and Code.js.
 - [2026-11-24] Resolved theme synchronization: added global ThemeProvider with localStorage persistence and zero-FOUC head script.
@@ -37,3 +36,4 @@
 - Renamed visible 'HR Mail' label to 'Mail'. 2026-12-06: Dictation = Swades Layer-2 port (services/dictationPipeline.ts: 16k WAV worklet, silence-seg 15-20s/1.5s overlap, no Whisper prompt — it drops speech; roster name fix); RAG mail POST /api/hr-mail/compose (workspaceRag.ts BM25 + mailGrounding.ts fact check strips unsupported). 33 unit + 13 e2e pass. n8n = internal only: URL from N8N_WEBHOOK_URL env, hidden from all APIs/UI, /api/integrations/n8n/* → 404 (10 e2e).
 - [2026-12-06] Locked down integration mutation routes (`POST /api/integrations/:id/connect`, `/:id/oauth/config`, `/:id/pull`, `/slack/channel`) to Hierarchy admins with `manage_settings`/`manage_users` (`401`/`403`/`200` verified) + sent Bearer headers in `frontend/src/services/api.ts`; pushed `feat/pulse-mail-integrations-auth` -> `develop` -> `main` (Vercel auto-deploy). Oracle VM `130.210.99.164` deployed & verified live.
 - [2026-12-06] Added Received Mail inbox (`GET /api/hr-mail/inbox`, `GET /api/hr-mail/inbox/:uid` via Hostinger Mail Contents API) + Received/Sent tabs with counts, lazy body viewer, refresh, and Reply in `HrMailPage.tsx`; `401`/`200` verified.
+- [2026-12-06] Built 1-click Google Sheets auto-create & live 7-tab sync (`googleSheetsService.ts`, non-sensitive `drive.file` scope, `DataService` live mutation hook, `POST /api/integrations/sheets/webhook`, `Open Live Sheet` UI link) + deployed & activated rotated n8n Master Orchestrator (`WtdCAE1S4Uj6rw2j`) & Hourly Sheets Sync (`0xK1e3xTjSMtvibe`) on `quest01.app.n8n.cloud`.

@@ -133,15 +133,15 @@ const PROVIDER_META: Record<
   },
   sheets: {
     icon: <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
-    subtitle: 'Live two-way sync with your Google Apps Script spreadsheet.',
+    subtitle: 'Auto-creates a 7-tab Google Sheet in your Drive & syncs workspace ops live.',
     cta: 'Connect Sheets',
-    tokenLabel: 'Apps Script Web App URL',
+    tokenLabel: 'Google OAuth Token or Apps Script URL (optional)',
     tokenPlaceholder: 'https://script.google.com/macros/s/.../exec',
-    targetLabel: 'Sheet Label',
-    targetPlaceholder: 'Questo Ops Sheet',
+    targetLabel: 'Spreadsheet Link',
+    targetPlaceholder: 'Auto-created on Google Sign-In',
     oauthLabel: 'Continue with Google Sheets',
     oauthEnvHint: 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET',
-    tokenHelp: 'Deploy questo/gas/Code.js as a Web App and paste the /exec URL to verify live reads.',
+    tokenHelp: 'Click "Continue with Google Sheets" above to automatically create and sync a live 7-tab Google Sheet in your Google Drive.',
   },
 };
 
@@ -523,9 +523,24 @@ export const AppSettingsPage: React.FC = () => {
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
                         <span className="text-[11px] text-zinc-400 truncate">
-                          {c.enabled
-                            ? `${c.target ? `${c.target} · ` : ''}${c.eventsIngested} live records`
-                            : 'Requires real OAuth or API token'}
+                          {c.enabled ? (
+                            c.id === 'sheets' && c.target?.startsWith('https://docs.google.com/spreadsheets/') ? (
+                              <a
+                                href={c.target}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                              >
+                                <span>Open Live Sheet</span>
+                                <ExternalLink className="w-3 h-3" />
+                                <span className="font-normal text-zinc-400 ml-1">· {c.eventsIngested} live records</span>
+                              </a>
+                            ) : (
+                              `${c.target ? `${c.target} · ` : ''}${c.eventsIngested} live records`
+                            )
+                          ) : (
+                            'Requires real OAuth or API token'
+                          )}
                         </span>
 
                         <div className="flex items-center gap-1.5 shrink-0">
