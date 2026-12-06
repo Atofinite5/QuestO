@@ -322,13 +322,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox }) => {
                   className="w-9 h-9 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shadow-[0_6px_18px_rgba(37,99,235,0.4)] transition-all disabled:cursor-wait"
                 >
                   {isThinking ? (
-                    <motion.div
-                      animate={{ rotate: 360 }}
-                      transition={{ duration: 1.1, repeat: Infinity, ease: 'linear' }}
-                      className="flex items-center justify-center"
-                    >
-                      <UnblockedGridMark size={18} variant="dark" showGhosts={false} />
-                    </motion.div>
+                    <UnblockedGridMark size={18} variant="inverted" animated />
                   ) : (
                     <ArrowUp className="w-4 h-4" />
                   )}

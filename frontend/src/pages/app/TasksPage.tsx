@@ -15,7 +15,7 @@ import { VerificationAuditCard, VerificationPill } from '../../components/WorkVe
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { PERMISSIONS } from '../../lib/permissions';
-import { TasksSkeleton, AppleSpinner } from '../../components/ui/Loading';
+import { TasksSkeleton, AppleSpinner, QuestoLoader } from '../../components/ui/Loading';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
@@ -727,7 +727,7 @@ export const TasksPage: React.FC = () => {
                 }`}
               >
                 {isApplyingDrafts ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <QuestoLoader size="xs" tone="white" />
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}

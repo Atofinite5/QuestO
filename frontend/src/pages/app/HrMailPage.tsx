@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, ExternalLink, Inbox, Loader2, Paperclip, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Undo2, X,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, ExternalLink, Inbox, Paperclip, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Undo2, X,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { QuestoLoader } from '../../components/ui/Loading';
@@ -543,7 +543,7 @@ export const HrMailPage: React.FC = () => {
               disabled={sending || polishing || composing}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 text-[13px] font-semibold disabled:opacity-50"
             >
-              {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Send
+              {sending ? <QuestoLoader size="xs" tone="white" /> : <Send className="w-4 h-4" />} Send
             </button>
             <button
               type="button"
@@ -551,7 +551,7 @@ export const HrMailPage: React.FC = () => {
               disabled={polishing || sending || composing}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-[13px] font-medium hover:bg-indigo-50 dark:hover:bg-indigo-500/10 disabled:opacity-50"
             >
-              {polishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} Make professional
+              {polishing ? <QuestoLoader size="xs" /> : <Sparkles className="w-4 h-4" />} Make professional
             </button>
             <button
               type="button"
@@ -560,7 +560,7 @@ export const HrMailPage: React.FC = () => {
               title="Writes the email from your words plus this workspace's records, and removes anything those records don't support"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-[13px] font-medium hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
             >
-              {composing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />} Draft from QuestO data
+              {composing ? <QuestoLoader size="xs" /> : <Database className="w-4 h-4" />} Draft from QuestO data
             </button>
             <VoiceMicButton size="sm" label="Dictate" onTranscript={(t) => { setBody((b) => (b ? `${b.trimEnd()} ${t}` : t)); setNotes(null); setGrounded(null); }} />
             <button type="button" onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-zinc-600 dark:text-zinc-300 text-[13px] hover:bg-zinc-100 dark:hover:bg-zinc-800">

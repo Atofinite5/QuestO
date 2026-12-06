@@ -2,10 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users, Flame, Crown, Search, X, ShieldCheck,
-  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, Loader2, AlertCircle, Trash2,
+  Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, AlertCircle, Trash2,
   SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle,
   KeyRound, Copy, Link2
 } from 'lucide-react';
+import { QuestoLoader } from '../../components/ui/Loading';
 import { FunctionalRole, PermissionKey, TaskItem, TeamMember, UserRole } from '../../types';
 import { ApiService, InternEodItem, WorkspaceUserItem } from '../../services/api';
 import {
@@ -1568,7 +1569,7 @@ export const TeamPage: React.FC = () => {
                           onClick={() => void applyRoleAndAccessChanges()}
                           className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
-                          {savingAccess && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {savingAccess && <QuestoLoader size="xs" tone="white" />}
                           <span>Save Access Changes</span>
                         </button>
                       )}
@@ -1682,7 +1683,7 @@ export const TeamPage: React.FC = () => {
                       onClick={() => void applyRoleAndAccessChanges()}
                       className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >
-                      {savingAccess && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {savingAccess && <QuestoLoader size="xs" tone="white" />}
                       <span>Confirm &amp; Change Role</span>
                     </button>
                   </div>
@@ -1814,7 +1815,7 @@ export const TeamPage: React.FC = () => {
                   disabled={inviting}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  {inviting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {inviting && <QuestoLoader size="xs" tone="white" />}
                   <span>{inviting ? 'Adding...' : sendEmailInvite ? 'Add & Send Invite' : 'Add Member'}</span>
                 </button>
               </div>

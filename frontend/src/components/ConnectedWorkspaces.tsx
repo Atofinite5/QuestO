@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Link2, Loader2, Network, Unlink, X } from 'lucide-react';
+import { Check, Copy, Link2, Network, Unlink, X } from 'lucide-react';
 import { ApiService } from '../services/api';
+import { QuestoLoader } from './ui/Loading';
 import type { WorkspaceConnectionItem } from '../types/company';
 
 /**
@@ -107,7 +108,7 @@ export const ConnectedWorkspacesCard: React.FC<{
             disabled={busy === 'send' || !target.trim()}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 text-[12px] font-semibold disabled:opacity-50"
           >
-            {busy === 'send' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />} Send request
+            {busy === 'send' ? <QuestoLoader size="xs" tone="white" /> : <Link2 className="w-3.5 h-3.5" />} Send request
           </button>
         </form>
       )}

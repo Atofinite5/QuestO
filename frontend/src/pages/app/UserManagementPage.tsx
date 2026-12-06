@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import {
   ShieldCheck, UserPlus, Search, X, Check, Copy, KeyRound, Mail,
   RefreshCw, PauseCircle, PlayCircle, Trash2, SlidersHorizontal,
-  AlertCircle, CheckCircle2, Lock, Users, Activity, Loader2, Eye, EyeOff, RotateCcw, ChevronDown, Download
+  AlertCircle, CheckCircle2, Lock, Users, Activity, Eye, EyeOff, RotateCcw, ChevronDown, Download
 } from 'lucide-react';
 import {
   ApiService,
@@ -1459,7 +1459,7 @@ export const UserManagementPage: React.FC = () => {
                   disabled={inviting}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  {inviting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {inviting && <QuestoLoader size="xs" tone="white" />}
                   <span>{inviting ? 'Provisioning & Sending...' : 'Provision & Email Credentials'}</span>
                 </button>
               </div>

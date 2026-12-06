@@ -13,7 +13,7 @@ import {
   LogOut, Search, Bell, ExternalLink, Sparkles, PanelLeftClose,
   PanelLeft, Sun, Moon, Zap, Building2, Check, X, ShieldAlert,
   Server, CheckCircle2, BellRing, ChevronsUpDown,
-  Loader2, Copy, RotateCcw, Play, ArrowRight, ShieldCheck, Lock, KeyRound,
+  Copy, RotateCcw, Play, ArrowRight, ShieldCheck, Lock, KeyRound,
   TrendingUp, Mail
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -948,7 +948,7 @@ export const DashboardLayout: React.FC = () => {
                   >
                     {agentLoading ? (
                       <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <QuestoLoader size="xs" tone="white" />
                         <span>Analyzing</span>
                       </>
                     ) : (
@@ -1147,7 +1147,7 @@ export const DashboardLayout: React.FC = () => {
                                 >
                                   {isRunning ? (
                                     <>
-                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      <QuestoLoader size="xs" tone="white" />
                                       <span>Applying...</span>
                                     </>
                                   ) : isDone ? (

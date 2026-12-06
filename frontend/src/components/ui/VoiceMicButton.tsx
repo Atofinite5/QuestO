@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Mic, Square } from 'lucide-react';
+import { Mic, Square } from 'lucide-react';
 import { ApiService } from '../../services/api';
+import { QuestoLoader } from './Loading';
 import { canRecordWav, startWavRecorder, WavRecorder } from '../../lib/wavRecorder';
 
 interface VoiceMicButtonProps {
@@ -228,7 +229,7 @@ export const VoiceMicButton: React.FC<VoiceMicButtonProps> = ({
       } ${className}`}
     >
       {isTranscribing ? (
-        <Loader2 className={`${iconCls} animate-spin`} />
+        <QuestoLoader size="xs" />
       ) : isRecording ? (
         <Square className={`${iconCls} animate-pulse`} />
       ) : (

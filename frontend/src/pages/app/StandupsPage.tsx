@@ -11,7 +11,7 @@ import {
   FileText, Sparkles, Copy, Check,
   AlertTriangle, ShieldCheck, Zap, RefreshCw,
   TrendingUp, BellRing, Mic, Square, Upload, X,
-  Activity, RotateCcw, GitPullRequest, Loader2, ExternalLink, Plus
+  Activity, RotateCcw, GitPullRequest, ExternalLink, Plus
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
@@ -19,7 +19,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, GitHubDeveloperStatus, GitHubPrItem, InternEodItem, WorkVerificationReport } from '../../services/api';
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { TaskItem, TeamMember } from '../../types';
-import { StandupsSkeleton } from '../../components/ui/Loading';
+import { StandupsSkeleton, QuestoLoader } from '../../components/ui/Loading';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
 const AVATAR_TONES = [
@@ -1206,7 +1206,7 @@ export const StandupsPage: React.FC = () => {
                       className="px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
                     >
                       {isSynthesizing ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <QuestoLoader size="xs" tone="white" />
                       ) : (
                         <Sparkles className="w-3 h-3" />
                       )}

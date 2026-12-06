@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Video, Calendar, Users, Copy, Check, Sparkles, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Loader2, Search, Globe, Plus, Pencil, X
+  Video, Calendar, Users, Copy, Check, Sparkles, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Search, Globe, Plus, Pencil, X
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
 import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Badge } from '../../components/ui/Badge';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
+import { QuestoLoader } from '../../components/ui/Loading';
 
 function buildGoogleCalendarUrl(m: MeetingItem): string {
   const safeCalUrl = sanitizeHttpUrl(m.calendarEventUrl);
@@ -916,7 +917,7 @@ export const MeetingsPage: React.FC = () => {
                         className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
                       />
                       {isSearchingMembers && (
-                        <Loader2 className="w-3.5 h-3.5 text-indigo-500 animate-spin pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        <QuestoLoader size="xs" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                       )}
                     </div>
 

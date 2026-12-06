@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   Database, RefreshCw, CheckCircle2, AlertCircle, LogOut, Shield,
   Sparkles, GitPullRequest, MessageSquare, Mail, Calendar, FileSpreadsheet,
-  Workflow, Copy, Check, SlidersHorizontal, Loader2, ExternalLink, X, KeyRound,
+  Workflow, Copy, Check, SlidersHorizontal, ExternalLink, X, KeyRound,
   Kanban, Layers, FileText, Palette
 } from 'lucide-react';
+import { QuestoLoader } from '../../components/ui/Loading';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   ApiService,
@@ -589,7 +590,7 @@ export const AppSettingsPage: React.FC = () => {
                               onClick={() => handleSyncNow(c)}
                               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                             >
-                              {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                              {isBusy ? <QuestoLoader size="xs" /> : <RefreshCw className="w-3 h-3" />}
                               <span>{isBusy ? 'Syncing...' : 'Sync Now'}</span>
                             </button>
                           ) : (
@@ -1182,7 +1183,7 @@ export const AppSettingsPage: React.FC = () => {
                       disabled={connectBusy}
                       className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >
-                      {connectBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {connectBusy && <QuestoLoader size="xs" tone="white" />}
                       <span>{connectBusy ? 'Verifying...' : 'Verify & Save'}</span>
                     </button>
                   </div>

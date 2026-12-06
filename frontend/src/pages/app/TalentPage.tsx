@@ -10,10 +10,11 @@ import {
   Clock, CheckCircle2, XCircle, ChevronRight,
   Users, Target, ArrowUpRight, LayoutGrid, List, ExternalLink,
   Filter, Star, AlertCircle, AlertTriangle, Sparkles,
-  Upload, FileText, X, ChevronDown, Loader2, MapPin,
+  Upload, FileText, X, ChevronDown, MapPin,
   Copy, Check, RotateCcw, ShieldCheck, ArrowUpDown, Calendar, ArrowRight,
   Pencil, GripVertical, GitPullRequest, Play, Globe, Plus
 } from 'lucide-react';
+import { QuestoLoader } from '../../components/ui/Loading';
 import { ApiService, ApplicantItem, ApplicantStage, CandidateLink, CandidateScreeningResult, ParsedResumeResult, TrialScorecardResponse } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -1595,7 +1596,7 @@ export const TalentPage: React.FC = () => {
                           disabled={trialLoading}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
                         >
-                          {trialLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                          {trialLoading ? <QuestoLoader size="xs" tone="white" /> : <Play className="w-3.5 h-3.5" />}
                           <span>{trialScorecard?.trialActive ? 'Refresh Trial' : 'Launch 3-Day Trial'}</span>
                         </button>
                       </div>
@@ -1809,7 +1810,7 @@ export const TalentPage: React.FC = () => {
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 "
                       >
                         {screeningLoading ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <QuestoLoader size="xs" tone="white" />
                         ) : (
                           <Sparkles className="w-3.5 h-3.5" />
                         )}
@@ -2183,7 +2184,7 @@ export const TalentPage: React.FC = () => {
                         disabled={parsingResume || rawResumeText.trim().length < 20}
                         className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
-                        {parsingResume ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                        {parsingResume ? <QuestoLoader size="xs" tone="white" /> : <Sparkles className="w-3 h-3" />}
                         <span>{parsingResume ? 'Extracting Fields...' : 'Extract & Auto-Fill'}</span>
                       </button>
                     </div>
@@ -2208,7 +2209,7 @@ export const TalentPage: React.FC = () => {
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400 ">
                         {parsingResume ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <QuestoLoader size="xs" />
                         ) : parsedMeta ? (
                           <FileText className="w-4 h-4 text-emerald-500" />
                         ) : (

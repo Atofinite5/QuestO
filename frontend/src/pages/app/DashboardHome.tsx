@@ -8,13 +8,13 @@ import {
   AlertTriangle, Users, CheckSquare, Flame, ArrowUpRight,
   ChevronRight, Shield, Clock, BarChart3, Circle, Activity,
   Target, FileText, AlertOctagon, CalendarCheck, Layers,
-  RefreshCw, Sparkles, Loader2, Video, UserCheck, Calendar
+  RefreshCw, Sparkles, Video, UserCheck, Calendar
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, InternEodItem, ApplicantItem } from '../../services/api';
 import { TaskItem, TeamMember, LeaveRequest, MeetingItem } from '../../types';
-import { DashboardSkeleton } from '../../components/ui/Loading';
+import { DashboardSkeleton, QuestoLoader } from '../../components/ui/Loading';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 import { PERMISSIONS } from '../../lib/permissions';
 
@@ -940,7 +940,7 @@ export const DashboardHome: React.FC = () => {
                 disabled={draftingAi}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
               >
-                {draftingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                {draftingAi ? <QuestoLoader size="xs" /> : <Sparkles className="w-3 h-3" />}
                 <span>{draftingAi ? 'Drafting...' : 'Draft with Sentinel'}</span>
               </button>
             </div>
