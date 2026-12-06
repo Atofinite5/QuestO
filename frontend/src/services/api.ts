@@ -1925,6 +1925,126 @@ export class ApiService {
     return res.ok && Array.isArray(res.data?.members) ? res.data.members : [];
   }
 
+  public static async getOrganizationOverview(orgId: string): Promise<{
+    ok: boolean;
+    message?: string;
+    organization?: TenantOrgItem;
+    workspaceDetails?: {
+      workspaceId: string;
+      name: string;
+      slug: string;
+      domain: string;
+      inviteCode: string;
+      ownerEmail: string;
+      ownerName: string;
+      ownerRole: string;
+      createdAt: string;
+      membersCount: number;
+      pendingInvites: Array<{ inviteId: string; email: string; name: string; role: string; createdAt: string; status: string }>;
+      teams: Array<{ teamId: string; name: string; department: string; memberEmails: string[]; kind: string }>;
+      connections: Array<{ workspaceId: string; name: string; status: string; memberCount: number }>;
+    } | null;
+    stats?: {
+      totalMembers: number;
+      activeMembers: number;
+      invitedMembers: number;
+      suspendedMembers: number;
+      hierarchyCount: number;
+      contributorCount: number;
+      totalXp: number;
+      avgReliability: number;
+      tasksTotal: number;
+      tasksDone: number;
+      tasksInProgress: number;
+      tasksInReview: number;
+      tasksReady: number;
+      tasksBacklog: number;
+      tasksBlocked: number;
+      completionRate: number;
+      eodsTotal: number;
+      eodsWithBlockers: number;
+      eodsUnresolvedBlockers: number;
+      applicantsTotal: number;
+      applicantsPending: number;
+      applicantsOfferedOrSelected: number;
+      leavesTotal: number;
+      leavesPending: number;
+      leavesApproved: number;
+      meetingsTotal: number;
+      meetingsScheduled: number;
+      securityEventsCount: number;
+    };
+    members?: Array<{
+      email: string;
+      name: string;
+      role: string;
+      position: string;
+      department: string;
+      status: string;
+      isCreator: boolean;
+      permissions: PermissionKey[];
+      joinedAt: string;
+      lastLoginAt: string;
+      mustChangePassword: boolean;
+      totalXp: number;
+      level: number;
+      streakDays: number;
+      deliveryReliability: number;
+      tasksTotal: number;
+      tasksDone: number;
+      tasksInProgress: number;
+      tasksBlocked: number;
+      standupsCount: number;
+      latestStandupAt: string;
+      latestMood: string;
+      hasActiveBlocker: boolean;
+      leavesCount: number;
+      pendingLeavesCount: number;
+    }>;
+    recentTasks?: TaskItem[];
+    recentStandups?: InternEodItem[];
+    recentLeaves?: Array<{
+      leaveId: string;
+      employeeEmail: string;
+      employeeName: string;
+      startDate: string;
+      endDate: string;
+      daysRequested: number;
+      leaveType: string;
+      status: string;
+      reason: string;
+      submittedAt: string;
+    }>;
+    recentApplicants?: ApplicantItem[];
+    recentMeetings?: Array<{
+      meetingId: string;
+      title: string;
+      scheduledAt: string;
+      status: string;
+      organizerName: string;
+      attendees: string[];
+      meetingUrl: string;
+    }>;
+    recentAudit?: Array<{
+      id: string;
+      createdAt: string;
+      category: string;
+      action: string;
+      severity: string;
+      actorEmail: string;
+      actorName: string;
+      actorRole: string;
+      route: string;
+      method: string;
+    }>;
+  }> {
+    const res = await this.requestJsonStrict<any>(`/api/orgs/${encodeURIComponent(orgId)}/overview`);
+    if (!res.ok || !res.data?.organization) {
+      return { ok: false, message: res.message || 'Could not load organization overview.' };
+    }
+    return { ok: true, ...res.data };
+  }
+
   public static async createOrganization(
     name: string,
     plan: TenantOrgItem['plan'],

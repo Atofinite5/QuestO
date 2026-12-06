@@ -2274,3 +2274,25 @@ export async function syncWorkspaceMembership(
 
   if (dirty) saveDb();
 }
+
+/** Read-only workspace snapshot for Super Admin organization overview inspection. */
+export function getWorkspaceAdminSnapshot(orgId: string) {
+  const clean = normalizeOrgId(orgId);
+  const ws = clean ? db.workspaces.find((w) => w.workspaceId === clean) : undefined;
+  if (!ws) return null;
+  return {
+    workspaceId: ws.workspaceId,
+    name: ws.name,
+    slug: ws.slug,
+    domain: ws.domain || '',
+    inviteCode: ws.inviteCode,
+    ownerEmail: ws.ownerEmail,
+    ownerName: ws.ownerName,
+    ownerRole: ws.ownerRole,
+    createdAt: ws.createdAt,
+    membersCount: ws.members.length,
+    pendingInvites: (ws.invites || []).filter((i) => i.status === 'Pending'),
+    teams: ws.teams || [],
+    connections: listWorkspaceConnections(ws.workspaceId),
+  };
+}

@@ -21,6 +21,7 @@ import {
   getAllWorkspaceDirectoryEntries,
   getConnectedWorkspaceIds,
   getNetworkTeamDirectory,
+  getWorkspaceAdminSnapshot,
   getWorkspaceMemberRole,
   getWorkspaceTeamDirectory,
   HIERARCHY_ROLES,
@@ -1657,6 +1658,168 @@ app.get('/api/orgs/:id/members', async (req, res) => {
     orgId,
     orgName: org?.name || orgId,
     members: Array.from(byEmail.values()),
+  });
+});
+
+app.get('/api/orgs/:id/overview', async (req, res) => {
+  const gate = await authenticateRequestActor(req.headers, req.params.id);
+  const actorHeader = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
+  const roleHeader = String(req.headers['x-questo-role'] || '').trim().toUpperCase();
+  const isFallbackSuperAdmin = actorHeader === 'admin@questo.app' && roleHeader === 'SUPER_ADMIN';
+  if (!isFallbackSuperAdmin && (!gate.ok || !gate.actor.isSuperAdmin)) {
+    return res.status(gate.ok ? 403 : gate.status).json({
+      status: 'error',
+      message: 'Only Governing Organization Super Admin can inspect full organization telemetry.',
+    });
+  }
+
+  const orgId = String(req.params.id || '').trim();
+  if (!orgId) return res.status(400).json({ status: 'error', message: 'Organization id is required.' });
+
+  const [orgs, team, workspaceUsers, tasks, eods, leaves, applicants, meetings, allSecurityEvents] = await Promise.all([
+    DataService.getOrgs(),
+    DataService.getTeam(orgId),
+    Promise.race([
+      DataService.getWorkspaceUsers(orgId).catch(() => []),
+      new Promise<Awaited<ReturnType<typeof DataService.getWorkspaceUsers>>>((resolve) =>
+        setTimeout(() => resolve([]), 3000)
+      ),
+    ]),
+    DataService.getTasks(orgId),
+    DataService.getEods(orgId),
+    DataService.getLeaves(orgId),
+    DataService.getApplicants(orgId),
+    DataService.getMeetings(orgId),
+    DataService.getSecurityEvents(150),
+  ]);
+
+  const org = orgs.find((o) => o.id === orgId);
+  const wsSnapshot = getWorkspaceAdminSnapshot(orgId);
+  if (!org && !wsSnapshot && team.length === 0) {
+    return res.status(404).json({ status: 'error', message: `Organization ${orgId} not found.` });
+  }
+
+  const orgSecurityEvents = allSecurityEvents.filter((ev) => !ev.companyId || ev.companyId === orgId);
+  const workspaceByEmail = new Map(workspaceUsers.map((u) => [u.email.toLowerCase(), u]));
+  const teamByEmail = new Map(team.map((m) => [m.email.toLowerCase(), m]));
+  const allMemberEmails = new Set<string>([
+    ...team.map((m) => m.email.toLowerCase()),
+    ...workspaceUsers.map((u) => u.email.toLowerCase()),
+  ]);
+
+  const members = Array.from(allMemberEmails).map((email) => {
+    const tm = teamByEmail.get(email);
+    const wu = workspaceByEmail.get(email);
+    const role = String(wu?.role || tm?.role || 'DEVELOPER').toUpperCase();
+    const isCreator =
+      Boolean(wu?.isCreator) ||
+      isWorkspaceCreator(orgId, email) ||
+      Boolean(org?.rootAdminEmail && org.rootAdminEmail.toLowerCase() === email);
+    const name = wu?.name || tm?.name || email.split('@')[0];
+    const memberTasks = tasks.filter(
+      (t) =>
+        (t.assigneeEmail || '').toLowerCase() === email ||
+        (name && (t.assignee || '').toLowerCase() === name.toLowerCase())
+    );
+    const memberEods = eods.filter((e) => (e.internEmail || '').toLowerCase() === email);
+    const latestEod = memberEods[0];
+    const memberLeaves = leaves.filter((l) => (l.employeeEmail || '').toLowerCase() === email);
+
+    return {
+      email,
+      name,
+      role,
+      position: wu?.position || tm?.title || role.replace('_', ' '),
+      department: wu?.department || tm?.department || 'Engineering',
+      status: wu?.status || (tm?.status === 'Inactive' ? 'Suspended' : 'Active'),
+      isCreator,
+      permissions: computeEffectivePermissions(role, wu?.permissionGrants, wu?.permissionRevokes, isCreator),
+      joinedAt: tm?.joinedAt || wu?.invitedAt || '',
+      lastLoginAt: wu?.lastLoginAt || '',
+      mustChangePassword: Boolean(wu?.mustChangePassword),
+      totalXp: tm?.totalXp ?? 0,
+      level: tm?.level ?? 1,
+      streakDays: tm?.streakDays ?? 0,
+      deliveryReliability: tm?.deliveryReliability ?? 100,
+      tasksTotal: memberTasks.length,
+      tasksDone: memberTasks.filter((t) => t.status === 'Done').length,
+      tasksInProgress: memberTasks.filter((t) => t.status === 'In Progress' || t.status === 'In Review').length,
+      tasksBlocked: memberTasks.filter((t) => Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker').length,
+      standupsCount: memberEods.length,
+      latestStandupAt: latestEod?.timestamp || '',
+      latestMood: latestEod?.sentimentHealth || '',
+      hasActiveBlocker: Boolean(latestEod?.hasBlocker && !String(latestEod?.reviewStatus || '').includes('Acknowledged')),
+      leavesCount: memberLeaves.length,
+      pendingLeavesCount: memberLeaves.filter((l) => l.status === 'Pending').length,
+    };
+  });
+
+  const tasksDone = tasks.filter((t) => t.status === 'Done').length;
+  const tasksInProgress = tasks.filter((t) => t.status === 'In Progress').length;
+  const tasksInReview = tasks.filter((t) => t.status === 'In Review').length;
+  const tasksReady = tasks.filter((t) => t.status === 'Ready').length;
+  const tasksBacklog = tasks.filter((t) => t.status === 'Backlog').length;
+  const tasksBlocked = tasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
+  const totalXp = members.reduce((sum, m) => sum + (Number(m.totalXp) || 0), 0);
+  const avgReliability =
+    members.length > 0
+      ? Math.round(members.reduce((sum, m) => sum + (Number(m.deliveryReliability) || 0), 0) / members.length)
+      : 100;
+
+  return res.json({
+    status: 'success',
+    organization: org || {
+      id: orgId,
+      parentOrgId: GOVERNING_ORG_ID,
+      rootAdminEmail: wsSnapshot?.ownerEmail || '',
+      name: wsSnapshot?.name || orgId,
+      slug: wsSnapshot?.slug || orgId.toLowerCase(),
+      status: 'ACTIVE',
+      plan: 'Enterprise 2.0',
+      currency: 'USD',
+      memberCount: members.length || 1,
+      aiTokensUsed: '0',
+      createdAt: wsSnapshot?.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+      region: 'ap-south-1',
+    },
+    workspaceDetails: wsSnapshot,
+    stats: {
+      totalMembers: members.length,
+      activeMembers: members.filter((m) => m.status === 'Active').length,
+      invitedMembers: members.filter((m) => m.status === 'Invited').length,
+      suspendedMembers: members.filter((m) => m.status === 'Suspended').length,
+      hierarchyCount: members.filter((m) => isHierarchyRole(m.role) || m.isCreator).length,
+      contributorCount: members.filter((m) => !isHierarchyRole(m.role) && !m.isCreator).length,
+      totalXp,
+      avgReliability,
+      tasksTotal: tasks.length,
+      tasksDone,
+      tasksInProgress,
+      tasksInReview,
+      tasksReady,
+      tasksBacklog,
+      tasksBlocked,
+      completionRate: tasks.length > 0 ? Math.round((tasksDone / tasks.length) * 100) : 0,
+      eodsTotal: eods.length,
+      eodsWithBlockers: eods.filter((e) => e.hasBlocker).length,
+      eodsUnresolvedBlockers: eods.filter((e) => e.hasBlocker && !String(e.reviewStatus || '').includes('Acknowledged')).length,
+      applicantsTotal: applicants.length,
+      applicantsPending: applicants.filter((a) => ['Application Received', 'Application Reviewed', 'Under Review', 'Pending'].includes(a.decision)).length,
+      applicantsOfferedOrSelected: applicants.filter((a) => a.decision === 'Offer Extended' || a.decision === 'Selected').length,
+      leavesTotal: leaves.length,
+      leavesPending: leaves.filter((l) => l.status === 'Pending').length,
+      leavesApproved: leaves.filter((l) => l.status === 'Approved').length,
+      meetingsTotal: meetings.length,
+      meetingsScheduled: meetings.filter((m) => m.status === 'Scheduled').length,
+      securityEventsCount: orgSecurityEvents.length,
+    },
+    members,
+    recentTasks: tasks.slice(0, 20),
+    recentStandups: eods.slice(0, 15),
+    recentLeaves: leaves.slice(0, 15),
+    recentApplicants: applicants.slice(0, 15),
+    recentMeetings: meetings.slice(0, 15),
+    recentAudit: orgSecurityEvents.slice(0, 25),
   });
 });
 

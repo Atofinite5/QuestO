@@ -26,6 +26,7 @@ const AnalyticsPage = lazy(() => import('./pages/app/AnalyticsPage').then((m) =>
 const AppSettingsPage = lazy(() => import('./pages/app/AppSettingsPage').then((m) => ({ default: m.AppSettingsPage })));
 const UserManagementPage = lazy(() => import('./pages/app/UserManagementPage').then((m) => ({ default: m.UserManagementPage })));
 const PlatformAdminPage = lazy(() => import('./pages/app/PlatformAdminPage').then((m) => ({ default: m.PlatformAdminPage })));
+const PlatformOrgOverviewPage = lazy(() => import('./pages/app/PlatformOrgOverviewPage').then((m) => ({ default: m.PlatformOrgOverviewPage })));
 const AccessDenied = lazy(() => import('./pages/app/AccessDenied').then((m) => ({ default: m.AccessDenied })));
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -219,6 +220,17 @@ export const RootRouter: React.FC = () => {
               <PlatformAdminPage />
             </RequireRole>
           } 
+        />
+        <Route
+          path="platform/orgs/:orgId"
+          element={
+            <RequireRole
+              allowedRoles={['SUPER_ADMIN']}
+              featureTitle="Organization Deep Overview & Member Impersonation"
+            >
+              <PlatformOrgOverviewPage />
+            </RequireRole>
+          }
         />
       </Route>
 

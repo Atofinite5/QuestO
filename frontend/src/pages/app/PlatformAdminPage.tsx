@@ -451,14 +451,20 @@ export const PlatformAdminPage: React.FC = () => {
                   {filteredOrgs.map((org) => {
                     const isBusy = updatingOrgId === org.id;
                     return (
-                      <tr key={org.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30 transition-colors">
+                      <tr
+                        key={org.id}
+                        onClick={() => navigate(`/app/platform/orgs/${encodeURIComponent(org.id)}`)}
+                        className="hover:bg-indigo-50/40 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer group"
+                      >
                         <td className="px-5 py-3.5">
                           <div className="flex items-center gap-3">
                             <div className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-semibold shrink-0">
                               {org.name[0]}
                             </div>
                             <div>
-                              <p className="font-semibold text-zinc-950 dark:text-white">{org.name}</p>
+                              <p className="font-semibold text-zinc-950 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                                {org.name}
+                              </p>
                               <p className="font-mono text-[10px] text-zinc-400">{org.slug}</p>
                             </div>
                           </div>
@@ -485,7 +491,7 @@ export const PlatformAdminPage: React.FC = () => {
                             {org.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                           <div className="relative inline-block">
                             <select
                               disabled={isBusy}
@@ -515,7 +521,7 @@ export const PlatformAdminPage: React.FC = () => {
                           {org.aiTokensUsed}
                         </td>
                         <td className="px-4 py-3.5 font-mono text-zinc-500">{org.region}</td>
-                        <td className="px-5 py-3.5 text-right">
+                        <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center justify-end gap-2">
                             <button
                               type="button"
