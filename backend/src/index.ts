@@ -1669,7 +1669,7 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
   if (!isFallbackSuperAdmin && (!gate.ok || !gate.actor.isSuperAdmin)) {
     return res.status(gate.ok ? 403 : gate.status).json({
       status: 'error',
-      message: 'Only Governing Organization Super Admin can inspect full organization telemetry.',
+      message: 'Only Governing Organization Super Admin can inspect organization usage & governance telemetry.',
     });
   }
 
@@ -1690,7 +1690,7 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     DataService.getLeaves(orgId),
     DataService.getApplicants(orgId),
     DataService.getMeetings(orgId),
-    DataService.getSecurityEvents(150),
+    DataService.getSecurityEvents(250),
   ]);
 
   const org = orgs.find((o) => o.id === orgId);
@@ -1699,31 +1699,100 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     return res.status(404).json({ status: 'error', message: `Organization ${orgId} not found.` });
   }
 
-  const orgSecurityEvents = allSecurityEvents.filter((ev) => !ev.companyId || ev.companyId === orgId);
+  const orgSecurityEvents = allSecurityEvents.filter(
+    (ev) => ev.companyId === orgId || ev.metadata?.exitedOrgId === orgId
+  );
+  const nonAdminEvents = orgSecurityEvents.filter(
+    (ev) => ev.actorEmail && ev.actorEmail.toLowerCase() !== 'admin@questo.app' && !ev.actorEmail.includes('anonymous')
+  );
+
   const workspaceByEmail = new Map(workspaceUsers.map((u) => [u.email.toLowerCase(), u]));
   const teamByEmail = new Map(team.map((m) => [m.email.toLowerCase(), m]));
+  const eventIdentityByEmail = new Map<string, { name: string; role: string }>();
+  for (const ev of nonAdminEvents) {
+    const em = ev.actorEmail.toLowerCase();
+    if (!eventIdentityByEmail.has(em)) {
+      eventIdentityByEmail.set(em, {
+        name: ev.actorName || em.split('@')[0],
+        role: String(ev.actorRole || 'DEVELOPER').toUpperCase(),
+      });
+    }
+  }
+  const taskIdentityByEmail = new Map<string, string>();
+  for (const t of tasks) {
+    const em = String(t.assigneeEmail || '').trim().toLowerCase();
+    if (em && !taskIdentityByEmail.has(em)) {
+      taskIdentityByEmail.set(em, t.assignee || em.split('@')[0]);
+    }
+  }
+
   const allMemberEmails = new Set<string>([
     ...team.map((m) => m.email.toLowerCase()),
     ...workspaceUsers.map((u) => u.email.toLowerCase()),
+    ...Array.from(eventIdentityByEmail.keys()),
+    ...Array.from(taskIdentityByEmail.keys()),
   ]);
+  if (org?.rootAdminEmail) {
+    allMemberEmails.add(org.rootAdminEmail.toLowerCase());
+  }
+
+  const parseTsMs = (ts?: string): number | null => {
+    if (!ts) return null;
+    const iso = ts.includes('T') ? ts : `${ts.replace(' ', 'T')}Z`;
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? null : ms;
+  };
+
+  const LOGIN_ACTIONS = new Set([
+    'USER_LOGIN',
+    'SESSION_ACTIVE',
+    'GOOGLE_OAUTH_LOGIN',
+    'SLACK_OAUTH_JOIN',
+    'WORKSPACE_JOINED',
+    'WORKSPACE_CREATED',
+  ]);
+  const sevenDaysAgoMs = Date.now() - 7 * 24 * 3_600_000;
 
   const members = Array.from(allMemberEmails).map((email) => {
     const tm = teamByEmail.get(email);
     const wu = workspaceByEmail.get(email);
-    const role = String(wu?.role || tm?.role || 'DEVELOPER').toUpperCase();
+    const evMeta = eventIdentityByEmail.get(email);
+    const role = String(wu?.role || tm?.role || evMeta?.role || 'DEVELOPER').toUpperCase();
     const isCreator =
       Boolean(wu?.isCreator) ||
       isWorkspaceCreator(orgId, email) ||
       Boolean(org?.rootAdminEmail && org.rootAdminEmail.toLowerCase() === email);
-    const name = wu?.name || tm?.name || email.split('@')[0];
-    const memberTasks = tasks.filter(
-      (t) =>
-        (t.assigneeEmail || '').toLowerCase() === email ||
-        (name && (t.assignee || '').toLowerCase() === name.toLowerCase())
-    );
-    const memberEods = eods.filter((e) => (e.internEmail || '').toLowerCase() === email);
-    const latestEod = memberEods[0];
-    const memberLeaves = leaves.filter((l) => (l.employeeEmail || '').toLowerCase() === email);
+    const name = wu?.name || tm?.name || evMeta?.name || taskIdentityByEmail.get(email) || email.split('@')[0];
+
+    const memberEvents = nonAdminEvents.filter((ev) => ev.actorEmail.toLowerCase() === email);
+    const loginCount = memberEvents.filter((ev) => LOGIN_ACTIONS.has(ev.action)).length;
+    const activeDaySet = new Set(memberEvents.map((ev) => ev.createdAt.slice(0, 10)).filter(Boolean));
+    if (wu?.lastLoginAt) activeDaySet.add(wu.lastLoginAt.slice(0, 10));
+
+    // Estimate logged hours in app from chronologically ordered session events
+    const timestamps = memberEvents
+      .map((ev) => parseTsMs(ev.createdAt))
+      .filter((n): n is number => n !== null)
+      .sort((a, b) => a - b);
+    let loggedMinutes = 0;
+    if (timestamps.length > 0) {
+      loggedMinutes = activeDaySet.size * 20; // baseline 20m per observed active session day
+      for (let i = 1; i < timestamps.length; i += 1) {
+        const diffMin = (timestamps[i] - timestamps[i - 1]) / 60_000;
+        if (diffMin > 0 && diffMin <= 240) {
+          loggedMinutes += diffMin;
+        }
+      }
+    } else if (wu?.lastLoginAt) {
+      loggedMinutes = 15;
+    }
+    const hoursLogged = Math.round((loggedMinutes / 60) * 10) / 10;
+
+    const latestEventAt = memberEvents[0]?.createdAt || '';
+    const lastActiveAt =
+      [latestEventAt, wu?.lastLoginAt || ''].filter(Boolean).sort().reverse()[0] || '';
+    const lastActiveMs = parseTsMs(lastActiveAt);
+    const activeLast7d = Boolean(lastActiveMs && lastActiveMs >= sevenDaysAgoMs);
 
     return {
       email,
@@ -1734,92 +1803,149 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
       status: wu?.status || (tm?.status === 'Inactive' ? 'Suspended' : 'Active'),
       isCreator,
       permissions: computeEffectivePermissions(role, wu?.permissionGrants, wu?.permissionRevokes, isCreator),
+      permissionsCount: computeEffectivePermissions(role, wu?.permissionGrants, wu?.permissionRevokes, isCreator).length,
       joinedAt: tm?.joinedAt || wu?.invitedAt || '',
-      lastLoginAt: wu?.lastLoginAt || '',
+      lastLoginAt: wu?.lastLoginAt || latestEventAt || '',
+      lastActiveAt,
+      activeLast7d,
       mustChangePassword: Boolean(wu?.mustChangePassword),
-      totalXp: tm?.totalXp ?? 0,
-      level: tm?.level ?? 1,
-      streakDays: tm?.streakDays ?? 0,
-      deliveryReliability: tm?.deliveryReliability ?? 100,
-      tasksTotal: memberTasks.length,
-      tasksDone: memberTasks.filter((t) => t.status === 'Done').length,
-      tasksInProgress: memberTasks.filter((t) => t.status === 'In Progress' || t.status === 'In Review').length,
-      tasksBlocked: memberTasks.filter((t) => Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker').length,
-      standupsCount: memberEods.length,
-      latestStandupAt: latestEod?.timestamp || '',
-      latestMood: latestEod?.sentimentHealth || '',
-      hasActiveBlocker: Boolean(latestEod?.hasBlocker && !String(latestEod?.reviewStatus || '').includes('Acknowledged')),
-      leavesCount: memberLeaves.length,
-      pendingLeavesCount: memberLeaves.filter((l) => l.status === 'Pending').length,
+      loginCount: Math.max(loginCount, wu?.lastLoginAt ? 1 : 0),
+      activeDays: activeDaySet.size,
+      eventsCount: memberEvents.length,
+      hoursLogged,
     };
   });
 
-  const tasksDone = tasks.filter((t) => t.status === 'Done').length;
-  const tasksInProgress = tasks.filter((t) => t.status === 'In Progress').length;
-  const tasksInReview = tasks.filter((t) => t.status === 'In Review').length;
-  const tasksReady = tasks.filter((t) => t.status === 'Ready').length;
-  const tasksBacklog = tasks.filter((t) => t.status === 'Backlog').length;
-  const tasksBlocked = tasks.filter((t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')).length;
-  const totalXp = members.reduce((sum, m) => sum + (Number(m.totalXp) || 0), 0);
-  const avgReliability =
-    members.length > 0
-      ? Math.round(members.reduce((sum, m) => sum + (Number(m.deliveryReliability) || 0), 0) / members.length)
-      : 100;
+  const roleBreakdown: Record<string, number> = {};
+  for (const m of members) {
+    roleBreakdown[m.role] = (roleBreakdown[m.role] || 0) + 1;
+  }
+
+  const effectiveOrg = org || {
+    id: orgId,
+    parentOrgId: GOVERNING_ORG_ID,
+    rootAdminEmail: wsSnapshot?.ownerEmail || '',
+    name: wsSnapshot?.name || orgId,
+    slug: wsSnapshot?.slug || orgId.toLowerCase(),
+    status: 'ACTIVE' as const,
+    plan: 'Enterprise 2.0' as const,
+    currency: 'USD' as const,
+    memberCount: members.length || 1,
+    aiTokensUsed: '0',
+    createdAt: wsSnapshot?.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+    region: 'ap-south-1',
+  };
+
+  const planSeatLimits: Record<string, number> = {
+    Starter: 15,
+    'Growth Scale': 75,
+    'Enterprise 2.0': 500,
+  };
+  const planMonthlyPrice: Record<string, number> = {
+    Starter: 149,
+    'Growth Scale': 499,
+    'Enterprise 2.0': 999,
+  };
+  const totalSeatsCount = Math.max(members.length, effectiveOrg.memberCount || 0);
+  const seatLimit = planSeatLimits[effectiveOrg.plan] || 500;
+  const totalHoursLogged = Math.round(members.reduce((sum, m) => sum + m.hoursLogged, 0) * 10) / 10;
+  const totalLogins = members.reduce((sum, m) => sum + m.loginCount, 0);
+  const activeLast7dCount = members.filter((m) => m.activeLast7d).length;
+  const pendingRotationCount = members.filter((m) => m.mustChangePassword).length;
+  const invitedOnlyCount = members.filter((m) => m.status === 'Invited').length;
+  const suspendedCount = members.filter((m) => m.status === 'Suspended').length;
+
+  const recommendations: Array<{ severity: 'info' | 'warn'; title: string; detail: string }> = [];
+  if (effectiveOrg.status === 'SUSPENDED') {
+    recommendations.push({
+      severity: 'warn',
+      title: 'Organization is suspended',
+      detail: 'Users cannot sign in until you reactivate this organization from governance controls.',
+    });
+  }
+  if (pendingRotationCount > 0) {
+    recommendations.push({
+      severity: 'info',
+      title: `${pendingRotationCount} account${pendingRotationCount > 1 ? 's' : ''} still using temporary password`,
+      detail: 'Members have not completed first-login password setup yet.',
+    });
+  }
+  if (invitedOnlyCount > 0) {
+    recommendations.push({
+      severity: 'info',
+      title: `${invitedOnlyCount} invited seat${invitedOnlyCount > 1 ? 's' : ''} never activated`,
+      detail: 'Send a reminder or reset onboarding credentials if members had login trouble.',
+    });
+  }
+  if (totalSeatsCount > seatLimit * 0.8) {
+    recommendations.push({
+      severity: 'warn',
+      title: 'Approaching plan seat limit',
+      detail: `${totalSeatsCount}/${seatLimit} seats provisioned on ${effectiveOrg.plan}. Consider upgrading their plan tier.`,
+    });
+  }
+  if (eods.length === 0 && tasks.length === 0 && meetings.length === 0) {
+    recommendations.push({
+      severity: 'info',
+      title: 'Low product adoption detected',
+      detail: 'Organization has created 0 standups, quests, and meetings so far — onboarding check-in recommended.',
+    });
+  }
 
   return res.json({
     status: 'success',
-    organization: org || {
-      id: orgId,
-      parentOrgId: GOVERNING_ORG_ID,
-      rootAdminEmail: wsSnapshot?.ownerEmail || '',
-      name: wsSnapshot?.name || orgId,
-      slug: wsSnapshot?.slug || orgId.toLowerCase(),
-      status: 'ACTIVE',
-      plan: 'Enterprise 2.0',
-      currency: 'USD',
-      memberCount: members.length || 1,
-      aiTokensUsed: '0',
-      createdAt: wsSnapshot?.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
-      region: 'ap-south-1',
-    },
-    workspaceDetails: wsSnapshot,
-    stats: {
-      totalMembers: members.length,
+    organization: effectiveOrg,
+    workspaceDetails: wsSnapshot
+      ? {
+          workspaceId: wsSnapshot.workspaceId,
+          domain: wsSnapshot.domain,
+          inviteCode: wsSnapshot.inviteCode,
+          ownerEmail: wsSnapshot.ownerEmail,
+          ownerRole: wsSnapshot.ownerRole,
+          teamsCount: wsSnapshot.teams.length,
+          pendingInvitesCount: wsSnapshot.pendingInvites.length,
+          connectionsCount: wsSnapshot.connections.length,
+        }
+      : null,
+    usage: {
+      totalMembers: totalSeatsCount,
+      identifiedMembers: members.length,
       activeMembers: members.filter((m) => m.status === 'Active').length,
-      invitedMembers: members.filter((m) => m.status === 'Invited').length,
-      suspendedMembers: members.filter((m) => m.status === 'Suspended').length,
+      invitedMembers: invitedOnlyCount,
+      suspendedMembers: suspendedCount,
+      pendingPasswordRotations: pendingRotationCount,
       hierarchyCount: members.filter((m) => isHierarchyRole(m.role) || m.isCreator).length,
       contributorCount: members.filter((m) => !isHierarchyRole(m.role) && !m.isCreator).length,
-      totalXp,
-      avgReliability,
-      tasksTotal: tasks.length,
-      tasksDone,
-      tasksInProgress,
-      tasksInReview,
-      tasksReady,
-      tasksBacklog,
-      tasksBlocked,
-      completionRate: tasks.length > 0 ? Math.round((tasksDone / tasks.length) * 100) : 0,
-      eodsTotal: eods.length,
-      eodsWithBlockers: eods.filter((e) => e.hasBlocker).length,
-      eodsUnresolvedBlockers: eods.filter((e) => e.hasBlocker && !String(e.reviewStatus || '').includes('Acknowledged')).length,
-      applicantsTotal: applicants.length,
-      applicantsPending: applicants.filter((a) => ['Application Received', 'Application Reviewed', 'Under Review', 'Pending'].includes(a.decision)).length,
-      applicantsOfferedOrSelected: applicants.filter((a) => a.decision === 'Offer Extended' || a.decision === 'Selected').length,
-      leavesTotal: leaves.length,
-      leavesPending: leaves.filter((l) => l.status === 'Pending').length,
-      leavesApproved: leaves.filter((l) => l.status === 'Approved').length,
-      meetingsTotal: meetings.length,
-      meetingsScheduled: meetings.filter((m) => m.status === 'Scheduled').length,
-      securityEventsCount: orgSecurityEvents.length,
+      roleBreakdown,
+      seatLimit,
+      seatUtilizationPct: Math.min(100, Math.round((totalSeatsCount / seatLimit) * 100)),
+      monthlyPriceUsd: effectiveOrg.status === 'SUSPENDED' ? 0 : planMonthlyPrice[effectiveOrg.plan] || 0,
+      aiTokensUsed: effectiveOrg.aiTokensUsed || '0',
+      totalLogins,
+      totalHoursLogged,
+      activeMembersLast7d: activeLast7dCount,
+      totalAppEvents: nonAdminEvents.length,
+      moduleAdoption: {
+        questsCreated: tasks.length,
+        standupsSubmitted: eods.length,
+        meetingsHosted: meetings.length,
+        leavesRequested: leaves.length,
+        candidatesTracked: applicants.length,
+        auditEventsRecorded: orgSecurityEvents.length,
+      },
     },
+    recommendations,
     members,
-    recentTasks: tasks.slice(0, 20),
-    recentStandups: eods.slice(0, 15),
-    recentLeaves: leaves.slice(0, 15),
-    recentApplicants: applicants.slice(0, 15),
-    recentMeetings: meetings.slice(0, 15),
-    recentAudit: orgSecurityEvents.slice(0, 25),
+    recentUsageEvents: orgSecurityEvents.slice(0, 20).map((ev) => ({
+      id: ev.id,
+      createdAt: ev.createdAt,
+      category: ev.category,
+      action: ev.action,
+      severity: ev.severity,
+      actorEmail: ev.actorEmail,
+      actorRole: ev.actorRole,
+      method: ev.method,
+    })),
   });
 });
 
