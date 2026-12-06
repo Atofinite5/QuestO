@@ -218,18 +218,72 @@ const ASSUMED_ROLE_STORAGE_KEY = 'questo_assumed_role';
 const IMPERSONATED_USER_STORAGE_KEY = 'questo_impersonated_user';
 const IMPERSONATE_VISIT_ALL_KEY = 'questo_impersonate_visit_all';
 const WORKSPACE_STORAGE_KEY = 'questo_workspace';
+const AUTH_EPOCH_STORAGE_KEY = 'questo_auth_epoch';
+const CURRENT_AUTH_EPOCH = '2';
+
+function clearQuestOClientStorage(includeDataCaches = true): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const fixedKeys = [
+      ACTIVE_TENANT_STORAGE_KEY,
+      ASSUMED_ROLE_STORAGE_KEY,
+      IMPERSONATED_USER_STORAGE_KEY,
+      IMPERSONATE_VISIT_ALL_KEY,
+      AUTH_TOKEN_STORAGE_KEY,
+      DEMO_USER_STORAGE_KEY,
+      WORKSPACE_STORAGE_KEY,
+    ];
+    if (includeDataCaches) fixedKeys.push('questo_notifications_v3');
+    fixedKeys.forEach((k) => {
+      try { localStorage.removeItem(k); } catch {}
+    });
+
+    if (includeDataCaches) {
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith('questo_eods') ||
+            k.startsWith('questo_applicants') ||
+            k.startsWith('questo_tasks') ||
+            k.startsWith('questo_leaves') ||
+            k.startsWith('questo_meetings') ||
+            k.startsWith('questo_team') ||
+            k.startsWith('questo_orgs'))
+        ) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach((k) => {
+        try { localStorage.removeItem(k); } catch {}
+      });
+
+      const sessKeys: string[] = [];
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith('questo_session_logged_')) sessKeys.push(k);
+      }
+      sessKeys.forEach((k) => {
+        try { sessionStorage.removeItem(k); } catch {}
+      });
+    }
+  } catch {}
+}
 
 function readValidStoredDemoUser(): User | null {
   if (typeof window === 'undefined') return null;
+  if (localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH) {
+    clearQuestOClientStorage(true);
+    try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
+    return null;
+  }
   const saved = localStorage.getItem(DEMO_USER_STORAGE_KEY);
   if (!saved) return null;
   try {
     const parsed = JSON.parse(saved) as User;
     if (parsed?.id?.startsWith('dev-') && !DEV_ACCOUNTS.some((a) => a.id === parsed.id)) {
-      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-      localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      clearQuestOClientStorage(false);
       return null;
     }
     return parsed;
@@ -332,13 +386,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }
           if (tokenInvalid) {
-            localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-            localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-            localStorage.removeItem(WORKSPACE_STORAGE_KEY);
-            localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-            localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+            clearQuestOClientStorage(true);
+            ApiService.setActiveOrgId('');
             ApiService.setAuthContext({ token: '', role: '', email: '' });
+            if (isSupabaseConfigured) {
+              void supabase.auth.signOut().catch(() => {});
+            }
             if (active) {
+              setActiveTenantOrg(null);
+              setAssumedRoleState(null);
+              setImpersonatedUserState(null);
               setUser(null);
               setWorkspace(null);
               setIsLoading(false);
@@ -354,6 +411,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!session) {
+        if (active) {
+          setUser(null);
+          setIsLoading(false);
+        }
+        return;
+      }
+      // Do not auto-resume an old Supabase session from prior epoch without fresh login.
+      if (typeof window !== 'undefined' && localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH) {
+        try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
+        await supabase.auth.signOut().catch(() => {});
         if (active) {
           setUser(null);
           setIsLoading(false);
@@ -416,14 +483,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onExpired = () => {
-      localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-      localStorage.removeItem(WORKSPACE_STORAGE_KEY);
-      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-      localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
+      clearQuestOClientStorage(true);
+      ApiService.setActiveOrgId('');
       ApiService.setAuthContext({ token: '', role: '', email: '' });
+      setActiveTenantOrg(null);
+      setAssumedRoleState(null);
+      setImpersonatedUserState(null);
       setUser(null);
       setWorkspace(null);
+      if (isSupabaseConfigured) {
+        void supabase.auth.signOut().catch(() => {});
+      }
       if (!window.location.pathname.startsWith('/login')) {
         window.location.replace('/login?session_expired=1');
       }
@@ -463,6 +533,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
     setImpersonatedUserState(null);
+    if (token !== undefined) {
+      clearQuestOClientStorage(true);
+      if (isSupabaseConfigured) {
+        void supabase.auth.signOut().catch(() => {});
+      }
+    }
     ApiService.setActiveOrgId(nextUser.role === 'SUPER_ADMIN' ? '' : nextUser.companyId);
     const nextToken =
       token === undefined
@@ -473,9 +549,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setWorkspace(nextWs);
     if (typeof window !== 'undefined') {
       try {
+        localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH);
         localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
         localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
+        localStorage.removeItem(IMPERSONATE_VISIT_ALL_KEY);
         localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(nextUser));
         if (nextToken) localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, nextToken);
         else localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
@@ -539,18 +617,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearImpersonation = useCallback(() => {
     setAssumedRoleState(null);
     setImpersonatedUserState(null);
+    if (user) {
+      ApiService.setAuthContext({ role: user.role, email: user.email });
+    }
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
         localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
       } catch {}
     }
-  }, []);
+  }, [user]);
 
   const impersonateMember = useCallback(
     (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>) => {
       if (!user || user.role !== 'SUPER_ADMIN') return;
       const fullPersona: ImpersonatedUserPersona = { ...persona, isSimulatedRole: false };
+      ApiService.setAuthContext({ role: persona.role, email: persona.email });
       setImpersonatedUserState(fullPersona);
       setAssumedRoleState(persona.role);
       if (typeof window !== 'undefined') {
@@ -809,23 +891,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const loaded = await loadCompanyUser(data.session);
+        clearQuestOClientStorage(true);
+        setActiveTenantOrg(null);
+        setAssumedRoleState(null);
+        setImpersonatedUserState(null);
         if (loaded.role === 'SUPER_ADMIN') {
-          setActiveTenantOrg(null);
           ApiService.setActiveOrgId('');
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-          }
         } else {
-          setActiveTenantOrg(null);
           ApiService.setActiveOrgId(loaded.companyId);
         }
         ApiService.setAuthContext({ role: loaded.role, email: loaded.email, token: '' });
         setUser(loaded);
         setWorkspace(null);
         if (typeof window !== 'undefined') {
-          localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-          localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-          localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+          localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH);
           sessionStorage.setItem(`questo_session_logged_${loaded.email}_${loaded.role}`, '1');
         }
         recordAuthAudit(loaded, 'USER_LOGIN', 'supabase-password');
@@ -877,37 +956,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ApiService.setAuthContext({ token: '', role: '', email: '' });
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
+    setImpersonatedUserState(null);
     setWorkspace(null);
-    if (typeof window !== 'undefined') {
-      try {
-        const toRemove: string[] = [
-          ACTIVE_TENANT_STORAGE_KEY,
-          ASSUMED_ROLE_STORAGE_KEY,
-          AUTH_TOKEN_STORAGE_KEY,
-          DEMO_USER_STORAGE_KEY,
-          WORKSPACE_STORAGE_KEY,
-          'questo_notifications_v3',
-        ];
-        for (let i = 0; i < localStorage.length; i += 1) {
-          const k = localStorage.key(i);
-          if (
-            k &&
-            (k.startsWith('questo_eods') ||
-              k.startsWith('questo_applicants') ||
-              k.startsWith('questo_tasks') ||
-              k.startsWith('questo_leaves') ||
-              k.startsWith('questo_meetings') ||
-              k.startsWith('questo_team') ||
-              k.startsWith('questo_orgs'))
-          ) {
-            toRemove.push(k);
-          }
-        }
-        toRemove.forEach((k) => {
-          try { localStorage.removeItem(k); } catch {}
-        });
-      } catch {}
-    }
+    clearQuestOClientStorage(true);
+    try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
     if (isSupabaseConfigured) {
       try {
         await supabase.auth.signOut();
@@ -917,7 +969,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user]);
 
   const effectiveUser = useMemo<User | null>(() => {
-    if (!user) return null;
+    if (!user) {
+      ApiService.setAuthContext({ role: '', email: '' });
+      return null;
+    }
     if (user.role === 'SUPER_ADMIN' && activeTenantOrg) {
       const targetRole = impersonatedUser?.role || assumedRole || 'SUPER_ADMIN';
       const targetName = impersonatedUser?.name || user.name;
@@ -929,7 +984,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : assumedRole
         ? DEFAULT_ROLE_PERMISSIONS[assumedRole] || []
         : PERMISSION_CATALOG.map((p) => p.key);
-      return {
+      const next: User = {
         ...user,
         id: impersonatedUser && !impersonatedUser.isSimulatedRole ? `imp-${impersonatedUser.email}` : user.id,
         email: targetEmail,
@@ -949,7 +1004,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         companyId: activeTenantOrg.id,
         companyName: activeTenantOrg.name,
       };
+      ApiService.setActiveOrgId(activeTenantOrg.id);
+      ApiService.setAuthContext({
+        role: !impersonatedUser ? user.role : next.role,
+        email: next.email,
+      });
+      return next;
     }
+    ApiService.setActiveOrgId(user.role === 'SUPER_ADMIN' ? '' : user.companyId);
+    ApiService.setAuthContext({ role: user.role, email: user.email });
     return user;
   }, [user, activeTenantOrg, assumedRole, impersonatedUser, impersonateVisitAll]);
 

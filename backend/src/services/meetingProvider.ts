@@ -30,6 +30,7 @@ function parseStartEndIso(scheduledAt: string, durationMinutes: number): { start
  */
 export async function provisionRealMeetingRoom(meeting: {
   meetingId: string;
+  orgId?: string;
   title: string;
   attendees: string[];
   scheduledAt: string;
@@ -57,8 +58,10 @@ export async function provisionRealMeetingRoom(meeting: {
     };
   }
 
-  // Microsoft Teams via Microsoft Graph v1.0 /me/onlineMeetings
-  const teamsToken = store.integrationSecrets.teams?.accessToken;
+  // Microsoft Teams via Microsoft Graph v1.0 /me/onlineMeetings (org-scoped)
+  const cleanOrg = (meeting.orgId || '').trim().toLowerCase();
+  const orgConns = cleanOrg ? store.orgIntegrations[cleanOrg] : undefined;
+  const teamsToken = orgConns?.teams?.accessToken;
   if (pref === 'msteams') {
     if (!teamsToken || teamsToken.startsWith('http')) {
       const err = new Error(
@@ -99,7 +102,7 @@ export async function provisionRealMeetingRoom(meeting: {
 
   // Google Calendar API event (when Google Meet selected OR organizer wants to mark their own Google Calendar)
   let organizerCalUrl: string | undefined;
-  const googleToken = store.integrationSecrets.calendar?.accessToken || store.integrationSecrets.mail?.accessToken;
+  const googleToken = orgConns?.calendar?.accessToken || orgConns?.mail?.accessToken;
   if (googleToken && (pref === 'google-meet' || meeting.addToOrganizerCalendar)) {
     try {
       const requestId = `questo-${meeting.meetingId}-${crypto.randomBytes(4).toString('hex')}`;

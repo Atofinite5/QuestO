@@ -78,7 +78,16 @@ export function forwardToN8n(source: string, payload: Record<string, unknown>): 
 }
 
 function getSlackBotToken(): string {
-  return store.integrationSecrets.slack?.accessToken || env.slackBotToken || '';
+  const ctxOrg = n8nOrgContext.getStore()?.orgId?.trim().toLowerCase();
+  if (ctxOrg) {
+    return (
+      store.workspaceSlackAuth[ctxOrg]?.accessToken ||
+      store.orgIntegrations[ctxOrg]?.slack?.accessToken ||
+      env.slackBotToken ||
+      ''
+    );
+  }
+  return env.slackBotToken || '';
 }
 
 export const SlackService = {

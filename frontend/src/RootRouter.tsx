@@ -46,7 +46,9 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 function RedirectIfAuthed({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
   const params = new URLSearchParams(useLocation().search);
-  const isCallback = ['invite', 'slack_code', 'google_code', 'google_onboarding'].some((k) => params.has(k));
+  const isCallback = ['invite', 'slack_code', 'google_code', 'google_onboarding', 'session_expired', 'switch'].some((k) =>
+    params.has(k)
+  );
   if (isLoading) return <LoadingScreen message="Checking your session..." />;
   if (isAuthenticated && !isCallback) return <Navigate to="/app" replace />;
   return <>{children}</>;

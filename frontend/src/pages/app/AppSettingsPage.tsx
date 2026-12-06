@@ -78,7 +78,7 @@ const PROVIDER_META: Record<
     tokenLabel: 'GitHub Personal Access Token',
     tokenPlaceholder: 'ghp_... or github_pat_...',
     targetLabel: 'Repository (owner/repo)',
-    targetPlaceholder: 'Atofinite5/QuestO',
+    targetPlaceholder: 'owner/repo',
     oauthLabel: 'Continue with GitHub OAuth',
     oauthEnvHint: 'GITHUB_CLIENT_ID & GITHUB_CLIENT_SECRET',
     tokenHelp: 'Generate a token at github.com/settings/tokens (repo + read:user) or authorize via GitHub OAuth.',
@@ -218,21 +218,36 @@ export const AppSettingsPage: React.FC = () => {
         .filter(Boolean)
         .join(' · ');
       setStatusBanner({ ok: true, text: `Slack logged in & synced automatically (${details}).` });
+      window.history.replaceState({}, '', window.location.pathname);
       void loadAll();
+      return;
     } else if (connected) {
       const id = connected as IntegrationProviderId;
-      setStatusBanner({ ok: true, text: `${connected.toUpperCase()} connected directly! Syncing live data...` });
+      const loginHint = params.get('githubLogin');
+      setStatusBanner({
+        ok: true,
+        text: loginHint
+          ? `${connected.toUpperCase()} connected as @${loginHint}! Syncing live data...`
+          : `${connected.toUpperCase()} connected directly! Syncing live data...`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
       ApiService.pullIntegrationTool(id).then(() => loadAll());
+      return;
     } else if (oauthError) {
       setStatusBanner({ ok: false, text: `OAuth error: ${oauthError}` });
+      window.history.replaceState({}, '', window.location.pathname);
     } else if (oauthSetup) {
       setStatusBanner({
         ok: false,
         text: `${oauthSetup.toUpperCase()} OAuth app credentials must be configured in backend/.env by your server operator for 1-click OAuth launch.`,
       });
+      window.history.replaceState({}, '', window.location.pathname);
     }
+    setConnectors([]);
+    setSignals([]);
+    setSlackStatus(null);
     void loadAll();
-  }, []);
+  }, [user?.email, user?.companyId]);
 
   const openConnectModal = (c: IntegrationConnectorItem) => {
     setModalConnector(c);

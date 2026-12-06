@@ -209,19 +209,23 @@ function getSessionSecret(): string {
   );
 }
 
+export const CURRENT_SESSION_EPOCH = 2;
+
 export interface SignedSessionPayload {
   email: string;
   role: string;
   orgId: string;
   exp: number;
+  v?: number;
 }
 
-export function signAuthToken(payload: Omit<SignedSessionPayload, 'exp'>, ttlHours = 24): string {
+export function signAuthToken(payload: Omit<SignedSessionPayload, 'exp' | 'v'>, ttlHours = 24): string {
   const body: SignedSessionPayload = {
     email: payload.email.toLowerCase(),
     role: payload.role.toUpperCase(),
     orgId: payload.orgId,
     exp: Date.now() + ttlHours * 3_600_000,
+    v: CURRENT_SESSION_EPOCH,
   };
   const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
@@ -241,6 +245,7 @@ export function verifyAuthToken(token: string): SignedSessionPayload | null {
     }
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SignedSessionPayload;
     if (!parsed?.email || !parsed?.exp || Date.now() > parsed.exp) return null;
+    if (parsed.v !== CURRENT_SESSION_EPOCH) return null;
     return parsed;
   } catch {
     return null;

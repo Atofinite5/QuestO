@@ -438,8 +438,11 @@ githubWebhookRouter.post(
 );
 
 /* ─── Engineering Flow & DORA Telemetry API ──────────────────── */
-githubApiRouter.get('/metrics', (_req: Request, res: Response) => {
-  const prs = store.pullRequests;
+githubApiRouter.get('/metrics', (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
+  const prs = orgId
+    ? store.pullRequests.filter((p) => !p.orgId || p.orgId.toLowerCase() === orgId.toLowerCase())
+    : store.pullRequests;
   const merged = prs.filter((p) => p.state === 'merged' && typeof p.cycleTimeHours === 'number');
   const reviewed = prs.filter((p) => typeof p.timeToFirstReviewHours === 'number');
   const now = Date.now();
@@ -476,10 +479,12 @@ githubApiRouter.get('/metrics', (_req: Request, res: Response) => {
 
 /* ─── Zero-Lying Standup Autofill from GitHub PRs ───────────── */
 githubApiRouter.get('/standup-autofill', (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
   const authorQuery = String(req.query.author || '').trim().toLowerCase();
   const sinceMs = Date.now() - 24 * 3_600_000;
 
   const recentPrs = store.pullRequests.filter((p) => {
+    if (orgId && p.orgId && p.orgId.toLowerCase() !== orgId.toLowerCase()) return false;
     const matchesAuthor = !authorQuery || p.authorLogin.toLowerCase().includes(authorQuery);
     const ts = new Date(p.mergedAt || p.createdAt).getTime();
     return matchesAuthor && ts >= sinceMs;

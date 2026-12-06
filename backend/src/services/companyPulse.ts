@@ -517,7 +517,11 @@ export async function buildCompanyPulse(orgId: string, partnerIds: string[] = []
     pipelines: {
       github: { lastEventAt: githubLast || null, events4w: ledger.filter((a) => a.source === 'github' && stamp(a.at) >= d28).length },
       slack: { lastEventAt: slackLast || null, events4w: ledger.filter((a) => a.source === 'slack' && stamp(a.at) >= d28).length, alertsConfigured: SlackService.isConfigured() },
-      githubLinkedMembers: Object.values(store.developerGithubAuth).filter((a) => roster.has(a.email.toLowerCase())).length,
+      githubLinkedMembers: new Set(
+        Object.values(store.developerGithubAuth)
+          .filter((a) => roster.has(a.email.toLowerCase()) && (!a.orgId || orgIds.some((id) => id.toLowerCase() === a.orgId!.toLowerCase())))
+          .map((a) => a.email.toLowerCase())
+      ).size,
     },
     method:
       'Health blends participation (35%), finishing what is started (25%), on-time delivery (20%) and blocker load (20%) per 7-day week. Forecasts fit a straight line to the last 8 weeks; the band is the 95% prediction interval and the backtest re-predicts recent weeks from earlier ones.',

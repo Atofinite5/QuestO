@@ -689,6 +689,7 @@ app.post('/api/meetings', async (req, res) => {
   try {
     provisioned = await provisionRealMeetingRoom({
       meetingId: safeMeetingId,
+      orgId: scopedWsId || orgId,
       title: String(meeting.title).trim(),
       attendees: allRecipients,
       scheduledAt: String(meeting.scheduledAt || new Date().toISOString()),

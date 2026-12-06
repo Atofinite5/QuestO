@@ -92,7 +92,7 @@ async function pollGithub(): Promise<{ issues: number; commits: number }> {
   let issues = 0;
   let commits = 0;
   for (const auth of Object.values(store.developerGithubAuth)) {
-    const orgId = findWorkspaceIdsForMember(auth.email)[0];
+    const orgId = auth.orgId || findWorkspaceIdsForMember(auth.email)[0];
     if (!orgId || !auth.accessToken) continue;
     for (const repo of (auth.repos || []).slice(0, 10)) {
       const key = `${auth.email}:${repo}`;

@@ -29,21 +29,25 @@ interface DeepGitHubPrInspection {
   liveFetched: boolean;
 }
 
-function resolveDeveloperGitHub(email?: string, preferredRepo?: string): {
+function resolveDeveloperGitHub(email?: string, preferredRepo?: string, orgId?: string): {
   token: string;
   githubLogin: string;
   repo: string;
   hasPersonalOAuth: boolean;
 } {
   const cleanEmail = (email || '').trim().toLowerCase();
-  const devAuth = cleanEmail ? store.developerGithubAuth[cleanEmail] : undefined;
-  const token = devAuth?.accessToken || store.integrationSecrets.github?.accessToken || env.githubToken || '';
-  const githubLogin =
-    devAuth?.githubLogin ||
-    store.integrationSecrets.github?.account?.replace(/^@/, '') ||
-    '';
+  const cleanOrg = (orgId || '').trim().toLowerCase();
+  const devAuth = cleanEmail
+    ? (cleanOrg ? store.developerGithubAuth[`${cleanOrg}::${cleanEmail}`] : undefined) ||
+      Object.values(store.developerGithubAuth).find(
+        (d) => d.email.toLowerCase() === cleanEmail && (!cleanOrg || !d.orgId || d.orgId.toLowerCase() === cleanOrg)
+      )
+    : undefined;
+  const token = devAuth?.accessToken || (!cleanEmail ? env.githubToken || '' : '');
+  const githubLogin = devAuth?.githubLogin || '';
   const repo =
     preferredRepo?.trim() ||
+    devAuth?.defaultRepo ||
     devAuth?.repos?.[0] ||
     getDefaultRepo();
   return {
@@ -234,7 +238,7 @@ async function fetchLivePullRequest(
 }
 
 async function discoverPrForTask(task: TaskRecord, explicitPrRef?: string, explicitRepo?: string): Promise<DeepGitHubPrInspection | null> {
-  const devGh = resolveDeveloperGitHub(task.assigneeEmail, explicitRepo || task.repo);
+  const devGh = resolveDeveloperGitHub(task.assigneeEmail, explicitRepo || task.repo, task.orgId);
   const targetRepo = explicitRepo?.trim() || task.repo?.trim() || devGh.repo;
   const parsed = parsePrReference(explicitPrRef, targetRepo);
   if (parsed.prNumber) {
@@ -665,7 +669,7 @@ export const WorkVerificationService = {
     const allTasks = await DataService.getTasks();
     const firstName = standup.internName.toLowerCase().split(/\s+/)[0] || '';
     const emailPrefix = standup.internEmail.toLowerCase().split('@')[0] || '';
-    const devGh = resolveDeveloperGitHub(standup.internEmail);
+    const devGh = resolveDeveloperGitHub(standup.internEmail, undefined, standup.orgId);
 
     const developerTasks = allTasks.filter(
       (t) =>

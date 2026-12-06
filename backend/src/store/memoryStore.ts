@@ -183,6 +183,8 @@ export interface SecurityAuditRecord {
 
 export interface PullRequestRecord {
   id: string;
+  orgId?: string;
+  ownerEmail?: string;
   repo: string;
   prNumber: number;
   title: string;
@@ -219,10 +221,13 @@ export interface WorkVerificationChecks {
 
 export interface DeveloperGithubAuthRecord {
   email: string;
+  orgId?: string;
   githubLogin: string;
   accessToken: string;
   avatarUrl?: string;
   repos?: string[];
+  defaultRepo?: string;
+  eventsIngested?: number;
   connectedAt: string;
 }
 
@@ -294,6 +299,8 @@ export interface IntegrationConnectorRecord {
 
 export interface IntegrationSignalRecord {
   id: string;
+  orgId?: string;
+  actorEmail?: string;
   provider: IntegrationProviderId;
   kind: 'webhook' | 'acp_pull' | 'blocker_alert';
   title: string;
@@ -414,6 +421,23 @@ export const store = {
   developerGithubAuth: {} as Record<string, DeveloperGithubAuthRecord>,
   workspaceSlackAuth: {} as Record<string, SlackWorkspaceAuthRecord>,
   workspaceSheetsAuth: {} as Record<string, WorkspaceSheetsAuthRecord>,
+  orgIntegrations: {} as Record<
+    string,
+    Partial<
+      Record<
+        IntegrationProviderId,
+        {
+          enabled: boolean;
+          target: string;
+          connectedAccount?: string;
+          eventsIngested: number;
+          lastSyncAt: string;
+          accessToken?: string;
+        }
+      >
+    >
+  >,
+  orgManuallyDisconnected: {} as Record<string, Partial<Record<IntegrationProviderId, boolean>>>,
   integrationSecrets: {} as Partial<
     Record<
       IntegrationProviderId,
