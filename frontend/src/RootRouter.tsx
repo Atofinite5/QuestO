@@ -195,18 +195,12 @@ export const RootRouter: React.FC = () => {
           }
         />
         
-        {/* Settings — restricted to Organizational Heads & custom manage_settings grants */}
+        {/* Settings — workspace-wide connectors restricted to leadership; personal GitHub & Account available to all workspace members */}
         <Route 
           path="settings" 
           element={
             <RequireTenantWorkspace>
-              <RequireRole 
-                allowedRoles={['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR']} 
-                permissionCheck={(u) => PERMISSIONS.canAccessSettings(u)}
-                featureTitle="System Infrastructure & Integration Settings"
-              >
-                <AppSettingsPage />
-              </RequireRole>
+              <AppSettingsPage />
             </RequireTenantWorkspace>
           } 
         />

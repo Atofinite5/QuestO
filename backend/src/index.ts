@@ -584,13 +584,6 @@ app.post('/api/meetings', async (req, res) => {
     return res.status(401).json({ status: 'error', message: 'Authenticated organizer identity is required.' });
   }
   let organizer = dirMap.get(organizerEmail);
-  if (!organizer && scopedWsId) {
-    const globalDir = await getWorkspaceDirectory(undefined);
-    for (const u of globalDir) {
-      if (!dirMap.has(u.email.toLowerCase())) dirMap.set(u.email.toLowerCase(), u);
-    }
-    organizer = dirMap.get(organizerEmail);
-  }
 
   if (!organizer) {
     console.warn(`[meetings] POST 401: unknown organizer ${organizerEmail} in scope ${scopedWsId || 'global'}`);
@@ -613,7 +606,7 @@ app.post('/api/meetings', async (req, res) => {
   const rawGuests: string[] = Array.isArray(meeting.guestEmails) ? meeting.guestEmails : [];
   const requestedTeams: string[] = Array.isArray(meeting.targetTeams) ? meeting.targetTeams.map(String) : [];
   const teamResolution = requestedTeams.length > 0
-    ? resolveTeamMemberEmails(meeting.workspaceId ? String(meeting.workspaceId) : undefined, requestedTeams)
+    ? resolveTeamMemberEmails(scopedWsId, requestedTeams)
     : { emails: [], teamLabels: [] };
 
   const combinedMemberCandidates = Array.from(
@@ -1201,8 +1194,12 @@ app.patch('/api/team/:email/role', async (req, res) => {
   if (isWorkspaceCreator(orgId, email)) {
     return res.status(403).json({ status: 'error', message: "The Workspace Creator's role cannot be changed here." });
   }
-  const currentRole = getWorkspaceMemberRole(orgId, email);
-  if ((isHierarchyRole(requestedRole) || isHierarchyRole(currentRole)) && !canDelegateAccess(gate.actor)) {
+  const fallbackDirRole =
+    getWorkspaceMemberRole(orgId, email) ||
+    (await DataService.getWorkspaceUserByEmail(email.toLowerCase(), orgId))?.role ||
+    (await getWorkspaceTeamDirectory(orgId)).find((m) => m.email.toLowerCase() === email.toLowerCase())?.role ||
+    '';
+  if ((isHierarchyRole(requestedRole) || isHierarchyRole(fallbackDirRole)) && !canDelegateAccess(gate.actor)) {
     return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
   let updated = await DataService.updateTeamMemberRole(
@@ -1269,10 +1266,16 @@ app.delete('/api/team/:email', async (req, res) => {
   if (isWorkspaceCreator(orgId, email)) {
     return res.status(403).json({ status: 'error', message: 'The Workspace Creator cannot be removed.' });
   }
-  if (isHierarchyRole(getWorkspaceMemberRole(orgId, email)) && !canDelegateAccess(gate.actor)) {
+  const targetDirList = orgId ? await getWorkspaceTeamDirectory(orgId) : [];
+  const delRole =
+    getWorkspaceMemberRole(orgId, email) ||
+    (await DataService.getWorkspaceUserByEmail(email.toLowerCase(), orgId))?.role ||
+    targetDirList.find((m) => m.email.toLowerCase() === email.toLowerCase())?.role ||
+    '';
+  if (isHierarchyRole(delRole) && !canDelegateAccess(gate.actor)) {
     return res.status(403).json({ status: 'error', message: ONLY_CREATOR_FOR_HIERARCHY });
   }
-  const inDir = orgId ? (await getWorkspaceTeamDirectory(orgId)).some((m) => m.email.toLowerCase() === email.toLowerCase()) : false;
+  const inDir = orgId ? targetDirList.some((m) => m.email.toLowerCase() === email.toLowerCase()) : false;
   const leftRoster = removeWorkspaceMember(orgId, email);
   await syncWorkspaceMembership(orgId, email, 'remove');
   const removedLogin = await DataService.removeWorkspaceUser(email, orgId);
@@ -1574,22 +1577,25 @@ app.get('/api/orgs', async (_req, res) => {
   for (const m of team) {
     const key = String(m.orgId || '').trim();
     const email = String(m.email || '').trim().toLowerCase();
-    if (!key || !email) continue;
+    if (!key || !email || DataService.isMemberRemovedFromOrg(key, email)) continue;
     if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
     emailsByOrg.get(key)!.add(email);
   }
   for (const u of workspaceUsers) {
     const key = String(u.orgId || '').trim();
     const email = String(u.email || '').trim().toLowerCase();
-    if (!key || !email) continue;
+    if (!key || !email || DataService.isMemberRemovedFromOrg(key, email)) continue;
     if (!emailsByOrg.has(key)) emailsByOrg.set(key, new Set());
     emailsByOrg.get(key)!.add(email);
   }
-  const enriched = orgs.map((org) => ({
-    ...org,
-    parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
-    memberCount: Math.max(org.memberCount || 1, emailsByOrg.get(org.id)?.size || 0),
-  }));
+  const enriched = orgs.map((org) => {
+    const liveCount = emailsByOrg.get(org.id)?.size || 0;
+    return {
+      ...org,
+      parentOrgId: org.parentOrgId || GOVERNING_ORG_ID,
+      memberCount: liveCount > 0 ? liveCount : Math.max(org.memberCount || 1, liveCount),
+    };
+  });
   res.json({
     status: 'success',
     governingOrg: {
@@ -1604,10 +1610,7 @@ app.get('/api/orgs', async (_req, res) => {
 
 app.get('/api/orgs/:id/members', async (req, res) => {
   const gate = await authenticateRequestActor(req.headers, req.params.id);
-  const actorHeader = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
-  const roleHeader = String(req.headers['x-questo-role'] || '').trim().toUpperCase();
-  const isFallbackSuperAdmin = actorHeader === 'admin@questo.app' && roleHeader === 'SUPER_ADMIN';
-  if (!isFallbackSuperAdmin && (!gate.ok || !gate.actor.isSuperAdmin)) {
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
     return res.status(gate.ok ? 403 : gate.status).json({
       status: 'error',
       message: 'Only Governing Organization Super Admin can list organization members for impersonation.',
@@ -1618,7 +1621,7 @@ app.get('/api/orgs/:id/members', async (req, res) => {
   if (!orgId) return res.status(400).json({ status: 'error', message: 'Organization id is required.' });
 
   const [team, workspaceUsers, orgs] = await Promise.all([
-    DataService.getTeam(orgId),
+    getWorkspaceTeamDirectory(orgId),
     DataService.getWorkspaceUsers(orgId),
     DataService.getOrgs(),
   ]);
@@ -1686,10 +1689,7 @@ app.get('/api/orgs/:id/members', async (req, res) => {
 
 app.get('/api/orgs/:id/overview', async (req, res) => {
   const gate = await authenticateRequestActor(req.headers, req.params.id);
-  const actorHeader = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
-  const roleHeader = String(req.headers['x-questo-role'] || '').trim().toUpperCase();
-  const isFallbackSuperAdmin = actorHeader === 'admin@questo.app' && roleHeader === 'SUPER_ADMIN';
-  if (!isFallbackSuperAdmin && (!gate.ok || !gate.actor.isSuperAdmin)) {
+  if (!gate.ok || !gate.actor.isSuperAdmin) {
     return res.status(gate.ok ? 403 : gate.status).json({
       status: 'error',
       message: 'Only Governing Organization Super Admin can inspect organization usage & governance telemetry.',
@@ -1701,7 +1701,7 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
 
   const [orgs, team, workspaceUsers, tasks, eods, leaves, applicants, meetings, allSecurityEvents] = await Promise.all([
     DataService.getOrgs(),
-    DataService.getTeam(orgId),
+    getWorkspaceTeamDirectory(orgId),
     Promise.race([
       DataService.getWorkspaceUsers(orgId).catch(() => []),
       new Promise<Awaited<ReturnType<typeof DataService.getWorkspaceUsers>>>((resolve) =>
@@ -1716,14 +1716,16 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     DataService.getSecurityEvents(250),
   ]);
 
-  const org = orgs.find((o) => o.id === orgId);
+  const org = orgs.find((o) => o.id.toLowerCase() === orgId.toLowerCase());
   const wsSnapshot = getWorkspaceAdminSnapshot(orgId);
   if (!org && !wsSnapshot && team.length === 0) {
     return res.status(404).json({ status: 'error', message: `Organization ${orgId} not found.` });
   }
 
   const orgSecurityEvents = allSecurityEvents.filter(
-    (ev) => ev.companyId === orgId || ev.metadata?.exitedOrgId === orgId
+    (ev) =>
+      String(ev.companyId || '').toLowerCase() === orgId.toLowerCase() ||
+      String(ev.metadata?.exitedOrgId || '').toLowerCase() === orgId.toLowerCase()
   );
   const nonAdminEvents = orgSecurityEvents.filter(
     (ev) => ev.actorEmail && ev.actorEmail.toLowerCase() !== 'admin@questo.app' && !ev.actorEmail.includes('anonymous')
@@ -1749,13 +1751,15 @@ app.get('/api/orgs/:id/overview', async (req, res) => {
     }
   }
 
-  const allMemberEmails = new Set<string>([
-    ...team.map((m) => m.email.toLowerCase()),
-    ...workspaceUsers.map((u) => u.email.toLowerCase()),
-    ...Array.from(eventIdentityByEmail.keys()),
-    ...Array.from(taskIdentityByEmail.keys()),
-  ]);
-  if (org?.rootAdminEmail) {
+  const allMemberEmails = new Set<string>(
+    [
+      ...team.map((m) => m.email.toLowerCase()),
+      ...workspaceUsers.map((u) => u.email.toLowerCase()),
+      ...Array.from(eventIdentityByEmail.keys()),
+      ...Array.from(taskIdentityByEmail.keys()),
+    ].filter((em) => !DataService.isMemberRemovedFromOrg(orgId, em))
+  );
+  if (org?.rootAdminEmail && !DataService.isMemberRemovedFromOrg(orgId, org.rootAdminEmail)) {
     allMemberEmails.add(org.rootAdminEmail.toLowerCase());
   }
 

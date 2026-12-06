@@ -2048,12 +2048,11 @@ export class ApiService {
         body: JSON.stringify(patch),
       }
     );
+    if (!remote?.org) return null;
     const list = this.readLocal(STORAGE_ORGS_KEY, DEFAULT_ORGS);
-    const updatedList = list.map((o) =>
-      o.id === orgId ? { ...o, ...(remote?.org || patch) } : o
-    );
+    const updatedList = list.map((o) => (o.id === orgId ? { ...o, ...remote.org } : o));
     this.writeLocal(STORAGE_ORGS_KEY, updatedList);
-    return remote?.org || updatedList.find((o) => o.id === orgId) || null;
+    return remote.org;
   }
 
   public static async recordSecurityEvent(event: SecurityEventInput): Promise<void> {
@@ -2665,9 +2664,11 @@ export class ApiService {
     );
   }
 
-  public static getGitHubOAuthUrl(email?: string, returnTo = '/app/standups'): string {
+  public static getGitHubOAuthUrl(email?: string, returnTo = '/app/standups', companyId?: string): string {
     const qs = new URLSearchParams();
     if (email) qs.set('email', email);
+    const orgId = companyId || this.getActiveOrgId();
+    if (orgId) qs.set('companyId', orgId);
     if (returnTo) qs.set('returnTo', returnTo);
     return `${this.API_BASE_URL}/api/integrations/github/oauth/start?${qs.toString()}`;
   }

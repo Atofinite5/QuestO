@@ -85,39 +85,56 @@ export const ActivityLedger = {
   list(orgId?: string, sinceMs = 0): ActivityEntry[] {
     const clean = normalizeOrgId(orgId);
     if (!clean) return [];
-    return entries.filter((e) => e.orgId === clean && new Date(e.at).getTime() >= sinceMs);
+    const low = clean.toLowerCase();
+    return entries.filter((e) => e.orgId.toLowerCase() === low && new Date(e.at).getTime() >= sinceMs);
   },
 
   lastAt(orgId: string | undefined, source: ActivityEntry['source']): string | undefined {
     const clean = normalizeOrgId(orgId);
-    return entries.find((e) => e.orgId === clean && e.source === source)?.at;
+    if (!clean) return undefined;
+    const low = clean.toLowerCase();
+    return entries.find((e) => e.orgId.toLowerCase() === low && e.source === source)?.at;
   },
 };
 
-/** GitHub login → member email, from developers who linked GitHub in QuestO. */
-export function emailForGithubLogin(login?: string): string | undefined {
+/** GitHub login → member email, from developers who linked GitHub in QuestO (optionally scoped by orgId). */
+export function emailForGithubLogin(login?: string, orgId?: string): string | undefined {
   const key = String(login || '').trim().toLowerCase();
   if (!key) return undefined;
-  return Object.values(store.developerGithubAuth).find((a) => a.githubLogin?.toLowerCase() === key)?.email;
+  const lowOrg = orgId ? orgId.trim().toLowerCase() : '';
+  return Object.values(store.developerGithubAuth).find(
+    (a) =>
+      a.githubLogin?.toLowerCase() === key &&
+      (!lowOrg || !a.orgId || a.orgId.toLowerCase() === lowOrg)
+  )?.email;
 }
 
 /**
  * Which workspace a GitHub delivery belongs to:
  * 1. `?org=<workspace id>` on the webhook URL (set when the webhook is added),
- * 2. the sender's linked GitHub login,
+ * 2. the sender's linked GitHub login (using the auth record's bound orgId when set),
  * 3. a member who linked the repository.
  */
 export function resolveGithubOrg(opts: { queryOrg?: unknown; senderLogin?: string; repo?: string }): string | undefined {
   const fromQuery = typeof opts.queryOrg === 'string' ? findWorkspaceIdLoose(opts.queryOrg) : undefined;
   if (fromQuery) return fromQuery;
-  const senderEmail = emailForGithubLogin(opts.senderLogin);
-  const senderOrg = senderEmail ? findWorkspaceIdsForMember(senderEmail)[0] : undefined;
-  if (senderOrg) return senderOrg;
+  const loginKey = String(opts.senderLogin || '').trim().toLowerCase();
+  if (loginKey) {
+    const loginMatch = Object.values(store.developerGithubAuth).find((a) => a.githubLogin?.toLowerCase() === loginKey);
+    if (loginMatch) {
+      return (
+        (loginMatch.orgId ? findWorkspaceIdLoose(loginMatch.orgId) || loginMatch.orgId : undefined) ||
+        findWorkspaceIdsForMember(loginMatch.email)[0]
+      );
+    }
+  }
   const repo = String(opts.repo || '').toLowerCase();
   if (!repo) return undefined;
   for (const auth of Object.values(store.developerGithubAuth)) {
     if ((auth.repos || []).some((r) => r.toLowerCase() === repo)) {
-      const org = findWorkspaceIdsForMember(auth.email)[0];
+      const org =
+        (auth.orgId ? findWorkspaceIdLoose(auth.orgId) || auth.orgId : undefined) ||
+        findWorkspaceIdsForMember(auth.email)[0];
       if (org) return org;
     }
   }

@@ -59,7 +59,7 @@ interface AuthContextType {
   impersonatedUser: ImpersonatedUserPersona | null;
   impersonateVisitAll: boolean;
   setImpersonateVisitAll: (enabled: boolean) => void;
-  impersonateMember: (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>) => void;
+  impersonateMember: (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>, orgOverride?: TenantOrgItem) => void;
   impersonateRole: (role: UserRole) => void;
   clearImpersonation: () => void;
   enterTenantOrg: (org: TenantOrgItem) => void;
@@ -220,6 +220,8 @@ const IMPERSONATE_VISIT_ALL_KEY = 'questo_impersonate_visit_all';
 const WORKSPACE_STORAGE_KEY = 'questo_workspace';
 const AUTH_EPOCH_STORAGE_KEY = 'questo_auth_epoch';
 const CURRENT_AUTH_EPOCH = '2';
+let epochWasStaleOnBoot =
+  typeof window !== 'undefined' && localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH;
 
 function clearQuestOClientStorage(includeDataCaches = true): void {
   if (typeof window === 'undefined') return;
@@ -273,7 +275,8 @@ function clearQuestOClientStorage(includeDataCaches = true): void {
 
 function readValidStoredDemoUser(): User | null {
   if (typeof window === 'undefined') return null;
-  if (localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH) {
+  if (epochWasStaleOnBoot || localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH) {
+    epochWasStaleOnBoot = true;
     clearQuestOClientStorage(true);
     try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
     return null;
@@ -372,20 +375,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (parsed) {
         const isRootDevAccount = DEV_ACCOUNTS.some((a) => a.email.toLowerCase() === parsed.email.toLowerCase());
         const savedToken = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '' : '';
-        if (!isRootDevAccount) {
-          let tokenInvalid = !savedToken;
-          if (savedToken) {
-            try {
-              const checkRes = await fetch(`${ApiService.API_BASE_URL}/api/auth/session`, {
-                headers: { Authorization: `Bearer ${savedToken}` },
-                signal: AbortSignal.timeout(5000),
-              });
-              if (checkRes.status === 401) tokenInvalid = true;
-            } catch {
-              /* Keep session if backend is temporarily unreachable */
-            }
+        let tokenInvalid = isRootDevAccount ? false : !savedToken;
+        if (savedToken) {
+          try {
+            const checkRes = await fetch(`${ApiService.API_BASE_URL}/api/auth/session`, {
+              headers: { Authorization: `Bearer ${savedToken}` },
+              signal: AbortSignal.timeout(5000),
+            });
+            if (checkRes.status === 401) tokenInvalid = true;
+          } catch {
+            /* Keep session if backend is temporarily unreachable */
           }
-          if (tokenInvalid) {
+        }
+        if (tokenInvalid) {
             clearQuestOClientStorage(true);
             ApiService.setActiveOrgId('');
             ApiService.setAuthContext({ token: '', role: '', email: '' });
@@ -401,7 +403,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setIsLoading(false);
             }
             return;
-          }
         }
         if (active) {
           setUser(parsed);
@@ -418,7 +419,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       // Do not auto-resume an old Supabase session from prior epoch without fresh login.
-      if (typeof window !== 'undefined' && localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH) {
+      if (epochWasStaleOnBoot || (typeof window !== 'undefined' && localStorage.getItem(AUTH_EPOCH_STORAGE_KEY) !== CURRENT_AUTH_EPOCH)) {
+        epochWasStaleOnBoot = false;
         try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
         await supabase.auth.signOut().catch(() => {});
         if (active) {
@@ -511,17 +513,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       recordAuthAudit(user, 'SESSION_ACTIVE', 'session-restore');
     }
     // Ensure Super Admin session always holds a signed backend JWT for cross-org inspection
+    let cancelled = false;
     if (user.role === 'SUPER_ADMIN' && !localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)) {
       const match = DEV_ACCOUNTS.find((a) => a.email.toLowerCase() === user.email.toLowerCase());
       if (match) {
         void ApiService.loginWithWorkspaceCredentials(match.email, match.password).then((res) => {
-          if (res.ok && res.token) {
-            localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, res.token);
-            ApiService.setAuthContext({ token: res.token });
-          }
+          if (cancelled || !res.ok || !res.token) return;
+          localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, res.token);
+          ApiService.setAuthContext({ token: res.token });
         });
       }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [user?.email, user?.role]);
 
   /**
@@ -569,9 +574,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const remote = await ApiService.loginWithWorkspaceCredentials(account.email, account.password).catch(() => ({
       ok: false,
       status: 0,
+      message: undefined,
       user: undefined,
       token: undefined,
     }));
+    if (!remote.ok && (remote.status === 401 || remote.status === 403)) {
+      return { success: false, message: remote.message || 'Invalid root credentials.' };
+    }
     const devUser = remote.ok && remote.user ? remote.user : makeUserFromDevAccount(account);
     applySession(devUser, null, remote.ok && remote.token ? remote.token : '');
     recordAuthAudit(
@@ -592,6 +601,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(org));
       } catch {}
     }
+    void ApiService.getCurrentWorkspace(org.id, user.email).then((ws) => {
+      if (ws) setWorkspace(ws);
+    });
     void ApiService.recordSecurityEvent({
       category: 'AUTH',
       action: 'TENANT_WORKSPACE_ENTERED',
@@ -629,8 +641,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user]);
 
   const impersonateMember = useCallback(
-    (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>) => {
+    (persona: Omit<ImpersonatedUserPersona, 'isSimulatedRole'>, orgOverride?: TenantOrgItem) => {
       if (!user || user.role !== 'SUPER_ADMIN') return;
+      const targetOrg = orgOverride || activeTenantOrg;
       const fullPersona: ImpersonatedUserPersona = { ...persona, isSimulatedRole: false };
       ApiService.setAuthContext({ role: persona.role, email: persona.email });
       setImpersonatedUserState(fullPersona);
@@ -648,9 +661,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         actorEmail: user.email,
         actorName: user.name,
         actorRole: 'SUPER_ADMIN',
-        companyId: activeTenantOrg?.id || GOVERNING_ORG_ID,
+        companyId: targetOrg?.id || GOVERNING_ORG_ID,
         method: 'impersonate-member',
-        metadata: { targetEmail: persona.email, targetRole: persona.role, orgName: activeTenantOrg?.name },
+        metadata: { targetEmail: persona.email, targetRole: persona.role, orgName: targetOrg?.name },
       });
     },
     [user, activeTenantOrg]
@@ -698,14 +711,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const exitToGoverningOrg = useCallback(() => {
     const prevOrg = activeTenantOrg;
     ApiService.setActiveOrgId('');
+    if (user) {
+      ApiService.setAuthContext({ role: user.role, email: user.email });
+    }
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
     setImpersonatedUserState(null);
+    setWorkspace(null);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
         localStorage.removeItem(ASSUMED_ROLE_STORAGE_KEY);
         localStorage.removeItem(IMPERSONATED_USER_STORAGE_KEY);
+        localStorage.removeItem(IMPERSONATE_VISIT_ALL_KEY);
       } catch {}
     }
     if (user && prevOrg) {
@@ -949,11 +967,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
-    if (user) {
-      recordAuthAudit(user, 'USER_LOGOUT', 'manual-signout');
+    const currentUser = user;
+    if (currentUser) {
+      recordAuthAudit(currentUser, 'USER_LOGOUT', 'manual-signout');
     }
     ApiService.setActiveOrgId('');
     ApiService.setAuthContext({ token: '', role: '', email: '' });
+    setUser(null);
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
     setImpersonatedUserState(null);
@@ -965,7 +985,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await supabase.auth.signOut();
       } catch {}
     }
-    setUser(null);
   }, [user]);
 
   const effectiveUser = useMemo<User | null>(() => {

@@ -64,6 +64,22 @@ function formatDisplayUrl(rawUrl: string): string {
   }
 }
 
+function htmlToReadableText(html: string): string {
+  return html
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, ' ')
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function FormattedEmailText({ text }: { text: string }) {
   const lines = (text || '').split(/\r?\n/);
   const tokenRe = /(https?:\/\/[^\s)<>\]"']+)/g;
@@ -79,18 +95,22 @@ function FormattedEmailText({ text }: { text: string }) {
           <p key={lineIdx} className="min-w-0">
             {parts.map((part, idx) => {
               if (/^https?:\/\//i.test(part)) {
+                const cleanUrl = part.replace(/[.,;!?]+$/, '');
+                const trailing = part.slice(cleanUrl.length);
                 return (
-                  <a
-                    key={idx}
-                    href={part}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={part}
-                    className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline font-medium break-all"
-                  >
-                    <span>{formatDisplayUrl(part)}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0 inline" />
-                  </a>
+                  <React.Fragment key={idx}>
+                    <a
+                      href={cleanUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={cleanUrl}
+                      className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline font-medium break-all"
+                    >
+                      <span>{formatDisplayUrl(cleanUrl)}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 inline" />
+                    </a>
+                    {trailing}
+                  </React.Fragment>
                 );
               }
               return <React.Fragment key={idx}>{part}</React.Fragment>;
@@ -321,11 +341,21 @@ export const HrMailPage: React.FC = () => {
   };
 
   const startReply = (m: HrReceivedMail) => {
-    const addr = m.from.trim().toLowerCase();
-    if (EMAIL_RE.test(addr)) setTo([addr]);
+    const rawFrom = m.from.trim();
+    const angleMatch = rawFrom.match(/<([^>\s]+@[^>\s]+)>/);
+    const addr = (angleMatch ? angleMatch[1] : rawFrom).trim().toLowerCase();
+    setTo(EMAIL_RE.test(addr) ? [addr] : []);
+    setCc([]);
+    setBcc([]);
+    setBody('');
+    setFiles([]);
+    setNotes(null);
+    setUndo(null);
+    setGrounded(null);
     setSubject(m.subject.toLowerCase().startsWith('re:') ? m.subject : `Re: ${m.subject}`);
     setSelectedMail(null);
     setBanner({ tone: 'ok', text: `Replying to ${m.fromName || m.from}.` });
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
@@ -855,7 +885,15 @@ export const HrMailPage: React.FC = () => {
                       className="w-full h-[58vh] min-h-[380px] rounded-xl border border-zinc-200/80 dark:border-zinc-700 bg-white"
                     />
                   ) : (
-                    <FormattedEmailText text={cached?.text || '(Empty message)'} />
+                    <FormattedEmailText
+                      text={
+                        cached?.text && cached.text !== '(Empty message)'
+                          ? cached.text
+                          : cached?.html
+                          ? htmlToReadableText(cached.html) || '(Empty message)'
+                          : '(Empty message)'
+                      }
+                    />
                   )}
                 </div>
               </div>
@@ -935,8 +973,8 @@ export const HrMailPage: React.FC = () => {
                 </div>
                 {mail.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {mail.attachments.map((a) => (
-                      <span key={a.filename} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300">
+                    {mail.attachments.map((a, idx) => (
+                      <span key={`${a.filename}-${a.size}-${idx}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300">
                         <Paperclip className="w-3 h-3" /> {a.filename} ({kb(a.size)})
                       </span>
                     ))}

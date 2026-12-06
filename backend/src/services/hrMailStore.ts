@@ -48,6 +48,7 @@ export const HrMailStore = {
     save();
   },
   list(orgId: string): SentMailRecord[] {
-    return history.filter((h) => h.orgId === orgId);
+    const low = String(orgId || '').trim().toLowerCase();
+    return history.filter((h) => h.orgId.toLowerCase() === low);
   },
 };

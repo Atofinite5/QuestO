@@ -201,6 +201,8 @@ export const PlatformAdminPage: React.FC = () => {
         notifyAction(label);
         const updatedAudit = await ApiService.getPlatformAuditLogs();
         setAuditLogs(updatedAudit);
+      } else {
+        notifyAction('Organization update failed — please retry');
       }
     } finally {
       setUpdatingOrgId(null);
@@ -1038,9 +1040,10 @@ export const PlatformAdminPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  disabled={isProvisioning}
+                  className="px-5 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  Provision Org
+                  {isProvisioning ? 'Provisioning...' : 'Provision Org'}
                 </button>
               </div>
             </form>

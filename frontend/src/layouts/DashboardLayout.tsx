@@ -191,9 +191,10 @@ export const DashboardLayout: React.FC = () => {
   };
 
   const handleReturnToGoverningOrg = () => {
+    const prevOrgId = activeTenantOrg?.id;
     exitToGoverningOrg();
     resetWorkspaceOverlays();
-    navigate('/app/platform', { replace: true });
+    navigate(prevOrgId ? `/app/platform/orgs/${encodeURIComponent(prevOrgId)}` : '/app/platform', { replace: true });
   };
 
   const handleRotatePassword = async (e: React.FormEvent) => {
@@ -377,8 +378,8 @@ export const DashboardLayout: React.FC = () => {
 
       {/* Bottom Dock: Settings, Org Switcher, Workspace Code & Profile */}
       <div className="px-3 pb-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2 shrink-0">
-        {/* Settings link — only inside a Tenant Organization when the user has settings clearance */}
-        {!isGoverningMode && (superAdminAllAccess || PERMISSIONS.canAccessSettings(user)) && (
+        {/* Settings link — visible to all workspace members inside a Tenant Organization (personal GitHub & Account) */}
+        {!isGoverningMode && (
           <NavLink
             to="/app/settings"
             onClick={() => setMobileMenuOpen(false)}
@@ -466,7 +467,7 @@ export const DashboardLayout: React.FC = () => {
                 <div className="p-1 space-y-0.5">
                   <button
                     type="button"
-                    onClick={() => { navigate('/app/team'); setUserMenuOpen(false); }}
+                    onClick={() => { navigate(isGoverningMode ? '/app/users' : '/app/team'); setUserMenuOpen(false); }}
                     className="flex items-center gap-2 w-full px-2.5 py-2 rounded-xl text-xs text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors font-medium cursor-pointer"
                   >
                     <Users className="w-3.5 h-3.5" />
@@ -592,7 +593,7 @@ export const DashboardLayout: React.FC = () => {
                 <span>{copiedCodeHeader ? 'Code Copied' : workspace.inviteCode}</span>
               </button>
             )}
-            {isFunctional && user?.companyId && (
+            {isFunctional && user?.companyId && !activeTenantOrg && (
               <div className="hidden md:inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
                 {(['DEVELOPER', 'MARKETER', 'OTHER'] as FunctionalRole[]).map((track) => (
                   <button

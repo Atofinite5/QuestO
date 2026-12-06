@@ -36,10 +36,21 @@ interface AgentProposedAction {
 
 aiRouter.post('/agent', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
+  const auth = await authenticateRequestActor(req.headers, orgId);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ status: 'error', message: auth.message });
+  }
+  const authedActor = auth.actor;
   const userPrompt = String(req.body?.prompt || 'Executive workspace brief').trim();
-  const role = String(req.body?.role || 'CTO').toUpperCase();
+  const role =
+    authedActor.role === 'SUPER_ADMIN'
+      ? String(req.body?.role || authedActor.role).toUpperCase()
+      : String(authedActor.role).toUpperCase();
   const userName = String(req.body?.userName || '').trim();
-  const userEmail = String(req.body?.userEmail || '').trim().toLowerCase();
+  const userEmail =
+    authedActor.role === 'SUPER_ADMIN'
+      ? String(req.body?.userEmail || authedActor.email).trim().toLowerCase()
+      : authedActor.email.toLowerCase();
   const currentRoute = String(req.body?.currentRoute || '/app');
   const history = Array.isArray(req.body?.history) ? req.body.history.slice(-4) : [];
 
@@ -76,9 +87,9 @@ aiRouter.post('/agent', async (req, res) => {
   const authHeader = String(req.headers.authorization || '').trim();
   const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
   const tokenPayload = bearer ? verifyAuthToken(bearer) : null;
-  const iamUser = userEmail ? await DataService.getWorkspaceUserByEmail(userEmail) : null;
+  const iamUser = userEmail ? await DataService.getWorkspaceUserByEmail(userEmail, orgId) : null;
   const effectivePerms = new Set<PermissionKey>(
-    tokenPayload?.role === 'SUPER_ADMIN'
+    authedActor.role === 'SUPER_ADMIN' && tokenPayload?.role === 'SUPER_ADMIN'
       ? computeEffectivePermissions('SUPER_ADMIN')
       : iamUser
       ? computeEffectivePermissions(iamUser.role, iamUser.permissionGrants, iamUser.permissionRevokes, Boolean(iamUser.isCreator))
@@ -399,15 +410,22 @@ aiRouter.post('/agent', async (req, res) => {
 
 aiRouter.post('/agent/execute', async (req, res) => {
   const orgId = resolveRequestOrgId(req);
+  const auth = await authenticateRequestActor(req.headers, orgId);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ status: 'error', message: auth.message });
+  }
+  const authedActor = auth.actor;
   const { actionType, role, payload } = req.body || {};
-  const authHeader = String(req.headers.authorization || '').trim();
-  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-  const tokenPayload = bearer ? verifyAuthToken(bearer) : null;
-  const actorEmail = String(req.body?.actorEmail || tokenPayload?.email || 'sentinel-copilot@questo.app').trim().toLowerCase();
-  const iamActor = await DataService.getWorkspaceUserByEmail(actorEmail);
-  const actorRole = String(iamActor?.role || role || tokenPayload?.role || '').toUpperCase();
+  const isSuperAdmin = authedActor.role.toUpperCase() === 'SUPER_ADMIN';
+  const actorEmail = (isSuperAdmin && req.body?.actorEmail ? String(req.body.actorEmail) : authedActor.email)
+    .trim()
+    .toLowerCase();
+  const iamActor = await DataService.getWorkspaceUserByEmail(actorEmail, orgId);
+  const actorRole = String(
+    isSuperAdmin ? (req.body?.role || 'SUPER_ADMIN') : (iamActor?.role || authedActor.role || '')
+  ).toUpperCase();
   const perms = new Set<PermissionKey>(
-    tokenPayload?.role === 'SUPER_ADMIN'
+    isSuperAdmin && !req.body?.role
       ? computeEffectivePermissions('SUPER_ADMIN')
       : iamActor
       ? computeEffectivePermissions(iamActor.role, iamActor.permissionGrants, iamActor.permissionRevokes, Boolean(iamActor.isCreator))

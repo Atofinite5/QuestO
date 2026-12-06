@@ -80,7 +80,8 @@ export const LoginPage: React.FC = () => {
       const b64 = googleOnboardingParam.split('.')[0]?.replace(/-/g, '+').replace(/_/g, '/');
       if (!b64) return null;
       const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
-      const parsed = JSON.parse(atob(padded)) as { email?: string; name?: string };
+      const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { email?: string; name?: string };
       if (!parsed?.email) return null;
       return { email: parsed.email, name: parsed.name || parsed.email.split('@')[0] };
     } catch {
@@ -96,6 +97,8 @@ export const LoginPage: React.FC = () => {
       setTab(emailParam ? 'signin' : 'join');
       if (emailParam) setHasEmailInvite(true);
     }
+    if (emailParam && inviteParam) setHasEmailInvite(true);
+    else if (!inviteParam) setHasEmailInvite(false);
   }, [inviteParam, emailParam]);
 
   useEffect(() => {
@@ -115,6 +118,7 @@ export const LoginPage: React.FC = () => {
           if (res.name && !name.trim()) setName(res.name);
         } else {
           setResolvedInvite(null);
+          if (!emailParam || !inviteParam) setHasEmailInvite(false);
         }
       });
     }, 200);

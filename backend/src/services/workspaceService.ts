@@ -267,7 +267,8 @@ export function isWorkspaceCreator(workspaceId?: string, email?: string): boolea
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail) return false;
   if (workspaceId) {
-    const ws = db.workspaces.find((w) => w.workspaceId === workspaceId);
+    const lowId = workspaceId.trim().toLowerCase();
+    const ws = db.workspaces.find((w) => w.workspaceId.toLowerCase() === lowId);
     return Boolean(ws && ws.ownerEmail.toLowerCase() === cleanEmail);
   }
   return db.workspaces.some((w) => w.ownerEmail.toLowerCase() === cleanEmail);
@@ -974,7 +975,7 @@ export async function joinWorkspaceByInviteCode(params: {
       )
     : undefined;
 
-  if (!ws && (validIamPw || validAccPw || validSbPw)) {
+  if (!code && !ws && (validIamPw || validAccPw || validSbPw)) {
     const fallbackOrgId = iam?.orgId || acc?.defaultWorkspaceId || acc?.workspaceIds[0];
     if (fallbackOrgId) {
       ws = (await hydrateWorkspaceForOrg(fallbackOrgId)) || undefined;
@@ -1030,9 +1031,10 @@ export async function joinWorkspaceByInviteCode(params: {
     db.users.push(acc);
   }
 
-  const matchingInvite = ws.invites.find(
-    (inv) => inv.email.toLowerCase() === email || (code && inv.code.toUpperCase() === code)
-  );
+  const matchingInvite =
+    ws.invites.find((inv) => inv.email.toLowerCase() === email && inv.status === 'Pending') ||
+    ws.invites.find((inv) => inv.email.toLowerCase() === email) ||
+    (code ? ws.invites.find((inv) => inv.code.toUpperCase() === code && (!inv.email || inv.email.toLowerCase() === email)) : undefined);
   const existingMember = ws.members.find((m) => m.email.toLowerCase() === email);
   const preAssignedRole =
     (iam && (!iam.orgId || normalizeOrgId(iam.orgId) === ws.workspaceId) ? iam.role : undefined) ||
@@ -1833,7 +1835,7 @@ export async function joinOrLoginViaSlackOAuth(params: {
     await syncMemberToTeam(member, ws.ownerEmail, ws.workspaceId);
 
     const resolved = await resolveMemberPermissions(ws, member);
-    publicUser = buildPublicUser(acc, ws, member, resolved.permissions, resolved.isCreator);
+    publicUser = buildPublicUser(acc, ws, member, resolved.permissions, false);
     workspaceView = sanitizeWorkspaceView(ws, member.role, params.frontendOrigin);
   } else {
     await DataService.upsertTeamMember({
@@ -1971,6 +1973,7 @@ export async function handleGoogleAuthCallback(params: {
     throw err;
   }
 
+  const cleanInvite = String(params.inviteCode || '').trim().toUpperCase();
   const iam = await DataService.getWorkspaceUserByEmail(email);
   if (iam && iam.status === 'Suspended') {
     const err = new Error('Your account has been suspended by your Organizational Head.');
@@ -1979,13 +1982,19 @@ export async function handleGoogleAuthCallback(params: {
   }
 
   const teamFallback = !iam ? (await DataService.getTeam()).find((m) => m.email.toLowerCase() === email) : undefined;
-  const cleanInvite = String(params.inviteCode || '').trim().toUpperCase();
-  const lookupOrgId = iam?.orgId || teamFallback?.orgId;
+  const inviteWs = cleanInvite
+    ? db.workspaces.find(
+        (w) =>
+          w.inviteCode.toUpperCase() === cleanInvite ||
+          w.invites.some((inv) => inv.code.toUpperCase() === cleanInvite && (!inv.email || inv.email.toLowerCase() === email))
+      )
+    : undefined;
+  const lookupOrgId = inviteWs?.workspaceId || iam?.orgId || teamFallback?.orgId;
   let ws =
-    (lookupOrgId ? db.workspaces.find((w) => w.workspaceId === lookupOrgId) : undefined) ||
+    inviteWs ||
+    (lookupOrgId ? db.workspaces.find((w) => w.workspaceId.toLowerCase() === lookupOrgId.toLowerCase()) : undefined) ||
     db.workspaces.find((w) => w.members.some((m) => m.email.toLowerCase() === email)) ||
-    db.workspaces.find((w) => w.invites.some((inv) => inv.email.toLowerCase() === email && inv.status === 'Pending')) ||
-    (cleanInvite ? db.workspaces.find((w) => w.inviteCode.toUpperCase() === cleanInvite) : undefined);
+    db.workspaces.find((w) => w.invites.some((inv) => inv.email.toLowerCase() === email && inv.status === 'Pending'));
 
   if (!ws && lookupOrgId) {
     ws = (await hydrateWorkspaceForOrg(lookupOrgId)) || undefined;
@@ -1994,11 +2003,18 @@ export async function handleGoogleAuthCallback(params: {
   if (iam || ws || teamFallback) {
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
     const resolvedOrgId = ws?.workspaceId || lookupOrgId || 'questo-default-org';
+    const orgsList = await DataService.getOrgs().catch(() => []);
+    const existingMatchedOrg = orgsList.find((o) => o.id.toLowerCase() === resolvedOrgId.toLowerCase());
+    if (existingMatchedOrg?.status === 'SUSPENDED') {
+      const err = new Error('This organization has been suspended by Platform Governance.');
+      (err as any).statusCode = 403;
+      throw err;
+    }
     const pendingInvite = ws?.invites.find((inv) => inv.email.toLowerCase() === email);
     let member = ws?.members.find((m) => m.email.toLowerCase() === email);
 
     const role = String(iam?.role || member?.role || pendingInvite?.role || teamFallback?.role || 'DEVELOPER').toUpperCase();
-    const isCreator = Boolean(ws && ws.ownerEmail.toLowerCase() === email) || Boolean(iam?.isCreator);
+    const isCreator = Boolean(ws && ws.ownerEmail.toLowerCase() === email);
 
     let acc = db.users.find((u) => u.email.toLowerCase() === email);
     if (!acc) {
@@ -2166,7 +2182,7 @@ export async function joinWorkspaceViaGoogle(params: {
       w.inviteCode.toUpperCase() === code ||
       w.invites.some((inv) => inv.code.toUpperCase() === code && (!inv.email || inv.email.toLowerCase() === email))
   );
-  if (!ws && existingIam?.orgId) {
+  if (!ws && !code && existingIam?.orgId) {
     ws = (await hydrateWorkspaceForOrg(existingIam.orgId)) || undefined;
   }
   if (!ws) {

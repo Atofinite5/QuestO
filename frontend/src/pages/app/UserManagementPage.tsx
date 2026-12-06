@@ -398,9 +398,13 @@ export const UserManagementPage: React.FC = () => {
     ]
       .filter(Boolean)
       .join('\n');
-    await navigator.clipboard.writeText(text);
-    setCopiedCreds(true);
-    setTimeout(() => setCopiedCreds(false), 2500);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      setTimeout(() => setCopiedCreds(false), 2500);
+    } catch {
+      setBanner({ ok: false, text: 'Clipboard access blocked — copy credentials manually above.' });
+    }
   };
 
   return (
@@ -722,7 +726,14 @@ export const UserManagementPage: React.FC = () => {
                           </p>
                           <button
                             type="button"
-                            onClick={() => setShowInviteModal(true)}
+                            onClick={() => {
+                              setInviteName('');
+                              setInviteEmail('');
+                              setInvitePosition('');
+                              setInviteNote('');
+                              setCustomizeInvitePerms(false);
+                              setShowInviteModal(true);
+                            }}
                             className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold cursor-pointer"
                           >
                             <UserPlus className="w-3.5 h-3.5" />
@@ -855,10 +866,16 @@ export const UserManagementPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isBusy}
+                                  disabled={isBusy || isSelf || (Boolean(item.isCreator) && !user?.isCreator)}
                                   onClick={() => void handleResetCredentials(item)}
-                                  title="Reset temporary password & resend onboarding email"
-                                  className="p-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 cursor-pointer disabled:opacity-50"
+                                  title={
+                                    item.isCreator && !user?.isCreator
+                                      ? 'Only the Workspace Creator can reset Creator credentials'
+                                      : isSelf
+                                      ? 'Use Settings to change your own password'
+                                      : 'Reset temporary password & resend onboarding email'
+                                  }
+                                  className="p-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <KeyRound className="w-3.5 h-3.5" />
                                 </button>

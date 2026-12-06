@@ -441,7 +441,7 @@ githubWebhookRouter.post(
 githubApiRouter.get('/metrics', (req: Request, res: Response) => {
   const orgId = resolveRequestOrgId(req);
   const prs = orgId
-    ? store.pullRequests.filter((p) => !p.orgId || p.orgId.toLowerCase() === orgId.toLowerCase())
+    ? store.pullRequests.filter((p) => p.orgId && p.orgId.toLowerCase() === orgId.toLowerCase())
     : store.pullRequests;
   const merged = prs.filter((p) => p.state === 'merged' && typeof p.cycleTimeHours === 'number');
   const reviewed = prs.filter((p) => typeof p.timeToFirstReviewHours === 'number');
@@ -524,6 +524,7 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
   const firstName = name.split(/\s+/)[0] || '';
 
   const candidatePrs = store.pullRequests.filter((p) => {
+    if (orgId && p.orgId && p.orgId.toLowerCase() !== orgId.toLowerCase()) return false;
     const matchTask = Boolean(p.linkedTaskId && linkedIds.has(p.linkedTaskId.toUpperCase()));
     const matchLogin = Boolean(githubLogin && p.authorLogin.toLowerCase() === githubLogin);
     const matchName = Boolean(firstName.length >= 4 && p.authorLogin.toLowerCase().includes(firstName));
@@ -567,11 +568,21 @@ githubApiRouter.get('/trial-scorecard', async (req: Request, res: Response) => {
 });
 
 /* ─── Independent Work, PR Check & Code Quality Verification ── */
-githubApiRouter.get('/verifications', (_req: Request, res: Response) => {
+githubApiRouter.get('/verifications', (req: Request, res: Response) => {
+  const orgId = resolveRequestOrgId(req);
+  const entries = Object.values(store.workVerifications);
+  // Keep verifications scoped when an org context is present
+  const filtered = orgId
+    ? entries.filter((v) => {
+        if (v.targetType !== 'task') return true;
+        const task = store.tasks.find((t) => t.taskId.toUpperCase() === v.targetId.toUpperCase());
+        return !task?.orgId || task.orgId.toLowerCase() === orgId.toLowerCase();
+      })
+    : entries;
   res.json({
     status: 'success',
     verifications: store.workVerifications,
-    list: Object.values(store.workVerifications),
+    list: filtered,
   });
 });
 

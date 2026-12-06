@@ -62,7 +62,12 @@ function readBearerPayload(req: Request) {
   return bearer ? verifyAuthToken(bearer) : null;
 }
 
-function resolveCallerIdentity(req: Request): { orgId: string; actorEmail: string; isSuperAdmin: boolean } {
+function resolveCallerIdentity(req: Request): {
+  authenticated: boolean;
+  orgId: string;
+  actorEmail: string;
+  isSuperAdmin: boolean;
+} {
   const payload = readBearerPayload(req);
   const rawOrg =
     resolveRequestOrgId(req) ||
@@ -70,15 +75,12 @@ function resolveCallerIdentity(req: Request): { orgId: string; actorEmail: strin
   const orgId = rawOrg.toLowerCase() || 'default';
   const isSuperAdmin = payload?.role === 'SUPER_ADMIN';
   const headerActor = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
-  const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
 
-  let actorEmail = '';
-  if (payload) {
-    actorEmail = isSuperAdmin ? headerActor || payload.email.toLowerCase() : payload.email.toLowerCase();
-  } else {
-    actorEmail = headerActor || queryEmail;
+  if (!payload) {
+    return { authenticated: false, orgId, actorEmail: '', isSuperAdmin: false };
   }
-  return { orgId, actorEmail, isSuperAdmin };
+  const actorEmail = isSuperAdmin ? headerActor || payload.email.toLowerCase() : payload.email.toLowerCase();
+  return { authenticated: true, orgId, actorEmail, isSuperAdmin };
 }
 
 async function authorizeIntegrationAction(
@@ -99,15 +101,42 @@ async function authorizeIntegrationAction(
   }
 
   const headerOrg = resolveRequestOrgId(req);
+  const rawBodyOrg = typeof req.body?.companyId === 'string' ? req.body.companyId.trim() : '';
+  const canonicalOrg = headerOrg || rawBodyOrg || payload.orgId || '';
   const effectiveOrg = (
     payload.role === 'SUPER_ADMIN'
-      ? headerOrg || String(req.body?.companyId || payload.orgId || '').trim()
-      : headerOrg || payload.orgId
+      ? canonicalOrg
+      : headerOrg || payload.orgId || ''
   ).toLowerCase() || 'default';
 
   const headerActor = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
   const actingEmail =
     payload.role === 'SUPER_ADMIN' && headerActor ? headerActor : payload.email.toLowerCase();
+
+  const dbUser = await DataService.getWorkspaceUserByEmail(payload.email, effectiveOrg);
+  if (dbUser && dbUser.status === 'Suspended') {
+    res.status(403).json({ status: 'error', message: 'Your account is suspended.' });
+    return null;
+  }
+  if (
+    payload.role !== 'SUPER_ADMIN' &&
+    dbUser?.orgId &&
+    effectiveOrg !== 'default' &&
+    dbUser.orgId.toLowerCase() !== effectiveOrg
+  ) {
+    res.status(403).json({ status: 'error', message: 'Cross-organization integration access denied.' });
+    return null;
+  }
+  if (
+    payload.role !== 'SUPER_ADMIN' &&
+    payload.orgId &&
+    effectiveOrg !== 'default' &&
+    payload.orgId.toLowerCase() !== effectiveOrg &&
+    !(dbUser?.orgId && dbUser.orgId.toLowerCase() === effectiveOrg)
+  ) {
+    res.status(403).json({ status: 'error', message: 'Cross-organization integration access denied.' });
+    return null;
+  }
 
   // GitHub OAuth & personal sync/disconnect belong to each signed-in user personally.
   if (id === 'github') {
@@ -119,13 +148,8 @@ async function authorizeIntegrationAction(
     };
   }
 
-  const dbUser = await DataService.getWorkspaceUserByEmail(payload.email);
   if (dbUser) {
-    if (dbUser.status === 'Suspended') {
-      res.status(403).json({ status: 'error', message: 'Your account is suspended.' });
-      return null;
-    }
-    const creator = Boolean(dbUser.isCreator) || isWorkspaceCreator(dbUser.orgId, dbUser.email);
+    const creator = Boolean(dbUser.isCreator) || isWorkspaceCreator(dbUser.orgId || effectiveOrg, dbUser.email);
     const perms = computeEffectivePermissions(dbUser.role, dbUser.permissionGrants, dbUser.permissionRevokes, creator);
     const isHierarchy = INTEGRATION_ADMIN_ROLES.has(dbUser.role) || creator;
     const canManage =
@@ -141,7 +165,7 @@ async function authorizeIntegrationAction(
     return { email: actingEmail, role: dbUser.role, orgId: effectiveOrg, isSuperAdmin: dbUser.role === 'SUPER_ADMIN' };
   }
 
-  const creator = isWorkspaceCreator(payload.orgId, payload.email);
+  const creator = isWorkspaceCreator(payload.orgId || effectiveOrg, payload.email);
   const perms = computeEffectivePermissions(payload.role, undefined, undefined, creator);
   const isHierarchy = INTEGRATION_ADMIN_ROLES.has(payload.role) || creator;
   const canManage =
@@ -343,7 +367,10 @@ function primaryFrontendOrigin(): string {
 
 function getOAuthCreds(id: string): { clientId: string; clientSecret: string; appSlug?: string } {
   if (id === 'google' || isGoogleProvider(id)) {
-    return { clientId: env.googleClientId, clientSecret: env.googleClientSecret };
+    if (env.googleClientId && env.googleClientSecret) {
+      return { clientId: env.googleClientId, clientSecret: env.googleClientSecret };
+    }
+    return store.oauthApps.mail || store.oauthApps[id as IntegrationProviderId] || { clientId: '', clientSecret: '' };
   }
   if (id === 'github') {
     if (env.githubClientId && env.githubClientSecret) {
@@ -476,7 +503,10 @@ integrationsRouter.param('id', (req: Request, res: Response, next, id: string) =
 
 /* ─── List Real Connectors & Telemetry ───────────────────────── */
 integrationsRouter.get('/', (req: Request, res: Response) => {
-  const { orgId, actorEmail } = resolveCallerIdentity(req);
+  const { authenticated, orgId, actorEmail } = resolveCallerIdentity(req);
+  if (!authenticated) {
+    return res.status(401).json({ status: 'error', message: 'Authentication token is required.' });
+  }
   const connectors = getEnrichedConnectors(orgId, actorEmail);
   const signals = store.integrationSignals
     .filter((sig) => {
@@ -538,7 +568,7 @@ integrationsRouter.post('/:id/oauth/config', async (req: Request, res: Response)
 integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Response) => {
   const code = String(req.query.code || '');
   if (!code) {
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=missing_manifest_code`);
+    return res.redirect(`${primaryFrontendOrigin()}/app/settings?oauth_error=missing_manifest_code`);
   }
 
   try {
@@ -575,7 +605,7 @@ integrationsRouter.get('/github/manifest/callback', async (req: Request, res: Re
     return res.redirect(`${env.publicUrl}/api/integrations/github/oauth/start`);
   } catch (err) {
     const msg = encodeURIComponent(err instanceof Error ? err.message : 'GitHub app creation failed');
-    return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=${msg}`);
+    return res.redirect(`${primaryFrontendOrigin()}/app/settings?oauth_error=${msg}`);
   }
 });
 
@@ -616,7 +646,10 @@ function createSlackJoinHandoff(payload: { user: unknown; workspace: unknown; to
 
 /* ─── Per-Developer GitHub OAuth Status & Repo Discovery ─────── */
 integrationsRouter.get('/github/status', async (req: Request, res: Response) => {
-  const { orgId, actorEmail } = resolveCallerIdentity(req);
+  const { authenticated, orgId, actorEmail } = resolveCallerIdentity(req);
+  if (!authenticated) {
+    return res.status(401).json({ status: 'error', message: 'Authentication token is required.' });
+  }
   const devAuth = getUserGithubAuth(orgId, actorEmail);
   const token = devAuth?.accessToken || '';
 
@@ -913,7 +946,19 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       const reposJson = reposRes?.ok ? ((await reposRes.json().catch(() => [])) as Array<{ full_name?: string }>) : [];
       const repoNames = Array.isArray(reposJson) ? reposJson.map((r) => r.full_name || '').filter(Boolean) : [];
       const targetRepo = repoNames[0] || '';
-      const boundEmail = (decodedState?.email || userJson.email || '').trim().toLowerCase();
+      let boundEmail = (decodedState?.email || userJson.email || '').trim().toLowerCase();
+      if (!boundEmail) {
+        try {
+          const emRes = await fetch('https://api.github.com/user/emails', { headers: ghHeaders, signal: AbortSignal.timeout(6000) });
+          if (emRes.ok) {
+            const emList = (await emRes.json().catch(() => [])) as Array<{ email?: string; primary?: boolean; verified?: boolean }>;
+            const primaryVerified = emList.find((e) => e.primary && e.verified) || emList.find((e) => e.verified) || emList[0];
+            if (primaryVerified?.email) boundEmail = primaryVerified.email.trim().toLowerCase();
+          }
+        } catch {
+          /* ignore email scope fallback */
+        }
+      }
 
       // Auto-pull recent PRs for the active repository on 1-click sign-in
       let pulledPrCount = 0;
@@ -1000,7 +1045,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
     if (id === 'slack') {
       const decodedState = decodeOAuthState(state, creds.clientSecret);
       if (!decodedState) {
-        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+        return res.redirect(`${primaryFrontendOrigin()}/app/settings?oauth_error=invalid_oauth_state`);
       }
       const redirectUri = `${env.publicUrl}/api/integrations/slack/oauth/callback`;
       const form = new URLSearchParams({
@@ -1049,7 +1094,7 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
         const linkedWs = Object.values(store.workspaceSlackAuth).find((w) => w.teamId === slackTeamId);
         if (!linkedWs) {
           return res.redirect(
-            `${env.frontendUrl}/login?oauth_error=${encodeURIComponent(
+            `${primaryFrontendOrigin()}/login?oauth_error=${encodeURIComponent(
               `No QuestO organization is linked to Slack workspace "${slackTeamName}". Ask your workspace admin to connect Slack in Settings first.`
             )}`
           );
@@ -1078,11 +1123,11 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
           email: userEmail,
           name: userName,
           requestedRole: decodedState.role,
-          frontendOrigin: env.frontendUrl,
+          frontendOrigin: primaryFrontendOrigin(),
         });
 
         const handoffCode = createSlackJoinHandoff(joined);
-        return res.redirect(`${env.frontendUrl}/login?slack_code=${encodeURIComponent(handoffCode)}`);
+        return res.redirect(`${primaryFrontendOrigin()}/login?slack_code=${encodeURIComponent(handoffCode)}`);
       }
 
       const connector = store.integrations.find((c) => c.id === 'slack')!;
@@ -1197,14 +1242,14 @@ integrationsRouter.get('/:id/oauth/callback', async (req: Request, res: Response
       });
       const returnPath = sanitizeRelativeRedirect(decodedState.returnTo, '/app/settings');
       return res.redirect(
-        `${env.frontendUrl}${returnPath}?connected=slack&team=${encodeURIComponent(teamName)}&channels=${channels.length}&members=${memberCount}`
+        `${frontendOrigin}${returnPath}?connected=slack&team=${encodeURIComponent(teamName)}&channels=${channels.length}&members=${memberCount}`
       );
     }
 
     if (id === 'teams') {
       const decodedState = decodeOAuthState(state, creds.clientSecret);
       if (!decodedState) {
-        return res.redirect(`${env.frontendUrl}/app/settings?oauth_error=invalid_oauth_state`);
+        return res.redirect(`${primaryFrontendOrigin()}/app/settings?oauth_error=invalid_oauth_state`);
       }
       const targetOrgId = (decodedState.companyId || 'default').trim().toLowerCase() || 'default';
       const redirectUri = `${env.publicUrl}/api/integrations/teams/oauth/callback`;
@@ -2361,6 +2406,9 @@ integrationsRouter.post('/sheets/webhook', async (req: Request, res: Response) =
     if (targetOrg && store.workspaceSheetsAuth[targetOrg]) {
       const synced = await syncWorkspaceGoogleSheet(targetOrg, 'n8n_webhook');
       return res.json({ status: 'success', synced: [synced] });
+    }
+    if (!caller.isSuperAdmin) {
+      return res.json({ status: 'success', synced: [], message: 'Google Sheets is not connected for this organization yet.' });
     }
     const keys = Object.keys(store.workspaceSheetsAuth);
     if (keys.length === 0) {

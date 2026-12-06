@@ -561,9 +561,11 @@ companyRouter.get('/hr-mail/inbox/:uid', async (req, res) => {
     const detail = await getHostingerInboxMessageText(String(req.params.uid || ''));
     return res.json({ status: 'success', ...detail });
   } catch (err) {
-    return res.status(502).json({
+    const msg = err instanceof Error ? err.message : 'Failed to load email body.';
+    const status = /invalid message id/i.test(msg) ? 400 : 502;
+    return res.status(status).json({
       status: 'error',
-      message: err instanceof Error ? err.message : 'Failed to load email body.',
+      message: msg,
     });
   }
 });

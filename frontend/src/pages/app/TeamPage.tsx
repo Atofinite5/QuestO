@@ -409,8 +409,16 @@ export const TeamPage: React.FC = () => {
 
   const handleRemoveMember = async (member: TeamMember) => {
     if (!canManageTeam) return;
+    const iamTarget = iamUsersByEmail[member.email.toLowerCase()];
+    if (iamTarget?.isCreator) {
+      setInviteBanner({ ok: false, text: 'The Workspace Creator cannot be removed from the organization.' });
+      return;
+    }
     if (user?.email && member.email.toLowerCase() === user.email.toLowerCase()) {
       setInviteBanner({ ok: false, text: 'You cannot remove your own currently signed-in account.' });
+      return;
+    }
+    if (typeof window !== 'undefined' && !window.confirm(`Remove ${member.name} (${member.email}) from this organization?`)) {
       return;
     }
     setUpdatingEmail(member.email);
@@ -1103,9 +1111,15 @@ export const TeamPage: React.FC = () => {
                                   <td className="px-6 py-3.5 text-right">
                                     {!member.external && <button
                                       type="button"
-                                      disabled={isBusy || isSelf}
+                                      disabled={isBusy || isSelf || Boolean(iamUsersByEmail[member.email.toLowerCase()]?.isCreator)}
                                       onClick={() => void handleRemoveMember(member)}
-                                      title={isSelf ? 'Cannot remove currently active account' : `Remove ${member.name}`}
+                                      title={
+                                        iamUsersByEmail[member.email.toLowerCase()]?.isCreator
+                                          ? 'Workspace Creator cannot be removed'
+                                          : isSelf
+                                          ? 'Cannot remove currently active account'
+                                          : `Remove ${member.name}`
+                                      }
                                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-rose-50 text-zinc-600 hover:text-rose-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-rose-500/15 dark:hover:text-rose-300 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
                                       <Trash2 className="w-3 h-3" />
@@ -1697,7 +1711,12 @@ export const TeamPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setShowInviteModal(false)}
+                onClick={() => {
+                  setShowInviteModal(false);
+                  setInviteName('');
+                  setInviteEmail('');
+                  setInviteNote('');
+                }}
                 className="p-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />

@@ -299,7 +299,8 @@ function resolveRecordOrg(table: string, pk: string, dbOrgId?: unknown): string 
 function filterByOrg<T extends { orgId?: string }>(items: T[], orgId?: string): T[] {
   const clean = normalizeOrgId(orgId);
   if (!clean) return items;
-  return items.filter((item) => (item.orgId || '') === clean);
+  const low = clean.toLowerCase();
+  return items.filter((item) => String(item.orgId || '').toLowerCase() === low);
 }
 
 function omitOrgFields<T extends Record<string, unknown>>(payload: T): Record<string, unknown> {
@@ -693,7 +694,7 @@ async function fetchTableScoped<T extends { orgId?: string }>(
     const { data, error } = await sb
       .from(table)
       .select('*')
-      .eq('org_id', cleanOrg)
+      .ilike('org_id', cleanOrg)
       .order(orderCol, { ascending: false })
       .limit(limit);
     if (!error && data) return data.map(mapper);
@@ -727,7 +728,7 @@ function matchesOrgScope(recordOrgId: string | undefined, scopedOrgId?: string):
   const cleanScope = normalizeOrgId(scopedOrgId);
   if (!cleanScope) return true;
   const cleanRec = normalizeOrgId(recordOrgId);
-  return !cleanRec || cleanRec === cleanScope;
+  return !cleanRec || cleanRec.toLowerCase() === cleanScope.toLowerCase();
 }
 
 /* ─── Unified DataService (Supabase Postgres -> Memory Fallback) ─ */

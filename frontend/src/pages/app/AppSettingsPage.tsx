@@ -147,6 +147,7 @@ const PROVIDER_META: Record<
 
 export const AppSettingsPage: React.FC = () => {
   const { user, logout } = useAuth();
+  const canManageWorkspaceSettings = PERMISSIONS.canAccessSettings(user);
 
   const [settings, setSettings] = useState<BackendSettings>({
     webAppUrl: '',
@@ -189,7 +190,7 @@ export const AppSettingsPage: React.FC = () => {
       ApiService.getBackendHealth(),
       ApiService.getAiStatus(),
       ApiService.getIntegrations(),
-      ApiService.getSlackStatus(user?.companyId),
+      canManageWorkspaceSettings ? ApiService.getSlackStatus(user?.companyId) : Promise.resolve(null),
     ]);
     setHealth(h);
     setAiStatus(ai);
@@ -231,7 +232,14 @@ export const AppSettingsPage: React.FC = () => {
           : `${connected.toUpperCase()} connected directly! Syncing live data...`,
       });
       window.history.replaceState({}, '', window.location.pathname);
-      ApiService.pullIntegrationTool(id).then(() => loadAll());
+      void ApiService.pullIntegrationTool(id).then(async (pullRes) => {
+        await loadAll();
+        setStatusBanner(
+          pullRes.success
+            ? { ok: true, text: pullRes.signal?.summary || `${connected.toUpperCase()} connected and synced live!` }
+            : { ok: false, text: pullRes.message || `${connected.toUpperCase()} connected, but initial sync failed. Try Sync Now.` }
+        );
+      });
       return;
     } else if (oauthError) {
       setStatusBanner({ ok: false, text: `OAuth error: ${oauthError}` });
@@ -479,7 +487,9 @@ export const AppSettingsPage: React.FC = () => {
       )}
 
       {activeTab === 'integrations' && (() => {
-        const visibleConnectors = connectors.filter((c) => c.id !== 'mail');
+        const visibleConnectors = connectors.filter((c) =>
+          canManageWorkspaceSettings ? c.id !== 'mail' : c.id === 'github'
+        );
         const visibleConnectedCount = visibleConnectors.filter((c) => c.enabled).length;
         return (
           <div className="space-y-8">
@@ -488,10 +498,10 @@ export const AppSettingsPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-                    Apps & Tools
+                    {canManageWorkspaceSettings ? 'Apps & Tools' : 'Personal Developer Connections'}
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {visibleConnectedCount} of {visibleConnectors.length || 5} connected · Verified against live external APIs
+                    {visibleConnectedCount} of {visibleConnectors.length || (canManageWorkspaceSettings ? 5 : 1)} connected · Verified against live external APIs
                   </p>
                 </div>
                 <button

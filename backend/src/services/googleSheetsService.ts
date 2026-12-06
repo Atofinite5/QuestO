@@ -276,7 +276,7 @@ export async function syncWorkspaceGoogleSheet(
   account: string;
 }> {
   const key = normalizeOrgKey(orgId);
-  const rec = store.workspaceSheetsAuth[key] || Object.values(store.workspaceSheetsAuth)[0];
+  const rec = store.workspaceSheetsAuth[key];
   if (!rec) {
     throw new Error('No Google Sheets OAuth connection found for this workspace.');
   }

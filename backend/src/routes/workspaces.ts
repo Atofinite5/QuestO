@@ -48,7 +48,10 @@ async function sessionActorEmail(req: Request, res: Response, workspaceId: strin
     res.status(gate.status).json({ status: 'error', message: gate.message });
     return null;
   }
-  const claimed = String(req.body?.actorEmail || '').trim().toLowerCase();
+  const claimed = String(req.body?.actorEmail || req.query?.email || '').trim().toLowerCase();
+  if (gate.actor.isSuperAdmin && claimed) {
+    return claimed;
+  }
   if (claimed && claimed !== gate.actor.email) {
     res.status(403).json({ status: 'error', message: 'actorEmail does not match the signed-in account.' });
     return null;
@@ -147,10 +150,7 @@ workspacesRouter.get('/workspaces/current', async (req, res) => {
   const email = await sessionActorEmail(req, res, workspaceId);
   if (!email) return;
   const queried = String(req.query.email || '').trim().toLowerCase();
-  if (queried && queried !== email) {
-    return res.status(403).json({ status: 'error', message: 'You can only load your own workspace membership.' });
-  }
-  const state = await getWorkspaceStateForMember(workspaceId, email, getFrontendOrigin(req.headers.origin));
+  const state = await getWorkspaceStateForMember(workspaceId, queried || email, getFrontendOrigin(req.headers.origin));
   if (!state) {
     return res.status(404).json({ status: 'error', message: 'Workspace membership not found.' });
   }

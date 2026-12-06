@@ -2,7 +2,7 @@ import { store } from '../store/memoryStore.js';
 import { DataService } from './dataService.js';
 import { ActivityLedger } from './activityLedger.js';
 import { forwardToN8n, n8nOrgContext, SlackService } from './slackService.js';
-import { findWorkspaceIdsForMember, getWorkspaceName, listWorkspaceIds } from './workspaceService.js';
+import { findWorkspaceIdLoose, findWorkspaceIdsForMember, getWorkspaceName, listWorkspaceIds } from './workspaceService.js';
 import { syncIssueToBacklog } from '../routes/github.js';
 
 /**
@@ -92,7 +92,7 @@ async function pollGithub(): Promise<{ issues: number; commits: number }> {
   let issues = 0;
   let commits = 0;
   for (const auth of Object.values(store.developerGithubAuth)) {
-    const orgId = auth.orgId || findWorkspaceIdsForMember(auth.email)[0];
+    const orgId = (auth.orgId ? findWorkspaceIdLoose(auth.orgId) || auth.orgId : undefined) || findWorkspaceIdsForMember(auth.email)[0];
     if (!orgId || !auth.accessToken) continue;
     for (const repo of (auth.repos || []).slice(0, 10)) {
       const key = `${auth.email}:${repo}`;

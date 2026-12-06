@@ -84,20 +84,23 @@ async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<Iam
     }
     const dbUser = await DataService.getWorkspaceUserByEmail(payload.email, targetOrgId || payload.orgId);
     if (dbUser) {
-      const creator = isRecordCreator(dbUser, targetOrgId);
+      const creator = isRecordCreator(dbUser, targetOrgId || dbUser.orgId);
       if (dbUser.status === 'Suspended') {
         return { authorized: false, statusCode: 403, email: dbUser.email, role: dbUser.role, orgId: dbUser.orgId, isCreator: creator, reason: 'Your account is suspended.' };
       }
       const perms = computeEffectivePermissions(dbUser.role, dbUser.permissionGrants, dbUser.permissionRevokes, creator);
       const isHierarchy = HIERARCHY_ROLES.has(dbUser.role) || creator;
       const canManage = isHierarchy && (dbUser.role === 'SUPER_ADMIN' || creator || perms.includes('manage_users'));
-      const orgMatch = dbUser.role === 'SUPER_ADMIN' || !targetOrgId || dbUser.orgId === targetOrgId;
+      const scopedOrg = targetOrgId || dbUser.orgId || '';
+      const orgMatch =
+        dbUser.role === 'SUPER_ADMIN' ||
+        (Boolean(scopedOrg) && (!dbUser.orgId || dbUser.orgId.toLowerCase() === scopedOrg.toLowerCase()));
       return {
         authorized: canManage && orgMatch,
         statusCode: canManage && orgMatch ? 200 : 403,
         email: dbUser.email,
         role: dbUser.role,
-        orgId: dbUser.orgId,
+        orgId: scopedOrg,
         isCreator: creator,
         reason: !isHierarchy
           ? 'Administration is restricted to Hierarchy leadership.'
@@ -108,35 +111,25 @@ async function resolveIamCaller(req: Request, targetOrgId?: string): Promise<Iam
           : undefined,
       };
     }
-    const creator = isWorkspaceCreator(payload.orgId || targetOrgId, payload.email);
+    const effectiveFallbackOrg = targetOrgId || payload.orgId || '';
+    const creator = isWorkspaceCreator(effectiveFallbackOrg, payload.email);
     const perms = computeEffectivePermissions(payload.role, [], [], creator);
     const isAdmin = payload.role === 'SUPER_ADMIN' || creator || perms.includes('manage_users');
-    const orgMatch = payload.role === 'SUPER_ADMIN' || !targetOrgId || payload.orgId === targetOrgId;
+    const orgMatch =
+      payload.role === 'SUPER_ADMIN' ||
+      (Boolean(effectiveFallbackOrg) && (!payload.orgId || payload.orgId.toLowerCase() === effectiveFallbackOrg.toLowerCase()));
     return {
       authorized: isAdmin && orgMatch,
       statusCode: isAdmin && orgMatch ? 200 : 403,
       email: payload.email,
       role: payload.role,
-      orgId: payload.orgId,
+      orgId: effectiveFallbackOrg,
       isCreator: creator,
       reason: !isAdmin ? 'Workspace Creator or delegated User Management permission required.' : !orgMatch ? 'Cross-organization access denied.' : undefined,
     };
   }
 
-  const actorHeader = String(req.headers['x-questo-actor'] || '').trim().toLowerCase();
-  const roleHeader = String(req.headers['x-questo-role'] || '').trim().toUpperCase();
-  if (actorHeader === 'admin@questo.app' && roleHeader === 'SUPER_ADMIN') {
-    return {
-      authorized: true,
-      statusCode: 200,
-      email: 'admin@questo.app',
-      role: 'SUPER_ADMIN',
-      orgId: targetOrgId || GOVERNING_ORG_ID,
-      isCreator: false,
-    };
-  }
-
-  // No signed session token: never fall back to an email typed into a header or body (impersonation).
+  // Require signed Bearer JWT — never accept unauthenticated header spoofing.
   return {
     authorized: false,
     statusCode: 401,

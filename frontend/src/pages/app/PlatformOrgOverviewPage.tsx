@@ -103,12 +103,15 @@ export const PlatformOrgOverviewPage: React.FC = () => {
   ) => {
     if (!org || updatingOrg) return;
     setUpdatingOrg(true);
+    setErrorMsg('');
     try {
       const updated = await ApiService.updateOrganization(org.id, patch);
       if (updated) {
         setToastMsg(label);
         setTimeout(() => setToastMsg((p) => (p === label ? '' : p)), 2500);
         await loadOverview();
+      } else {
+        setErrorMsg('Could not update organization settings. Verify your session and try again.');
       }
     } finally {
       setUpdatingOrg(false);
@@ -119,14 +122,17 @@ export const PlatformOrgOverviewPage: React.FC = () => {
     if (!org || org.status === 'SUSPENDED') return;
     setImpersonateVisitAll(true);
     enterTenantOrg(org);
-    impersonateMember({
-      email: member.email,
-      name: member.name,
-      role: member.role as UserRole,
-      position: member.position,
-      permissions: member.permissions,
-      isCreator: member.isCreator,
-    });
+    impersonateMember(
+      {
+        email: member.email,
+        name: member.name,
+        role: member.role as UserRole,
+        position: member.position,
+        permissions: member.permissions,
+        isCreator: member.isCreator,
+      },
+      org
+    );
     navigate('/app');
   };
 
