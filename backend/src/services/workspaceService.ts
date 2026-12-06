@@ -646,6 +646,7 @@ export async function createWorkspaceWithOwner(params: {
     aiTokensUsed: '0',
     createdAt: nowIso.slice(0, 10),
     region: 'ap-south-1',
+    rootAdminEmail: email,
   });
   await syncMemberToTeam(ownerMember, undefined, workspaceId);
 
@@ -2036,4 +2037,41 @@ export async function getNetworkTeamDirectory(orgId: string) {
     }
   }
   return rows;
+}
+
+/** Keep `.questo-workspaces.json` member roles/removals in sync with `/api/team` and `/api/users` mutations. */
+export async function syncWorkspaceMembership(
+  orgId: string | undefined,
+  email: string,
+  action: 'role' | 'remove',
+  role?: string
+): Promise<void> {
+  const emailLow = String(email || '').trim().toLowerCase();
+  if (!emailLow) return;
+  const cleanOrg = normalizeOrgId(orgId);
+  const targets = cleanOrg
+    ? db.workspaces.filter((w) => w.workspaceId === cleanOrg)
+    : db.workspaces.filter((w) => w.members.some((m) => m.email.toLowerCase() === emailLow));
+  let dirty = false;
+
+  for (const ws of targets) {
+    if (action === 'role' && role) {
+      const member = ws.members.find((m) => m.email.toLowerCase() === emailLow);
+      if (member) {
+        member.role = role.toUpperCase();
+        dirty = true;
+      }
+    } else if (action === 'remove') {
+      const before = ws.members.length;
+      ws.members = ws.members.filter((m) => m.email.toLowerCase() !== emailLow);
+      if (ws.members.length !== before) dirty = true;
+      for (const team of ws.teams || []) {
+        const tBefore = team.memberEmails.length;
+        team.memberEmails = team.memberEmails.filter((e) => e.toLowerCase() !== emailLow);
+        if (team.memberEmails.length !== tBefore) dirty = true;
+      }
+    }
+  }
+
+  if (dirty) saveDb();
 }

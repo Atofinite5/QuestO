@@ -118,7 +118,7 @@ export function resolveRequestOrgId(req: {
   query?: Record<string, unknown>;
   body?: Record<string, unknown>;
 }): string | undefined {
-  const hdr = req.headers?.['x-questo-org-id'];
+  const hdr = req.headers?.['x-questo-org-id'] ?? req.headers?.['x-questo-org'];
   const hdrVal = Array.isArray(hdr) ? hdr[0] : hdr;
   const qVal = typeof req.query?.orgId === 'string' ? req.query.orgId : undefined;
   const bVal = typeof req.body?.orgId === 'string' ? req.body.orgId : undefined;
@@ -875,9 +875,15 @@ export class DataService {
     const scopedMember = { ...member, orgId: cleanOrg };
     rememberRecordOrg('team_members', scopedMember.email, cleanOrg);
 
-    const idx = store.team.findIndex(
+    let idx = store.team.findIndex(
       (m) => m.email.toLowerCase() === scopedMember.email.toLowerCase() && (m.orgId || '') === cleanOrg
     );
+    if (idx < 0 && cleanOrg) {
+      // Upgrade legacy unscoped team record (orgId === '') instead of leaving a duplicate
+      idx = store.team.findIndex(
+        (m) => m.email.toLowerCase() === scopedMember.email.toLowerCase() && !(m.orgId || '')
+      );
+    }
     if (idx >= 0) store.team[idx] = { ...store.team[idx], ...scopedMember };
     else store.team.push(scopedMember);
     saveRuntimeStore();
