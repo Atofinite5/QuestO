@@ -412,6 +412,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!session) {
+        if (epochWasStaleOnBoot) {
+          epochWasStaleOnBoot = false;
+          try { localStorage.setItem(AUTH_EPOCH_STORAGE_KEY, CURRENT_AUTH_EPOCH); } catch {}
+        }
         if (active) {
           setUser(null);
           setIsLoading(false);
@@ -535,6 +539,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * `token === undefined` keeps the stored bearer token (used for role switches).
    */
   const applySession = useCallback((nextUser: User, nextWs: WorkspaceSummary | null, token?: string) => {
+    epochWasStaleOnBoot = false;
     setActiveTenantOrg(null);
     setAssumedRoleState(null);
     setImpersonatedUserState(null);
@@ -909,6 +914,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const loaded = await loadCompanyUser(data.session);
+        epochWasStaleOnBoot = false;
         clearQuestOClientStorage(true);
         setActiveTenantOrg(null);
         setAssumedRoleState(null);
