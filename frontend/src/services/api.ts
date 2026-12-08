@@ -8,6 +8,56 @@
 
 import type { PermissionKey, TaskItem, User, UserRole, WorkspaceSummary } from '../types';
 
+export interface HandoverCandidate {
+  email: string;
+  name: string;
+  score: number;
+}
+
+export interface HandoverItem {
+  taskId: string;
+  title: string;
+  priority: string;
+  status: string;
+  deadline: string;
+  decision: 'reassign' | 'keep' | 'extend';
+  reason: string;
+  escalate?: boolean;
+  proposed?: HandoverCandidate & { reasons: string[] };
+  alternatives: HandoverCandidate[];
+  newDeadline?: string;
+  originalAssignee: string;
+  resolution?: 'reassigned' | 'extended' | 'kept' | 'skipped' | 'reverted';
+  resolvedNote?: string;
+  appliedTo?: { email: string; name: string };
+}
+
+export interface HandoverPlan {
+  leaveId: string;
+  employeeEmail: string;
+  employeeName: string;
+  windowStart: string;
+  windowEnd: string;
+  workdaysOff: number;
+  status: 'none' | 'proposed' | 'applied' | 'revoked' | 'reverted';
+  items: HandoverItem[];
+  conflicts: Array<{ meetingId: string; title: string; scheduledAt: string; organizer: string }>;
+  steps: Record<'streak' | 'calendar' | 'handover' | 'notifyTeam' | 'notifyCovers', { status: 'pending' | 'done' | 'skipped' | 'failed'; detail?: string; error?: string }>;
+  tasksLeftWithCovers?: number;
+}
+
+export interface LeaveRebalanceView {
+  plan: HandoverPlan;
+  stored: boolean;
+  leaveStatus: 'Pending' | 'Approved' | 'Rejected';
+  canAssign: boolean;
+  config: { handover: 'propose' | 'auto'; notifyChannel: boolean; notifyChannelId: string };
+  candidates: Array<{ email: string; name: string; role: string }>;
+}
+
+/** taskId -> teammate email to hand it to, "keep" to leave it with the owner, "extend" to move its deadline. */
+export type HandoverAssignments = Record<string, string>;
+
 export interface StandupMemberOverride {
   timezone?: string;
   askAt?: string;
@@ -1223,10 +1273,58 @@ export class ApiService {
       item.status = status;
       if (status === 'Approved') {
         item.streakProtected = true;
-        item.tasksRescheduled = 2;
         item.approverEmail = approverEmail;
       }
       this.writeLocal(STORAGE_LEAVES_KEY, list);
+    }
+  }
+
+  /** Approve or decline. Approving runs the chain (streak, calendar, handover, notices). Errors are returned, never hidden. */
+  public static async decideLeave(
+    leaveId: string,
+    status: 'Approved' | 'Rejected',
+    handover?: { assignments: HandoverAssignments }
+  ): Promise<{ ok: boolean; status: number; data: { leave?: import('../types').LeaveRequest; changed?: boolean; rebalance?: { summary?: import('../types').LeaveRebalanceSummary; plan?: HandoverPlan } } | null; message?: string }> {
+    return this.requestJsonStrict(`/api/leaves/${encodeURIComponent(leaveId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, approverEmail: this.actorEmail || '', ...(handover ? { handover } : {}) }),
+      signal: AbortSignal.timeout(60000),
+    });
+  }
+
+  public static async getLeaveRebalance(leaveId: string) {
+    return this.requestJsonStrict<LeaveRebalanceView>(`/api/leaves/${encodeURIComponent(leaveId)}/rebalance`);
+  }
+
+  public static async applyLeaveHandover(leaveId: string, assignments: HandoverAssignments) {
+    return this.requestJsonStrict<{ plan?: HandoverPlan }>(`/api/leaves/${encodeURIComponent(leaveId)}/rebalance/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ assignments }),
+      signal: AbortSignal.timeout(60000),
+    });
+  }
+
+  public static async revertLeaveHandover(leaveId: string) {
+    return this.requestJsonStrict<{ plan?: HandoverPlan; restored?: number; skipped?: number }>(`/api/leaves/${encodeURIComponent(leaveId)}/rebalance/revert`, {
+      method: 'POST',
+      body: '{}',
+    });
+  }
+
+  /** Saves the out-of-office calendar file for an approved leave (for people who do not get the email). */
+  public static async downloadLeaveIcs(leaveId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.API_BASE_URL}/api/leaves/${encodeURIComponent(leaveId)}/ics`, { headers: this.buildHeaders() });
+      if (!res.ok) return false;
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `out-of-office-${leaveId}.ics`;
+      a.click();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
     }
   }
 

@@ -176,6 +176,20 @@ export interface LeaveRequest {
   streakProtected: boolean;
   tasksRescheduled: number;
   submittedAt: string;
+  /** Set by the server for approved leaves: what the approval chain did. */
+  rebalance?: LeaveRebalanceSummary;
+}
+
+export interface LeaveRebalanceSummary {
+  status: 'none' | 'proposed' | 'applied' | 'revoked' | 'reverted';
+  /** Quests still without a confirmed new owner. */
+  waiting: number;
+  reassigned: number;
+  extended: number;
+  conflicts: number;
+  escalations: number;
+  tasksLeftWithCovers: number;
+  steps: Record<string, 'pending' | 'done' | 'skipped' | 'failed'>;
 }
 
 export interface MeetingItem {

@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
+import { LeaveHandoverModal } from '../../components/LeaveHandoverModal';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeAttachmentUrl } from '../../lib/url';
 
@@ -112,7 +113,7 @@ const ROLE_LEAVE_META: Record<
     modalSubtitle: 'Share dates, handover owner, and optional supporting documentation for manager approval.',
     allowedCategories: ['Vacation', 'Sick', 'Personal', 'Conference', 'Emergency', 'Other'],
     defaultCategory: 'Vacation',
-    shieldNote: 'Upon approval, your standup streak is frozen and active quest deadlines are adjusted automatically.',
+    shieldNote: 'Upon approval, your standup streak is frozen, your dates are blocked on your calendar and your open quests are handed to teammates.',
     submitLabel: 'Submit Request',
   },
   intern: {
@@ -122,7 +123,7 @@ const ROLE_LEAVE_META: Record<
     modalSubtitle: 'Attach optional exam timetable or supporting proof and handover details for fast approval.',
     allowedCategories: ['Exam / Study', 'Sick', 'Vacation', 'Personal', 'Conference', 'Emergency', 'Other'],
     defaultCategory: 'Exam / Study',
-    shieldNote: 'Upon approval, your standup streak is automatically frozen and active task deadlines will be pushed forward.',
+    shieldNote: 'Upon approval, your standup streak is frozen, your dates are blocked on your calendar and your open tasks are handed to teammates.',
     submitLabel: 'Submit Request',
   },
 };
@@ -203,6 +204,8 @@ export const LeavesPage: React.FC = () => {
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [impactMap, setImpactMap] = useState<Record<string, LeaveImpactResult>>({});
   const [impactLoading, setImpactLoading] = useState<string | null>(null);
+  const [handoverLeave, setHandoverLeave] = useState<LeaveRequest | null>(null);
+  const [flash, setFlash] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const handleCheckImpact = async (item: LeaveRequest) => {
     setImpactLoading(item.leaveId);
@@ -268,26 +271,37 @@ export const LeavesPage: React.FC = () => {
     setDocError(null);
   };
 
-  const handleApprove = async (leaveId: string) => {
-    const targetLeave = leaves.find(l => l.leaveId === leaveId);
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    await ApiService.updateLeaveStatus(leaveId, 'Approved', user?.email || '');
-    if (targetLeave) {
+  // Approving opens the handover dialog: who takes over the open quests is decided there, together with the approval.
+  const handleApprove = (leaveId: string) => {
+    const targetLeave = leaves.find((l) => l.leaveId === leaveId);
+    if (targetLeave) setHandoverLeave(targetLeave);
+  };
+
+  const handleHandoverDone = async (message: string) => {
+    const target = handoverLeave;
+    setHandoverLeave(null);
+    setFlash({ tone: 'ok', text: message });
+    if (target && target.status === 'Pending') {
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       addNotification({
-        title: `Leave Approved (${targetLeave.leaveId})`,
-        message: `Your ${targetLeave.leaveType} leave (${targetLeave.startDate} – ${targetLeave.endDate}) was approved with streak protection.`,
+        title: `Leave Approved (${target.leaveId})`,
+        message: `Your ${target.leaveType} leave (${target.startDate} – ${target.endDate}) was approved. Your streak is frozen and the dates are blocked on your calendar.`,
         type: 'leave',
         actionUrl: '/app/leaves',
-        targetEmails: [targetLeave.employeeEmail],
-        targetNames: [targetLeave.employeeName],
+        targetEmails: [target.employeeEmail],
+        targetNames: [target.employeeName],
       });
     }
     await loadLeaves();
   };
 
   const handleReject = async (leaveId: string) => {
-    const targetLeave = leaves.find(l => l.leaveId === leaveId);
-    await ApiService.updateLeaveStatus(leaveId, 'Rejected', user?.email || '');
+    const targetLeave = leaves.find((l) => l.leaveId === leaveId);
+    const res = await ApiService.decideLeave(leaveId, 'Rejected');
+    if (!res.ok) {
+      setFlash({ tone: 'error', text: res.message || 'Could not decline the leave.' });
+      return;
+    }
     if (targetLeave) {
       addNotification({
         title: `Leave Update (${targetLeave.leaveId})`,
@@ -550,6 +564,17 @@ export const LeavesPage: React.FC = () => {
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left 8 Columns: Filter Bar + Request Queue */}
           <div className="lg:col-span-8 space-y-4">
+            {flash && (
+              <p
+                role="status"
+                className={`px-4 py-2.5 rounded-xl text-xs flex items-start justify-between gap-3 ${flash.tone === 'ok' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300' : 'bg-rose-50 text-rose-800 dark:bg-rose-500/10 dark:text-rose-300'}`}
+              >
+                <span>{flash.text}</span>
+                <button type="button" onClick={() => setFlash(null)} className="underline cursor-pointer shrink-0">
+                  Dismiss
+                </button>
+              </p>
+            )}
             {/* Segmented Filter Tabs + Compact Search */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="inline-flex p-1 rounded-full bg-zinc-200/65 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 self-start overflow-x-auto max-w-full">
@@ -764,10 +789,56 @@ export const LeavesPage: React.FC = () => {
                           {item.tasksRescheduled > 0 && (
                             <span className="text-zinc-500 dark:text-zinc-400">
                               · {item.tasksRescheduled}{' '}
-                              {item.tasksRescheduled === 1 ? 'task deadline' : 'task deadlines'} extended
+                              {item.tasksRescheduled === 1 ? 'quest' : 'quests'} handed over or extended
+                            </span>
+                          )}
+                          {item.rebalance && item.rebalance.waiting > 0 && item.status === 'Approved' && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 font-medium">
+                              {item.rebalance.waiting} {item.rebalance.waiting === 1 ? 'quest needs' : 'quests need'} a new owner
+                            </span>
+                          )}
+                          {item.rebalance && item.rebalance.conflicts > 0 && item.status === 'Approved' && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 font-medium">
+                              {item.rebalance.conflicts} meeting {item.rebalance.conflicts === 1 ? 'conflict' : 'conflicts'}
+                            </span>
+                          )}
+                          {item.rebalance && Object.values(item.rebalance.steps).includes('failed') && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 font-medium">
+                              Some notices failed, retrying
+                            </span>
+                          )}
+                          {item.status !== 'Approved' && item.rebalance && item.rebalance.tasksLeftWithCovers > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 font-medium">
+                              {item.rebalance.tasksLeftWithCovers} {item.rebalance.tasksLeftWithCovers === 1 ? 'quest is' : 'quests are'} still with covers
                             </span>
                           )}
                         </div>
+
+                        {!isPending && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {item.status === 'Approved' && (item.employeeEmail || '').toLowerCase() === (user?.email || '').toLowerCase() && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await ApiService.downloadLeaveIcs(item.leaveId);
+                                  if (!ok) setFlash({ tone: 'error', text: 'Could not download the calendar invite.' });
+                                }}
+                                className="px-3 py-1.5 rounded-full bg-white hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                              >
+                                Calendar invite
+                              </button>
+                            )}
+                            {PERMISSIONS.canApproveLeaves(user) && item.rebalance && (item.status === 'Approved' || item.rebalance.tasksLeftWithCovers > 0) && (
+                              <button
+                                type="button"
+                                onClick={() => setHandoverLeave(item)}
+                                className="px-3 py-1.5 rounded-full bg-white hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                              >
+                                {item.rebalance.waiting > 0 ? 'Review handover' : item.status === 'Approved' ? 'View handover' : 'Return quests'}
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {isPending && (
                           <div className="flex flex-wrap items-center gap-2">
@@ -1003,6 +1074,14 @@ export const LeavesPage: React.FC = () => {
       </div>
 
       {/* Submit Leave Modal */}
+      {handoverLeave && (
+        <LeaveHandoverModal
+          leave={handoverLeave}
+          onClose={() => setHandoverLeave(null)}
+          onDone={(message) => void handleHandoverDone(message)}
+        />
+      )}
+
       {showRequestModal && (() => {
         const getCategoryMeta = (key: LeaveCategoryKey): LeaveCategoryConfigItem =>
           roleTier === 'executive' && key === 'Conference'

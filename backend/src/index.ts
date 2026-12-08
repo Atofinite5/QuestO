@@ -22,6 +22,9 @@ import { registerOutboxWorkers } from './services/outboxWorkers.js';
 import { submitStandup } from './services/standupSubmission.js';
 import { StandupAgent, startStandupAgent } from './services/standupAgent.js';
 import { standupAgentRouter } from './routes/standupAgent.js';
+import { leaveRebalanceRouter, loadLeaveContext, mayDecideLeave, parseAssignments, requireActor } from './routes/leaveRebalance.js';
+import { decideLeave, startLeaveRebalance, summaryFor as summarizeRebalance } from './services/leaveRebalance.js';
+import { asIsoDate, dayNumber } from './services/handoverPlanner.js';
 import {
   DeviceSessionService,
   IDLE_CUTOFF_MINUTES,
@@ -393,31 +396,63 @@ app.get('/api/team', async (req, res) => {
 
 /* ─── Leaves & PTO ─────────────────────────────────────────── */
 app.get('/api/leaves', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
-  const leaves = await DataService.getLeaves(orgId);
-  res.json({ status: 'success', leaves });
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const leaves = await DataService.getLeaves(base.orgId || undefined);
+  const seesAll = mayDecideLeave(base.actor);
+  const me = base.actor.email.toLowerCase();
+  res.json({
+    status: 'success',
+    leaves: leaves.map((l) => {
+      // Uploaded supporting documents (medical notes and the like) are only for the owner and approvers.
+      const visible = seesAll || l.employeeEmail.toLowerCase() === me;
+      const { documentUrl: _doc, documentName: _name, ...rest } = l;
+      const summary = l.orgId ? summarizeRebalance(l.orgId, l) : undefined; // approved, or declined with quests still left with covers
+      return { ...(visible ? l : rest), ...(summary ? { rebalance: summary } : {}) };
+    }),
+  });
 });
 
 app.post('/api/leaves', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const orgId = base.orgId;
   const raw = req.body || {};
-  if (!raw?.leaveId || !isValidEmail(raw?.employeeEmail)) {
-    return res.status(400).json({ status: 'error', message: 'leaveId and valid employeeEmail are required' });
+  if (!isValidEmail(raw?.employeeEmail)) {
+    return res.status(400).json({ status: 'error', message: 'A valid employeeEmail is required' });
   }
+  const employeeEmail = String(raw.employeeEmail).trim();
+  // Leave is filed for yourself; only approvers may log it for someone else.
+  if (employeeEmail.toLowerCase() !== base.actor.email.toLowerCase() && !mayDecideLeave(base.actor)) {
+    return res.status(403).json({ status: 'error', message: 'You can only file leave for yourself.' });
+  }
+  if (typeof raw.documentUrl === 'string' && raw.documentUrl.length > 3_000_000) {
+    return res.status(413).json({ status: 'error', message: 'The attached document is too large (about 2 MB at most). Attach a link instead.' });
+  }
+  const startDate = asIsoDate(raw.startDate);
+  const endDate = asIsoDate(raw.endDate);
+  if (!startDate || !endDate || dayNumber(endDate) < dayNumber(startDate) || dayNumber(endDate) - dayNumber(startDate) > 365) {
+    return res.status(400).json({ status: 'error', message: 'startDate and endDate must be YYYY-MM-DD, with the end on or after the start (at most a year).' });
+  }
+  // The client proposes an id; a taken or malformed one is replaced so a request can never overwrite another leave.
+  const taken = new Set((await DataService.getLeaves()).map((l) => l.leaveId));
+  let leaveId = String(raw.leaveId || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,40}$/.test(leaveId) || taken.has(leaveId)) leaveId = `LVE-${randomIdSuffix(3)}`;
+  // Status, streak protection and reschedule count are results of approval, never inputs.
   const leave = {
-    leaveId: String(raw.leaveId).trim(),
+    leaveId,
     orgId: orgId || '',
-    employeeEmail: String(raw.employeeEmail).trim(),
-    employeeName: String(raw.employeeName || String(raw.employeeEmail).split('@')[0]).trim(),
-    leaveType: String(raw.leaveType || 'PTO').trim(),
-    startDate: String(raw.startDate || '').trim(),
-    endDate: String(raw.endDate || '').trim(),
-    daysCount: Math.max(1, Number(raw.daysCount || 1) || 1),
-    reason: String(raw.reason || '').trim(),
-    status: (VALID_LEAVE_STATUSES.includes(raw.status) ? raw.status : 'Pending') as 'Pending' | 'Approved' | 'Rejected',
-    streakProtected: Boolean(raw.streakProtected),
-    tasksRescheduled: Number(raw.tasksRescheduled || 0) || 0,
-    submittedAt: String(raw.submittedAt || new Date().toISOString().replace('T', ' ').substring(0, 19)),
+    employeeEmail,
+    employeeName: String(raw.employeeName || employeeEmail.split('@')[0]).trim().slice(0, 120),
+    leaveType: String(raw.leaveType || 'PTO').trim().slice(0, 80),
+    startDate,
+    endDate,
+    daysCount: dayNumber(endDate) - dayNumber(startDate) + 1,
+    reason: String(raw.reason || '').trim().slice(0, 4000),
+    status: 'Pending' as const,
+    streakProtected: false,
+    tasksRescheduled: 0,
+    submittedAt: new Date().toISOString().replace('T', ' ').substring(0, 19),
     ...(typeof raw.documentName === 'string' ? { documentName: raw.documentName.slice(0, 160) } : {}),
     ...(typeof raw.documentUrl === 'string' && raw.documentUrl.length <= 3_000_000 ? { documentUrl: raw.documentUrl } : {}),
   };
@@ -435,7 +470,6 @@ app.post('/api/leaves', async (req, res) => {
 });
 
 app.patch('/api/leaves/:id/status', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
   const { id } = req.params;
   const { status, approverEmail } = req.body || {};
   if (!VALID_LEAVE_STATUSES.includes(status)) {
@@ -444,18 +478,38 @@ app.patch('/api/leaves/:id/status', async (req, res) => {
       message: `Invalid leave status. Must be one of: ${VALID_LEAVE_STATUSES.join(', ')}`,
     });
   }
-  const item = await DataService.updateLeaveStatus(id, status, approverEmail, orgId);
-  if (!item) {
-    return res.status(404).json({ status: 'error', message: 'Leave request not found' });
+  const ctx = await loadLeaveContext(req, res, id);
+  if (!ctx) return;
+  if (!ctx.canDecide) {
+    return res.status(403).json({ status: 'error', message: 'You need leave-approval clearance (leadership, Team Lead or approve_leaves).' });
   }
-  void SlackService.notifyOperationalEvent({
-    type: 'LEAVE_DECIDED',
-    leaveId: item.leaveId,
-    employeeName: item.employeeName,
-    status: item.status,
-    approverEmail: typeof approverEmail === 'string' ? approverEmail : undefined,
+  // Nobody signs off their own leave, except the workspace Creator (who has no one above them).
+  if (ctx.leave.employeeEmail.toLowerCase() === ctx.actor.email.toLowerCase() && !ctx.actor.isCreator && !ctx.actor.isSuperAdmin) {
+    return res.status(403).json({ status: 'error', message: 'You cannot approve or decline your own leave. Ask another approver.' });
+  }
+  const result = await decideLeave({
+    orgId: ctx.orgId,
+    leaveId: id,
+    status,
+    actor: { email: ctx.actor.email, canAssign: ctx.canAssign },
+    assignments: parseAssignments(req.body?.handover?.assignments),
   });
-  res.json({ status: 'success', leave: item });
+  if (!result) return res.status(404).json({ status: 'error', message: 'Leave request not found' });
+  if (result.changed) {
+    void SlackService.notifyOperationalEvent({
+      type: 'LEAVE_DECIDED',
+      leaveId: result.leave.leaveId,
+      employeeName: result.leave.employeeName,
+      status: result.leave.status,
+      approverEmail: ctx.actor.email || (typeof approverEmail === 'string' ? approverEmail : undefined),
+    });
+  }
+  res.json({
+    status: 'success',
+    leave: result.leave,
+    changed: result.changed,
+    ...(result.plan ? { rebalance: { summary: summarizeRebalance(ctx.orgId, result.leave), plan: result.plan } } : {}),
+  });
 });
 
 const EXECUTIVE_HIERARCHY_ROLES = HIERARCHY_ROLES;
@@ -2329,6 +2383,7 @@ app.use('/api', devicesRouter);
 app.use('/api', usersRouter);
 app.use('/api/admin/jobs', adminJobsRouter);
 app.use('/api/standup-agent', standupAgentRouter);
+app.use('/api/leaves', leaveRebalanceRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
@@ -2451,6 +2506,12 @@ app.post('/api/gas/proxy', async (req, res) => {
 });
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const clientStatus = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 0;
+  if (clientStatus >= 400 && clientStatus < 500) {
+    // Malformed or oversized request bodies are the caller's mistake, not a server fault.
+    if (!res.headersSent) res.status(clientStatus).json({ status: 'error', message: clientStatus === 413 ? 'The request is too large.' : 'The request body is not valid.' });
+    return;
+  }
   console.error('[backend] Unhandled route error:', err);
   if (res.headersSent) return;
   res.status(500).json({
@@ -2483,6 +2544,7 @@ async function bootstrapPipeline(): Promise<void> {
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
   startPipelineWatchdog();
   startStandupAgent();
+  startLeaveRebalance();
   try {
     const repaired = await backfillTeamDirectory();
     console.log(

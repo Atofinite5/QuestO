@@ -1339,17 +1339,30 @@ export class DataService {
     if (!item || !matchesOrgScope(item.orgId, orgId)) return null;
 
     item.status = status;
-    if (status === 'Approved') {
-      item.streakProtected = true;
-      item.tasksRescheduled = 2;
-      item.approverEmail = approverEmail;
-    }
+    // The streak freeze is derived from approved leave days, so it is on exactly while the leave is approved.
+    item.streakProtected = status === 'Approved';
+    if (status === 'Approved') item.approverEmail = approverEmail;
 
     const memIdx = store.leaves.findIndex((l) => l.leaveId === leaveId);
     if (memIdx >= 0) store.leaves[memIdx] = item;
 
     if (sb) await upsertRowCompat(sb, 'leaves', 'update-leave-status', mapLeaveToDb(item, true), mapLeaveToDb(item, false));
     return item;
+  }
+
+  /** Records how many quests were really moved or extended for this leave (replaces the old hardcoded 2). */
+  public static async setLeaveRescheduledCount(leaveId: string, count: number, orgId?: string): Promise<void> {
+    const sb = getSupabaseClient();
+    let item = store.leaves.find((l) => l.leaveId === leaveId);
+    if (!item && sb) {
+      const { data, error } = await sb.from('leaves').select('*').eq('leave_id', leaveId).maybeSingle();
+      if (!error && data) item = mapLeaveFromDb(data);
+    }
+    if (!item || !matchesOrgScope(item.orgId, orgId)) return;
+    item.tasksRescheduled = Math.max(0, Math.round(count));
+    const memIdx = store.leaves.findIndex((l) => l.leaveId === leaveId);
+    if (memIdx >= 0) store.leaves[memIdx] = item;
+    if (sb) await upsertRowCompat(sb, 'leaves', 'update-leave-rescheduled', mapLeaveToDb(item, true), mapLeaveToDb(item, false));
   }
 
   // ── Meetings ──

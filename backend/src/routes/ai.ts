@@ -8,6 +8,8 @@ import { computeEffectivePermissions, DEFAULT_ROLE_PERMISSIONS, verifyAuthToken 
 import { aiJobsRouter } from './jobs.js';
 import { OutboxService } from '../services/outboxService.js';
 import { triageStandup } from '../services/standupTriage.js';
+import { decideLeave } from '../services/leaveRebalance.js';
+import { planHeadline } from '../services/leaveNotify.js';
 
 export const aiRouter = Router();
 aiRouter.use('/jobs', aiJobsRouter);
@@ -177,7 +179,7 @@ aiRouter.post('/agent', async (req, res) => {
       id: `act-leave-${lv.leaveId}`,
       type: 'approve_leave',
       label: `Approve Leave for ${lv.employeeName} (${lv.leaveId})`,
-      description: `Freeze standup streak & extend impacted quest deadlines for ${lv.daysCount} day(s).`,
+      description: `Freeze the standup streak, block their calendar, propose who covers their open quests and notify the team (${lv.daysCount} day${lv.daysCount === 1 ? '' : 's'}).`,
       impactNote: `${lv.leaveType} · ${lv.startDate} to ${lv.endDate}`,
       payload: {
         leaveId: lv.leaveId,
@@ -471,12 +473,24 @@ aiRouter.post('/agent/execute', async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'Leadership clearance required to approve leave requests.' });
     }
     const leaveId = String(payload?.leaveId || '');
-    const updated = await DataService.updateLeaveStatus(leaveId, 'Approved', actorEmail, orgId);
-    if (!updated) return res.status(404).json({ status: 'error', message: `Leave ${leaveId} not found.` });
+    const target = (await DataService.getLeaves(orgId)).find((l) => l.leaveId === leaveId);
+    if (!target) return res.status(404).json({ status: 'error', message: `Leave ${leaveId} not found.` });
+    if (target.employeeEmail.toLowerCase() === actorEmail && !authedActor.isCreator && !isSuperAdmin) {
+      return res.status(403).json({ status: 'error', message: 'You cannot approve your own leave. Ask another approver.' });
+    }
+    const canAssign = perms.has('assign_tasks') || ['SUPER_ADMIN', 'CEO', 'CTO', 'CMO', 'CBO', 'HR', 'TEAM_LEAD'].includes(actorRole);
+    const decided = await decideLeave({
+      orgId: String(target.orgId || orgId || ''),
+      leaveId,
+      status: 'Approved',
+      actor: { email: actorEmail, canAssign },
+    });
+    if (!decided) return res.status(404).json({ status: 'error', message: `Leave ${leaveId} not found.` });
+    const plan = decided.plan;
     return res.json({
       status: 'success',
       actionType,
-      message: `Approved ${updated.employeeName}'s leave (${leaveId}) with automatic streak protection.`,
+      message: `Approved ${decided.leave.employeeName}'s leave (${leaveId}). Streak frozen, calendar blocked. ${plan ? planHeadline(plan) : ''}${plan?.status === 'proposed' ? ' Review the handover on the Leaves page.' : ''}`.trim(),
       executedAt: new Date().toISOString(),
     });
   }
@@ -1172,8 +1186,15 @@ function setLeaveImpactCached(key: string, val: Omit<LeaveImpactCacheEntry, 'cac
 }
 
 aiRouter.post('/leaves/impact', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const gate = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!gate.ok) return res.status(gate.status).json({ status: 'error', message: gate.message });
+  const orgId = gate.actor.isSuperAdmin ? resolveRequestOrgId(req) : gate.actor.orgId;
   const { employeeEmail, employeeName, daysCount } = req.body || {};
+  // Open quests are workspace data: approvers can check anyone, everyone else only themselves.
+  const isApprover = gate.actor.isSuperAdmin || gate.actor.isHierarchy || gate.actor.role === 'TEAM_LEAD' || gate.actor.permissions.includes('approve_leaves');
+  if (!isApprover && String(employeeEmail || '').toLowerCase() !== gate.actor.email.toLowerCase()) {
+    return res.status(403).json({ status: 'error', message: 'You can only check the impact of your own leave.' });
+  }
   const leaveDays = Math.max(1, Number(daysCount || 1));
   const [allTasks, allTeam] = await Promise.all([DataService.getTasks(orgId), DataService.getTeam(orgId)]);
 
@@ -1195,7 +1216,15 @@ aiRouter.post('/leaves/impact', async (req, res) => {
         m.email.toLowerCase() !== String(employeeEmail || '').toLowerCase() &&
         (m.role === 'DEVELOPER' || m.role === 'ENGINEER' || m.role === 'INTERN')
     )
-    .sort((a, b) => a.email.localeCompare(b.email));
+    .map((m) => ({
+      m,
+      load: allTasks
+        .filter((t) => t.status !== 'Done' && (t.assigneeEmail || '').toLowerCase() === m.email.toLowerCase())
+        .reduce((sum, t) => sum + (4 - Math.min(3, PRIORITY_RANK[t.priority] ?? 3)), 0),
+    }))
+    // Lightest load first (was: alphabetical by email, which always picked the same person).
+    .sort((a, b) => a.load - b.load || a.m.email.localeCompare(b.m.email))
+    .map((x) => x.m);
   const backupEngineer = backupCandidates[0];
 
   const authoritativeTasks = openTasks.map((t) => ({
