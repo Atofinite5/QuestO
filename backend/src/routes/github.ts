@@ -8,6 +8,7 @@ import { WorkVerificationService } from '../services/workVerificationService.js'
 import { OutboxService } from '../services/outboxService.js';
 import { RedisService } from '../services/redisService.js';
 import { PullRequestRecord, store, TaskRecord } from '../store/memoryStore.js';
+import { authenticateRequestActor } from '../services/workspaceService.js';
 
 export const githubWebhookRouter = Router();
 export const githubApiRouter = Router();
@@ -481,13 +482,16 @@ githubApiRouter.get('/metrics', (req: Request, res: Response) => {
 });
 
 /* ─── Zero-Lying Standup Autofill from GitHub PRs ───────────── */
-githubApiRouter.get('/standup-autofill', (req: Request, res: Response) => {
-  const orgId = resolveRequestOrgId(req);
+githubApiRouter.get('/standup-autofill', async (req: Request, res: Response) => {
+  const auth = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!auth.ok) return res.status(auth.status).json({ status: 'error', message: auth.message });
+  const orgId = auth.actor.orgId || resolveRequestOrgId(req);
   const authorQuery = String(req.query.author || '').trim().toLowerCase();
   const sinceMs = Date.now() - 24 * 3_600_000;
 
   const recentPrs = store.pullRequests.filter((p) => {
-    if (orgId && p.orgId && p.orgId.toLowerCase() !== orgId.toLowerCase()) return false;
+    // PR titles are tenant data: without an org, return nothing rather than every workspace's PRs.
+    if (!orgId || (p.orgId && p.orgId.toLowerCase() !== orgId.toLowerCase())) return false;
     const matchesAuthor = !authorQuery || p.authorLogin.toLowerCase().includes(authorQuery);
     const ts = new Date(p.mergedAt || p.createdAt).getTime();
     return matchesAuthor && ts >= sinceMs;

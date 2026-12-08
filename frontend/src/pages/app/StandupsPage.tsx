@@ -14,13 +14,14 @@ import {
   Activity, RotateCcw, GitPullRequest, ExternalLink, Plus
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { PERMISSIONS } from '../../lib/permissions';
+import { isHierarchyAccount, PERMISSIONS } from '../../lib/permissions';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ApiService, GitHubDeveloperStatus, GitHubPrItem, InternEodItem, WorkVerificationReport } from '../../services/api';
 import { VerificationAuditCard, VerificationPill } from '../../components/WorkVerificationBadge';
 import { TaskItem, TeamMember } from '../../types';
 import { StandupsSkeleton, QuestoLoader } from '../../components/ui/Loading';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
+import { StandupAgentPanel } from '../../components/StandupAgentPanel';
 
 const AVATAR_TONES = [
   'bg-indigo-50 text-indigo-700 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/25',
@@ -894,6 +895,9 @@ export const StandupsPage: React.FC = () => {
       {/* ── Main Content Canvas ── */}
       <div className="flex-1 px-6 sm:px-8 py-7">
         <div className="max-w-7xl mx-auto space-y-5">
+          {/* Slack standup agent: schedule and today's status (same gate as the backend route) */}
+          {(isHierarchyAccount(user) || PERMISSIONS.canManageSettings(user)) && <StandupAgentPanel />}
+
           {/* Nudge confirmation banner */}
           {nudgeNotice && (
             <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-700  text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">

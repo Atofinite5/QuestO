@@ -8,6 +8,94 @@
 
 import type { PermissionKey, TaskItem, User, UserRole, WorkspaceSummary } from '../types';
 
+export interface StandupMemberOverride {
+  timezone?: string;
+  askAt?: string;
+  nudgeAt?: string;
+}
+
+export interface StandupAgentPerson {
+  email: string;
+  name: string;
+  role: string;
+  participant: boolean;
+  excluded: boolean;
+  inSlack: boolean;
+  slackTimezone: string | null;
+  timezone: string;
+  timezoneSource: 'override' | 'slack' | 'workspace';
+  askAt: string;
+  nudgeAt: string;
+  customTimes: boolean;
+  override: StandupMemberOverride;
+  localDate: string;
+  localTime: string;
+  askTimePassedToday: boolean;
+  nextAskAt: string | null;
+}
+
+export interface StandupAgentConfig {
+  orgId: string;
+  enabled: boolean;
+  askAt: string;
+  nudgeAt: string;
+  summaryAt: string;
+  workdays: number[];
+  defaultTimezone: string;
+  participants: 'non_leads' | 'all';
+  summaryChannelId: string;
+  leadEmails: string[];
+  excludedEmails: string[];
+  memberOverrides: Record<string, StandupMemberOverride>;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface StandupAgentRun {
+  key: string;
+  email: string;
+  name: string;
+  localDate: string;
+  timezone: string;
+  status: 'asked' | 'nudged' | 'submitted' | 'skipped' | 'failed';
+  askedAt?: string;
+  nudgedAt?: string;
+  submittedAt?: string;
+  submittedVia?: 'slack' | 'web';
+  updateId?: string;
+  hasBlocker?: boolean;
+  verdict?: string;
+  escalatedTo?: string[];
+  draftLines: number;
+  error?: string;
+}
+
+export interface StandupAgentReport {
+  asked: string[];
+  nudged: string[];
+  closedFromWeb: string[];
+  failed: Array<{ email: string; error: string }>;
+  summary?: { posted: boolean; reason?: string; channel?: boolean; leads?: string[] };
+  skippedReason?: string;
+}
+
+export interface StandupAgentStatus {
+  config: StandupAgentConfig;
+  slack: {
+    connected: boolean;
+    teamName: string;
+    defaultChannelId: string;
+    defaultChannelName: string;
+    channels: Array<{ id: string; name: string; isPrivate?: boolean }>;
+    requiredScopes: string[];
+    missingScopes?: string[];
+  };
+  today: string;
+  people: StandupAgentPerson[];
+  runs: StandupAgentRun[];
+  lastSummary: { localDate: string; postedAt: string; submitted: number; expected: number; blockers: number; channelId?: string; dmLeads: string[]; error?: string } | null;
+}
+
 export interface WorkspaceUserItem {
   email: string;
   orgId: string;
@@ -2230,7 +2318,7 @@ export class ApiService {
     if (remote?.draftedDirective) return remote;
     return {
       provider: 'local-fallback',
-      draftedDirective: `Escalation reviewed for ${eod.internName}. Unblocking dependency and allocating staging credentials.`,
+      draftedDirective: `Could not reach the triage service. Talk to ${eod.internName} about the blocker and assign an owner.`,
       severity: eod.blockers && eod.blockers.toLowerCase() !== 'none' ? 'P0' : 'Low',
       suggestedAction: 'Post directive and notify engineer',
     };
@@ -2629,6 +2717,28 @@ export class ApiService {
         message: err instanceof Error ? err.message : 'Backend microservice unreachable',
       };
     }
+  }
+
+  // --- Slack Standup Agent ---
+  public static async getStandupAgentStatus(): Promise<{ ok: boolean; status: number; data: StandupAgentStatus | null; message?: string }> {
+    return this.requestJsonStrict<StandupAgentStatus>('/api/standup-agent/status');
+  }
+
+  public static async updateStandupAgentConfig(
+    patch: Partial<Omit<StandupAgentConfig, 'memberOverrides'>> & { memberOverrides?: Record<string, StandupMemberOverride | null> }
+  ): Promise<{ ok: boolean; status: number; data: { config?: StandupAgentConfig; errors?: string[] } | null; message?: string }> {
+    return this.requestJsonStrict('/api/standup-agent/config', { method: 'PUT', body: JSON.stringify(patch) });
+  }
+
+  public static async runStandupAgent(
+    action: 'ask' | 'nudge' | 'summary',
+    email?: string
+  ): Promise<{ ok: boolean; status: number; data: { report?: StandupAgentReport } | null; message?: string }> {
+    return this.requestJsonStrict('/api/standup-agent/run', {
+      method: 'POST',
+      body: JSON.stringify({ action, ...(email ? { email } : {}) }),
+      signal: AbortSignal.timeout(60000),
+    });
   }
 
   public static async dispatchSlackNudge(member: {

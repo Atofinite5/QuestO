@@ -7,6 +7,7 @@ import { isInternalIntegration } from '../services/slackService.js';
 import { computeEffectivePermissions, DEFAULT_ROLE_PERMISSIONS, verifyAuthToken } from '../services/userAuthService.js';
 import { aiJobsRouter } from './jobs.js';
 import { OutboxService } from '../services/outboxService.js';
+import { triageStandup } from '../services/standupTriage.js';
 
 export const aiRouter = Router();
 aiRouter.use('/jobs', aiJobsRouter);
@@ -530,46 +531,18 @@ aiRouter.post('/agent/execute', async (req, res) => {
 
 /* ─── 3. Standup Triage & Drafted CTO Directive ────────────── */
 aiRouter.post('/standup/triage', async (req, res) => {
+  const auth = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!auth.ok) return res.status(auth.status).json({ status: 'error', message: auth.message });
   const { internName, blockers, doneYesterday, plannedToday } = req.body || {};
-  const blockerText = String(blockers || '').trim();
-  const hasBlocker = blockerText.length > 0 && !['none', 'no', 'nil'].includes(blockerText.toLowerCase());
-
-  const live = await AiService.generateJson<{
-    draftedDirective: string;
-    severity: 'P0' | 'P1' | 'Low';
-    suggestedAction: string;
-  }>(
-    `Engineer: ${internName || 'Engineer'}\nDone: ${doneYesterday || ''}\nPlanned: ${plannedToday || ''}\nBlockers: ${blockerText}`,
-    'You are an engineering CTO assistant. Return JSON with keys: draftedDirective (concrete unblocking directive in 1-2 sentences), severity ("P0" | "P1" | "Low"), suggestedAction.',
-    (d) => Boolean(d?.draftedDirective)
-  );
-
-  if (live) {
-    return res.json({ status: 'success', provider: live.provider, ...live.data });
-  }
-
-  const lower = blockerText.toLowerCase();
-  let draftedDirective = `Reviewed ${internName || 'team'} update — cleared to proceed with today's milestone deliverables.`;
-  if (lower.includes('quota') || lower.includes('api') || lower.includes('key')) {
-    draftedDirective = `Provisioned staging API quota override for ${internName || 'engineer'} and enabled local response caching fallback so benchmarks can run unblocked.`;
-  } else if (lower.includes('ssl') || lower.includes('cors') || lower.includes('auth') || lower.includes('token')) {
-    draftedDirective = `Route requests through the server-side backend gateway on port 4000 with credentials configured in backend/.env; scheduling 15-min pairing sync if needed.`;
-  } else if (hasBlocker) {
-    draftedDirective = `Escalation acknowledged for "${blockerText}". Prioritizing dependency unblock on main branch and assigning backup reviewer for today's PR.`;
-  }
-
-  res.json({
-    status: 'success',
-    provider: 'local-fallback',
-    draftedDirective,
-    severity: hasBlocker ? 'P0' : 'Low',
-    suggestedAction: hasBlocker ? 'Post directive and notify engineer' : 'No intervention needed',
-  });
+  const result = await triageStandup({ internName, blockers, doneYesterday, plannedToday });
+  res.json({ status: 'success', ...result });
 });
 
 /* ─── 3b. Autonomous Standup Copilot Synthesis ─────────────── */
 aiRouter.post('/standup/synthesize', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const auth = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!auth.ok) return res.status(auth.status).json({ status: 'error', message: auth.message });
+  const orgId = auth.actor.orgId || resolveRequestOrgId(req);
   const { noteText, githubSummary, authorName, authorEmail } = req.body || {};
   const rawNote = String(noteText || '').trim();
   const cleanEmail = String(authorEmail || '').trim().toLowerCase();
@@ -581,7 +554,8 @@ aiRouter.post('/standup/synthesize', async (req, res) => {
       (cleanEmail && String(t.assigneeEmail || '').toLowerCase() === cleanEmail) ||
       (cleanName && String(t.assignee || '').toLowerCase().includes(cleanName))
   );
-  const relevantTasks = myTasks.length > 0 ? myTasks : orgTasks.slice(0, 10);
+  // Only the author's own quests: borrowing teammates' tasks would put their work in this person's standup.
+  const relevantTasks = myTasks;
 
   const completedTasks = relevantTasks.filter((t) => t.status === 'Done').slice(0, 5);
   const activeTasks = relevantTasks
@@ -591,10 +565,13 @@ aiRouter.post('/standup/synthesize', async (req, res) => {
     (t) => t.status !== 'Done' && (Boolean(t.blockerDetails) || t.priority === 'P0 - Blocker')
   );
 
+  const lowOrg = String(orgId || '').toLowerCase();
   const ghPrs = store.pullRequests
     .filter(
       (p) =>
-        !cleanName ||
+        // Never read another tenant's PRs, and never match every PR when the author is unknown.
+        (!lowOrg || String(p.orgId || '').toLowerCase() === lowOrg) &&
+        Boolean(cleanName) &&
         String(p.authorLogin || '')
           .toLowerCase()
           .includes(cleanName.split(' ')[0])

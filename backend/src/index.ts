@@ -19,6 +19,9 @@ import { RedisService } from './services/redisService.js';
 import { RabbitService } from './services/rabbitService.js';
 import { OutboxService } from './services/outboxService.js';
 import { registerOutboxWorkers } from './services/outboxWorkers.js';
+import { submitStandup } from './services/standupSubmission.js';
+import { StandupAgent, startStandupAgent } from './services/standupAgent.js';
+import { standupAgentRouter } from './routes/standupAgent.js';
 import {
   DeviceSessionService,
   IDLE_CUTOFF_MINUTES,
@@ -196,72 +199,19 @@ app.post('/api/eods', async (req, res) => {
     return res.status(400).json({ status: 'error', message: 'Valid internEmail and tasksCompleted are required' });
   }
 
-  const blockerText = String(blockers || '').trim();
-  const textIndicatesBlocker =
-    blockerText.length > 0 &&
-    !['none', 'no', 'nil'].includes(blockerText.toLowerCase());
-  const hasBlocker = Boolean(isHardBlocker) || textIndicatesBlocker;
-  const resolvedBlockers = blockerText || (hasBlocker ? 'P0 Blocker flagged via check-in' : 'None');
-
-  const sentimentMap: Record<string, string> = {
-    'High Velocity': '9/10 - High velocity momentum and strong sprint delivery',
-    'On Track': '8/10 - Solid sprint progress on active deliverables',
-    'Steady Pace': '7/10 - Steady sprint progress on active deliverables',
-    Overloaded: '5/10 - High friction / overloaded, needs async technical guidance',
-    Struggling: '5/10 - Experiencing friction, needs async technical guidance',
-    Blocked: '4/10 - Blocked on external dependency, requires CTO triage',
-  };
-
-  const resolvedSentiment =
-    (sentiment && sentimentMap[String(sentiment)]) ||
-    (hasBlocker
-      ? '6/10 - High effort, blocker requires leadership attention'
-      : '9/10 - Exceptional momentum and strong sprint delivery');
-
-  const formattedDone = `📋 TASKS COMPLETED:\n${tasksCompleted}${
-    challengesOvercome && String(challengesOvercome).toLowerCase() !== 'none'
-      ? `\n\n⚡ CHALLENGES OVERCOME:\n${challengesOvercome}`
-      : ''
-  }`;
-
-  const cleanInternEmail = internEmail.trim();
-  const newItem = {
-    updateId: `EOD-${randomIdSuffix(3)}`,
-    orgId: orgId || '',
-    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-    internEmail: cleanInternEmail,
-    internName: String(internName || cleanInternEmail.split('@')[0]).trim(),
-    doneYesterday: formattedDone,
-    plannedToday: String(tomorrowPlan || ''),
-    blockers: resolvedBlockers,
-    hasBlocker,
-    sentimentHealth: resolvedSentiment,
-    extractedRisks: hasBlocker ? `Blocker Detected: ${resolvedBlockers}` : 'None',
-    xpAwarded: 20,
-    reviewStatus: hasBlocker ? '🚨 Blocker Escalated' : replaceExisting ? '✅ Checked In Today' : 'Pending CTO Review',
-    ctoFeedback: '',
-  };
-
-  await DataService.createEod(newItem, Boolean(replaceExisting));
-  const { value: verification } = await OutboxService.executeAndTrack(
-    {
-      orgId: newItem.orgId,
-      jobType: 'verify_standup',
-      routingKey: 'verify.standup',
-      payload: { updateId: newItem.updateId, orgId: newItem.orgId, source: 'eod-create' },
-    },
-    () => WorkVerificationService.verifyStandup(newItem)
-  );
-
-  if (hasBlocker) {
-    SlackService.enqueueOperationalEvent({
-      type: 'BLOCKER_ESCALATED',
-      internName: newItem.internName,
-      internEmail: newItem.internEmail,
-      blockers: resolvedBlockers,
-      updateId: newItem.updateId,
-    });
-  }
+  const { item: newItem, hasBlocker, verification } = await submitStandup({
+    orgId,
+    internName,
+    internEmail,
+    tasksCompleted,
+    challengesOvercome,
+    blockers,
+    tomorrowPlan,
+    replaceExisting,
+    sentiment,
+    isHardBlocker,
+  });
+  StandupAgent.markSubmittedElsewhere(newItem);
 
   res.status(201).json({
     status: 'success',
@@ -2378,14 +2328,30 @@ app.use('/api', workspacesRouter);
 app.use('/api', devicesRouter);
 app.use('/api', usersRouter);
 app.use('/api/admin/jobs', adminJobsRouter);
+app.use('/api/standup-agent', standupAgentRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
+  const orgId = resolveRequestOrgId(req);
+  const gate = await authenticateRequestActor(req.headers, orgId);
+  if (!gate.ok) return res.status(gate.status).json({ status: 'error', message: gate.message });
   const { name, email, channelHint } = req.body || {};
   const cleanName = String(name || '').trim();
   const cleanEmail = String(email || '').trim();
   if (!cleanName && !cleanEmail) {
     return res.status(400).json({ status: 'error', message: 'name or email is required' });
+  }
+  const isSelf = cleanEmail.toLowerCase() === gate.actor.email.toLowerCase();
+  if (!isSelf && !gate.actor.isSuperAdmin && !gate.actor.isHierarchy && !gate.actor.permissions.includes('resolve_blockers')) {
+    return res.status(403).json({ status: 'error', message: 'Only leads can nudge other members.' });
+  }
+  // Prefer a direct Slack DM through the standup agent when the workspace has Slack connected.
+  const agentOrg = (gate.actor.isSuperAdmin ? orgId : gate.actor.orgId) || '';
+  if (agentOrg && isValidEmail(cleanEmail)) {
+    const dm = await StandupAgent.nudgeMember(agentOrg, cleanEmail);
+    if (dm) {
+      return res.json({ status: 'success', channelHint: 'Slack DM', slack: { sent: dm.sent, via: 'dm', reason: dm.reason }, action: dm.action });
+    }
   }
   const resolvedName = cleanName || cleanEmail.split('@')[0];
   const resolvedChannel =
@@ -2516,6 +2482,7 @@ async function bootstrapPipeline(): Promise<void> {
   console.log(`   ├─ AI Audio STT:           ${aiStatus.audioProvider} (${aiStatus.audioModel})`);
   console.log(`   └─ GAS Gateway:            ${env.gasWebAppUrl ? 'Configured' : 'Optional / unset'}\n`);
   startPipelineWatchdog();
+  startStandupAgent();
   try {
     const repaired = await backfillTeamDirectory();
     console.log(
@@ -2531,6 +2498,7 @@ void bootstrapPipeline().finally(() => {
 });
 
 const shutdownPipeline = async () => {
+  StandupAgent.flush();
   await OutboxService.stopPipeline();
   await RabbitService.close();
   await RedisService.close();

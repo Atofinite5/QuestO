@@ -34,6 +34,7 @@ import {
   TaskRecord,
 } from '../store/memoryStore.js';
 import { ActivityLedger, resolveSlackOrg } from '../services/activityLedger.js';
+import { StandupAgent } from '../services/standupAgent.js';
 import { isInternalIntegration, n8nOrgContext, SlackService } from '../services/slackService.js';
 import { DataService, registerWorkspaceMutationHook, resolveRequestOrgId } from '../services/dataService.js';
 import {
@@ -807,7 +808,7 @@ integrationsRouter.get('/:id/oauth/start', (req: Request, res: Response) => {
     } else {
       url.searchParams.set(
         'scope',
-        'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read'
+        'channels:read,channels:history,channels:join,groups:read,users:read,users:read.email,chat:write,team:read,im:write,im:history'
       );
     }
     url.searchParams.set(
@@ -2311,6 +2312,28 @@ integrationsRouter.post('/slack/webhook', async (req: Request, res: Response) =>
     savePersistedIntegrations();
   }
 
+  // Interactivity (buttons on the standup prompt). Slack posts form-encoded `payload=<json>`.
+  if (typeof body.payload === 'string') {
+    let payload: any = null;
+    try {
+      payload = JSON.parse(body.payload);
+    } catch {
+      return res.status(400).json({ status: 'error', message: 'Malformed Slack payload' });
+    }
+    res.status(200).send('');
+    const action = Array.isArray(payload?.actions) ? payload.actions[0] : null;
+    if (payload?.type === 'block_actions' && action && String(action.action_id || '').startsWith('standup_')) {
+      const orgId = resolveSlackOrg({ queryOrg: req.query.org, teamId: payload.team?.id || payload.user?.team_id });
+      void StandupAgent.handleBlockAction({
+        orgId,
+        slackUserId: String(payload.user?.id || ''),
+        actionId: String(action.action_id),
+        value: String(action.value || ''),
+      }).catch((err) => console.warn('[standup-agent] action failed:', err instanceof Error ? err.message : err));
+    }
+    return;
+  }
+
   // Slash command: /questo backlog <title> · /questo blocker <text> · /questo <title>
   if (typeof body.command === 'string') {
     const orgId = resolveSlackOrg({ queryOrg: req.query.org, teamId: body.team_id });
@@ -2357,14 +2380,27 @@ integrationsRouter.post('/slack/webhook', async (req: Request, res: Response) =>
   const channel = String(body.channel_name || event.channel || '#slack');
   // Slack expects an answer within 3 seconds; do the work after acknowledging.
   res.status(200).json({ status: 'ok', ingested: true, orgMatched: Boolean(orgId) });
-  void ingestSlackText({
-    orgId,
-    text,
-    userId: String(event.user || ''),
-    userName: String(body.user_name || event.user || 'slack-user'),
-    channel: channel.startsWith('#') ? channel : `<#${channel}>`,
-    eventId: eventId || `${Date.now()}`,
-  }).catch((err) => console.warn('[slack] ingest failed:', err instanceof Error ? err.message : err));
+  const isDirectMessage = event.type === 'message' && event.channel_type === 'im';
+  void (async () => {
+    // A DM reply to an open standup prompt becomes the standup; any other DM is ingested as before.
+    if (isDirectMessage && orgId) {
+      const handled = await StandupAgent.handleDirectMessage({
+        orgId,
+        slackUserId: String(event.user || ''),
+        text,
+        threadTs: typeof event.thread_ts === 'string' ? event.thread_ts : undefined,
+      });
+      if (handled) return;
+    }
+    await ingestSlackText({
+      orgId,
+      text,
+      userId: String(event.user || ''),
+      userName: String(body.user_name || event.user || 'slack-user'),
+      channel: channel.startsWith('#') ? channel : `<#${channel}>`,
+      eventId: eventId || `${Date.now()}`,
+    });
+  })().catch((err) => console.warn('[slack] ingest failed:', err instanceof Error ? err.message : err));
 });
 
 /* ─── Real Inbound Email Webhook Receiver ────────────────────── */
