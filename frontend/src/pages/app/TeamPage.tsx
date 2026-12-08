@@ -4,7 +4,7 @@ import {
   Users, Flame, Crown, Search, X, ShieldCheck,
   Award, CheckCircle2, ArrowUpDown, UserPlus, Mail, AlertCircle, Trash2,
   SlidersHorizontal, Check, RotateCcw, ArrowRight, ArrowUp, ArrowDown, AlertTriangle,
-  KeyRound, Copy, Link2
+  KeyRound, Copy, Link2, Info, Lock
 } from 'lucide-react';
 import { QuestoLoader } from '../../components/ui/Loading';
 import { FunctionalRole, PermissionKey, TaskItem, TeamMember, UserRole } from '../../types';
@@ -147,6 +147,8 @@ export const TeamPage: React.FC = () => {
   const [switchingRole, setSwitchingRole] = useState(false);
   const [copiedToken, setCopiedToken] = useState<'code' | 'link' | null>(null);
   const [inviteBanner, setInviteBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showRbacModal, setShowRbacModal] = useState(false);
+  const [rbacScopeFilter, setRbacScopeFilter] = useState<'ALL' | 'TENANT_ADMIN' | 'TENANT_MEMBER'>('ALL');
 
   // Interactive Role & Access Modal State
   const [managingMember, setManagingMember] = useState<TeamMember | null>(null);
@@ -183,6 +185,15 @@ export const TeamPage: React.FC = () => {
   useEffect(() => {
     if (activeConnections === 0 && scope === 'network') setScope('workspace');
   }, [activeConnections, scope]);
+
+  useEffect(() => {
+    if (!showRbacModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowRbacModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showRbacModal]);
 
   useEffect(() => {
     if (!managingMember) return;
@@ -514,6 +525,15 @@ export const TeamPage: React.FC = () => {
                 <span className="tabular-nums font-semibold">{team.length}</span>
                 <span className="text-zinc-400">active members</span>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowRbacModal(true)}
+                title="Tenant Role-Based Access Control (RBAC) Guide"
+                aria-label="View Tenant RBAC Roles and Permissions"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-zinc-100/90 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 border border-zinc-200/80 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
+              >
+                <Info className="w-4 h-4" />
+              </button>
               {(canInvite || canManageTeam) && (
                 <>
                   {canManageTeam && (
@@ -1142,47 +1162,6 @@ export const TeamPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Tenant RBAC Role Policy Overview */}
-      {canManageTeam && (
-        <div className="px-6 sm:px-8 pb-7">
-          <div className="max-w-7xl mx-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                <h3 className="text-xs font-semibold text-zinc-950 dark:text-white">
-                  Tenant Role-Based Access Control (RBAC)
-                </h3>
-              </div>
-              <span className="text-[11px] text-zinc-400">
-                Creator grants permissions · CEO/CTO with User Management can give invite access · Developers, Marketers &amp; Other invite only when granted
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {TENANT_ROLE_OPTIONS.map((spec) => (
-                <div
-                  key={spec.role}
-                  className="p-3 rounded-xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-900 dark:text-white">{spec.label}</span>
-                    <span
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded-full ${
-                        spec.scope === 'TENANT_ADMIN'
-                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
-                      }`}
-                    >
-                      {spec.scope === 'TENANT_ADMIN' ? 'ADMIN' : 'MEMBER'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">{spec.summary}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ── Role & Access Control Modal (with Explicit Role-Change Confirmation) ── */}
       {managingMember && (() => {
         const iamRecord = iamUsersByEmail[managingMember.email.toLowerCase()];
@@ -1696,8 +1675,8 @@ export const TeamPage: React.FC = () => {
 
       {/* Add / Invite Member Modal */}
       {showInviteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200/70 dark:border-indigo-500/30 flex items-center justify-center">
@@ -1820,6 +1799,254 @@ export const TeamPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Detailed Tenant RBAC Roles & Permissions Info Modal ── */}
+      {showRbacModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowRbacModal(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-start justify-between gap-3 shrink-0">
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                    Tenant Role-Based Access Control (RBAC)
+                  </h3>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Detailed breakdown of workspace roles, default capabilities, and permission delegation rules.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRbacModal(false)}
+                aria-label="Close RBAC guide"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Authority & Delegation Rules */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 dark:text-amber-300">
+                    <Crown className="w-3.5 h-3.5" />
+                    <span>Workspace Creator</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80 leading-relaxed">
+                    Immutable owner with all {PERMISSION_CATALOG.length} permissions. Only the Creator can change executive Hierarchy roles or grant/revoke non-invite permissions.
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-500/20 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900 dark:text-indigo-300">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Executive &amp; Invite Delegation</span>
+                  </div>
+                  <p className="text-[11px] text-indigo-800/80 dark:text-indigo-200/80 leading-relaxed">
+                    Executive roles (CEO, CTO, CMO, CBO, HR) hold admin scopes. A CEO/CTO holding <span className="font-mono font-semibold">manage_users</span> can toggle invite access for functional members.
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-200">
+                    <Lock className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Least-Privilege Overrides</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                    Functional tracks (Developer, Marketer, Other, Engineer, Intern, Trial) start with 0 admin permissions and receive only explicit per-user grants.
+                  </p>
+                </div>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h4 className="text-xs font-semibold text-zinc-900 dark:text-white uppercase tracking-wider">
+                  Workspace Roles ({TENANT_ROLE_OPTIONS.filter((r) => rbacScopeFilter === 'ALL' || r.scope === rbacScopeFilter).length})
+                </h4>
+                <div className="inline-flex p-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700 text-[11px] font-medium">
+                  {([
+                    { id: 'ALL', label: 'All Roles' },
+                    { id: 'TENANT_ADMIN', label: 'Admin / Hierarchy' },
+                    { id: 'TENANT_MEMBER', label: 'Members & Onboarding' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRbacScopeFilter(opt.id)}
+                      className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+                        rbacScopeFilter === opt.id
+                          ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-2xs font-semibold'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Detailed Role Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {TENANT_ROLE_OPTIONS.filter(
+                  (spec) => rbacScopeFilter === 'ALL' || spec.scope === rbacScopeFilter
+                ).map((spec) => {
+                  const defaultPerms = DEFAULT_ROLE_PERMISSIONS[spec.role] || [];
+                  const permMetaList = defaultPerms
+                    .map((key) => PERMISSION_CATALOG.find((p) => p.key === key))
+                    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                  const canInviteByDefault = defaultPerms.includes('manage_users');
+                  return (
+                    <div
+                      key={spec.role}
+                      className="p-4 rounded-xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ring-1 ${
+                                ROLE_BADGE_TONE[spec.role] || ROLE_BADGE_TONE.OTHER
+                              }`}
+                            >
+                              {spec.role}
+                            </span>
+                            <span className="text-xs font-semibold text-zinc-950 dark:text-white">
+                              {spec.label}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[9px] font-mono px-2 py-0.5 rounded-full shrink-0 ${
+                              spec.scope === 'TENANT_ADMIN'
+                                ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20'
+                                : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                            }`}
+                          >
+                            {spec.scope === 'TENANT_ADMIN' ? 'ADMIN' : 'MEMBER'}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                          {spec.summary}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-zinc-200/60 dark:border-zinc-800/80">
+                        <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+                          <span className="font-semibold uppercase tracking-wider">
+                            Default Permissions ({permMetaList.length}/{PERMISSION_CATALOG.length})
+                          </span>
+                          <span>
+                            {canInviteByDefault
+                              ? 'Can invite by default'
+                              : spec.scope === 'TENANT_ADMIN'
+                              ? 'Invite when Creator grants manage_users'
+                              : 'Invite only when granted'}
+                          </span>
+                        </div>
+                        {permMetaList.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {permMetaList.map((perm) => (
+                              <span
+                                key={perm.key}
+                                title={perm.description}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-[10px] font-medium text-zinc-700 dark:text-zinc-300"
+                              >
+                                <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
+                                <span>{perm.label}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] italic text-zinc-400">
+                            Standard workspace execution (quests, daily EOD standups, leave requests, meetings). Admin capabilities require explicit grants.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Full Permission Catalog Reference */}
+              <div className="space-y-3 pt-2 border-t border-zinc-200/80 dark:border-zinc-800">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-zinc-900 dark:text-white uppercase tracking-wider">
+                    Fine-Grained Permission Catalog ({PERMISSION_CATALOG.length})
+                  </h4>
+                  <span className="text-[11px] text-zinc-400">
+                    Can be granted or revoked per member
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {ACCESS_CATEGORIES.map((category) => (
+                    <div
+                      key={category}
+                      className="p-3.5 rounded-xl bg-zinc-50/70 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 space-y-2.5"
+                    >
+                      <div className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {category}
+                      </div>
+                      <div className="space-y-2">
+                        {PERMISSION_CATALOG.filter((p) => p.category === category).map((perm) => (
+                          <div key={perm.key} className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                                {perm.label}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
+                              {perm.key}
+                            </div>
+                            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                              {perm.description}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-3.5 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/60 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {canManageTeam ? 'Manage individual member roles and permission overrides in Users & Permissions.' : 'Contact your Workspace Creator for role or permission updates.'}
+              </span>
+              <div className="flex items-center gap-2">
+                {canManageTeam && (
+                  <Link
+                    to="/app/users"
+                    onClick={() => setShowRbacModal(false)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Open Users &amp; Permissions</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowRbacModal(false)}
+                  className="px-4 py-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
