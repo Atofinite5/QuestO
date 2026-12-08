@@ -22,6 +22,8 @@ import { registerOutboxWorkers } from './services/outboxWorkers.js';
 import { submitStandup } from './services/standupSubmission.js';
 import { StandupAgent, startStandupAgent } from './services/standupAgent.js';
 import { standupAgentRouter } from './routes/standupAgent.js';
+import { roadmapsRouter } from './routes/roadmaps.js';
+import { startRoadmapReviews } from './services/roadmapService.js';
 import { leaveRebalanceRouter, loadLeaveContext, mayDecideLeave, parseAssignments, requireActor } from './routes/leaveRebalance.js';
 import { decideLeave, startLeaveRebalance, summaryFor as summarizeRebalance } from './services/leaveRebalance.js';
 import { asIsoDate, dayNumber } from './services/handoverPlanner.js';
@@ -2384,6 +2386,7 @@ app.use('/api', usersRouter);
 app.use('/api/admin/jobs', adminJobsRouter);
 app.use('/api/standup-agent', standupAgentRouter);
 app.use('/api/leaves', leaveRebalanceRouter);
+app.use('/api/roadmaps', roadmapsRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
@@ -2545,6 +2548,7 @@ async function bootstrapPipeline(): Promise<void> {
   startPipelineWatchdog();
   startStandupAgent();
   startLeaveRebalance();
+  startRoadmapReviews();
   try {
     const repaired = await backfillTeamDirectory();
     console.log(

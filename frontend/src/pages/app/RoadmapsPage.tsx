@@ -4,7 +4,7 @@
  * Active engineering roadmap, interactive milestone deliverables, live completion telemetry,
  * and autonomous vision decomposition into automated task provisioning.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
@@ -13,10 +13,10 @@ import {
   Clock, TrendingUp, ChevronRight, ChevronDown, User, Plus, Filter,
   FileText, ExternalLink, Flag, Target, Zap, ShieldCheck, AlertCircle
 } from 'lucide-react';
-import { ApiService, RoadmapMilestone } from '../../services/api';
-import { TaskItem } from '../../types';
+import { ApiService, RoadmapMilestone, TrackedRoadmap } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
-import { PERMISSIONS } from '../../lib/permissions';
+import { isHierarchyAccount, PERMISSIONS } from '../../lib/permissions';
+import { RoadmapReviewPanel } from '../../components/RoadmapReviewPanel';
 import { RoadmapsSkeleton, AppleSpinner } from '../../components/ui/Loading';
 import { VoiceMicButton } from '../../components/ui/VoiceMicButton';
 
@@ -29,9 +29,29 @@ interface ActiveInitiative {
   lead: string;
   targetQuarter: string;
   milestones: RoadmapMilestone[];
+  /** Set for roadmaps tracked on the server (they get weekly reviews). Older browser-only initiatives do not have it. */
+  trackedId?: string;
 }
 
 const STORAGE_INITIATIVES_KEY = 'questo_initiatives';
+
+const toInitiative = (r: TrackedRoadmap): ActiveInitiative => ({
+  id: r.id,
+  trackedId: r.id,
+  title: r.title,
+  objective: r.objective,
+  status: r.status === 'completed' ? 'Completed' : 'In Progress',
+  totalXp: r.milestones.reduce((sum, m) => sum + (Number(m.xpBounty) || 0), 0),
+  lead: r.assigneeName,
+  targetQuarter: `${r.weeks}W Sprint`,
+  milestones: r.milestones.map((m) => ({
+    week: m.week,
+    title: m.title,
+    deliverables: m.deliverables,
+    xpBounty: m.xpBounty,
+    tasks: m.tasks.map((t) => ({ id: t.id, title: t.title, description: t.description, xp: t.xp })),
+  })),
+});
 
 export const RoadmapsPage: React.FC = () => {
   const { user } = useAuth();
@@ -44,7 +64,29 @@ export const RoadmapsPage: React.FC = () => {
     } catch { /* ignore */ }
     return [];
   });
-  const [selectedInitiative, setSelectedInitiative] = useState<ActiveInitiative | null>(() => initiatives[0] || null);
+  const [tracked, setTracked] = useState<ActiveInitiative[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [canManageRoadmaps, setCanManageRoadmaps] = useState(false);
+  const [reviewSummaries, setReviewSummaries] = useState<Record<string, { health: string; openProposals: number; percentDone: number }>>({});
+  // Tracked roadmaps (server, with weekly reviews) first, then older browser-only initiatives.
+  const allInitiatives = useMemo(() => [...tracked, ...initiatives], [tracked, initiatives]);
+  const selectedInitiative = allInitiatives.find((i) => i.id === selectedId) || allInitiatives[0] || null;
+  const setSelectedInitiative = (init: ActiveInitiative | null) => setSelectedId(init ? init.id : null);
+
+  const loadTracked = useCallback(async () => {
+    const res = await ApiService.listRoadmaps();
+    if (!res.ok || !res.data) return;
+    setCanManageRoadmaps(res.data.canManage);
+    const summaries: Record<string, { health: string; openProposals: number; percentDone: number }> = {};
+    for (const r of res.data.roadmaps) summaries[r.id] = { health: r.health, openProposals: r.openProposals, percentDone: r.percentDone };
+    setReviewSummaries(summaries);
+    const details = await Promise.all(res.data.roadmaps.map((r) => ApiService.getRoadmapDetail(r.id)));
+    setTracked(details.filter((d) => d.ok && d.data).map((d) => toInitiative(d.data!.roadmap)));
+  }, []);
+
+  useEffect(() => {
+    void loadTracked();
+  }, [loadTracked]);
   const [isLoading] = useState(false);
 
   useEffect(() => {
@@ -204,57 +246,31 @@ export const RoadmapsPage: React.FC = () => {
 
   const handleAcceptAndProvision = async () => {
     if (!generatedRoadmap || !PERMISSIONS.canCreateRoadmaps(user) || isProvisioning) return;
+    if (!internEmail) {
+      setGoalError('Choose who the quests are assigned to first.');
+      return;
+    }
     setIsProvisioning(true);
-
-    const baseDate = new Date();
-    const batchStamp = String(Date.now()).slice(-4);
-    const provisionedTasks: TaskItem[] = [];
-
-    generatedRoadmap.forEach((milestone) => {
-      const deadlineDate = new Date(baseDate);
-      deadlineDate.setDate(deadlineDate.getDate() + milestone.week * 7);
-      const deadlineStr = `${deadlineDate.toISOString().substring(0, 10)} 18:00:00`;
-
-      (Array.isArray(milestone.tasks) ? milestone.tasks : []).forEach((task, tIdx) => {
-        const taskId = `QST-${batchStamp}-W${milestone.week}-${tIdx + 1}`;
-        const priority: TaskItem['priority'] =
-          milestone.week === 1 ? 'P1 - High' : milestone.week === 2 ? 'P2 - Medium' : 'P3 - Low';
-
-        provisionedTasks.push({
-          taskId,
-          title: task.title,
-          description: task.description,
-          assignee: internName,
-          assigneeEmail: internEmail,
-          priority,
-          status: 'Backlog',
-          xpBounty: Math.max(10, Number(task.xp) || 50),
-          createdAt: new Date().toISOString().substring(0, 19).replace('T', ' '),
-          deadline: deadlineStr,
-          tags: ['roadmap', `week-${milestone.week}`]
-        });
-      });
-    });
-
-    await ApiService.saveTasksBatch(provisionedTasks);
-    const createdInit: ActiveInitiative = {
-      id: `init-${batchStamp}`,
+    setGoalError(null);
+    // The server creates the quests and the roadmap together, so the weekly review has something real to compare against.
+    const res = await ApiService.provisionRoadmap({
       title: visionText.split(/[.!?]/)[0].slice(0, 72) || 'Provisioned Roadmap Initiative',
       objective: visionText,
-      status: 'In Progress',
-      totalXp: generatedRoadmap.reduce((sum, m) => sum + (Number(m.xpBounty) || 0), 0),
-      lead: internName || user?.name || 'Assignee',
-      targetQuarter: `${weeksCount}W Sprint`,
+      assigneeEmail: internEmail,
       milestones: generatedRoadmap,
-    };
-    setInitiatives(prev => [createdInit, ...prev]);
-    setSelectedInitiative(createdInit);
+    });
     setIsProvisioning(false);
-    setProvisionedCount(provisionedTasks.length);
-
+    if (!res.ok || !res.data) {
+      setGoalError(res.message || 'Could not create the roadmap. Nothing was saved.');
+      return;
+    }
+    await loadTracked();
+    setSelectedId(res.data.roadmap.id);
+    setActiveTab('initiatives');
+    setProvisionedCount(res.data.questsCreated);
     confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
     setStatusMessage(
-      `Provisioned ${provisionedTasks.length} milestone quests directly into the Task Queue for ${internName || 'the team'}.`
+      `Created ${res.data.questsCreated} quests for ${internName || 'the team'}. QuestO will compare progress against this plan every week and propose slips or cuts if it falls behind.`
     );
   };
 
@@ -262,7 +278,9 @@ export const RoadmapsPage: React.FC = () => {
     return <RoadmapsSkeleton />;
   }
 
-  const currentProgress = selectedInitiative ? getInitiativeProgress(selectedInitiative) : 0;
+  const currentProgress = selectedInitiative
+    ? (selectedInitiative.trackedId && reviewSummaries[selectedInitiative.trackedId]?.percentDone) ?? getInitiativeProgress(selectedInitiative)
+    : 0;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -312,7 +330,7 @@ export const RoadmapsPage: React.FC = () => {
 
       {/* ── TAB 1: ACTIVE INITIATIVES & GANTT ROADMAP ── */}
       {activeTab === 'initiatives' && (
-        initiatives.length === 0 || !selectedInitiative ? (
+        allInitiatives.length === 0 || !selectedInitiative ? (
           <div className="p-12 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center space-y-3">
             <Layers className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto" />
             <h3 className="text-sm font-bold text-zinc-950 dark:text-white">No active roadmap initiatives yet</h3>
@@ -333,8 +351,10 @@ export const RoadmapsPage: React.FC = () => {
           
           {/* Initiative Selector Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {initiatives.map(init => {
-              const prog = getInitiativeProgress(init);
+            {allInitiatives.map(init => {
+              const real = init.trackedId ? reviewSummaries[init.trackedId] : undefined;
+              // Tracked roadmaps show the real figure (finished quests); older ones only have their manual checklist.
+              const prog = real ? real.percentDone : getInitiativeProgress(init);
               const isSelected = selectedInitiative.id === init.id;
 
               return (
@@ -379,6 +399,19 @@ export const RoadmapsPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {real && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                      <span className={`px-2 py-0.5 rounded-full ${real.health === 'behind' ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : real.health === 'at risk' ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : real.health === 'complete' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'}`}>
+                        {real.health}
+                      </span>
+                      {real.openProposals > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950">
+                          {real.openProposals} proposal{real.openProposals === 1 ? '' : 's'} to decide
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-[11px] text-zinc-400">
                     <span className="flex items-center gap-1 font-medium text-zinc-600 dark:text-zinc-300">
                       <User className="w-3 h-3" />
@@ -420,6 +453,25 @@ export const RoadmapsPage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {statusMessage && (
+            <p role="status" className="px-4 py-3 rounded-xl bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300 text-xs">
+              {statusMessage}
+            </p>
+          )}
+
+          {selectedInitiative.trackedId ? (
+            <RoadmapReviewPanel
+              roadmapId={selectedInitiative.trackedId}
+              canManage={canManageRoadmaps}
+              canSchedule={isHierarchyAccount(user) || PERMISSIONS.canManageSettings(user)}
+              onChanged={() => void loadTracked()}
+            />
+          ) : (
+            <p className="px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 text-xs text-zinc-500 dark:text-zinc-400">
+              This initiative was created before weekly reviews existed, so its progress is the checklist below only. Generate it again in the Milestone Deconstructor to get weekly comparisons and proposals.
+            </p>
+          )}
 
           {/* ── EXPANDED MILESTONE SPRINT GANTT FLOW ── */}
           <div className="space-y-4">

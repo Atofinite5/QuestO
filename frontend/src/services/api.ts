@@ -58,6 +58,122 @@ export interface LeaveRebalanceView {
 /** taskId -> teammate email to hand it to, "keep" to leave it with the owner, "extend" to move its deadline. */
 export type HandoverAssignments = Record<string, string>;
 
+export interface RoadmapMilestoneHealth {
+  week: number;
+  title: string;
+  dueDate: string;
+  originalDueDate: string;
+  status: 'done' | 'on_track' | 'at_risk' | 'behind';
+  tasksTotal: number;
+  tasksDone: number;
+  tasksOpen: number;
+  percentDone: number;
+  expectedPercent: number;
+  projectedFinish: string | null;
+  slipDays: number;
+  blockers: string[];
+  evidence: string[];
+}
+
+export interface RoadmapHealthView {
+  asOf: string;
+  paceXpPerWorkday: number;
+  paceSource: 'observed' | 'planned';
+  percentDone: number;
+  plannedEnd: string;
+  projectedEnd: string | null;
+  slipDays: number;
+  milestones: RoadmapMilestoneHealth[];
+}
+
+export interface RoadmapProposalChange {
+  taskId: string;
+  title: string;
+  field: 'deadline' | 'defer';
+  from: string;
+  to: string;
+  applied?: boolean;
+  note?: string;
+}
+
+export interface RoadmapProposalView {
+  id: string;
+  group: string;
+  kind: 'slip' | 'cut';
+  week: number;
+  title: string;
+  summary: string;
+  evidence: string[];
+  recommended?: boolean;
+  partial?: boolean;
+  dueChanges: Array<{ week: number; from: string; to: string }>;
+  changes: RoadmapProposalChange[];
+  status: 'open' | 'accepted' | 'rejected' | 'superseded' | 'stale' | 'undone';
+  decidedBy?: string;
+  decidedAt?: string;
+  resultNote?: string;
+}
+
+export interface RoadmapReviewView {
+  id: string;
+  weekOf: string;
+  createdAt: string;
+  trigger: 'weekly' | 'manual';
+  health: RoadmapHealthView;
+  proposals: RoadmapProposalView[];
+  notes: string[];
+  notifyError?: string;
+}
+
+export interface TrackedRoadmap {
+  id: string;
+  title: string;
+  objective: string;
+  assigneeEmail: string;
+  assigneeName: string;
+  startDate: string;
+  weeks: number;
+  status: 'active' | 'completed' | 'archived';
+  milestones: Array<{
+    week: number;
+    title: string;
+    deliverables: string[];
+    xpBounty: number;
+    dueDate: string;
+    originalDueDate: string;
+    tasks: Array<{ id: string; title: string; description: string; xp: number; taskId: string; deferred?: boolean }>;
+  }>;
+}
+
+export interface RoadmapSummaryView {
+  id: string;
+  title: string;
+  assigneeName: string;
+  status: 'active' | 'completed' | 'archived';
+  percentDone: number;
+  health: string;
+  plannedEnd: string;
+  projectedEnd: string | null;
+  slipDays: number;
+  openProposals: number;
+  lastReviewedAt: string | null;
+}
+
+export interface RoadmapDetailView {
+  roadmap: TrackedRoadmap;
+  live: { health: RoadmapHealthView; notes: string[]; noData?: boolean };
+  latestReview: RoadmapReviewView | null;
+  history: Array<{ id: string; weekOf: string; createdAt: string; trigger: string; worst: string; percentDone: number }>;
+  canManage: boolean;
+}
+
+export interface RoadmapReviewConfigView {
+  enabled: boolean;
+  weekday: number;
+  time: string;
+  notifyChannel: boolean;
+}
+
 export interface StandupMemberOverride {
   timezone?: string;
   askAt?: string;
@@ -1326,6 +1442,40 @@ export class ApiService {
     } catch {
       return false;
     }
+  }
+
+  // ── Roadmap weekly reviews ────────────────────────────────────────────────
+  public static async listRoadmaps() {
+    return this.requestJsonStrict<{ roadmaps: RoadmapSummaryView[]; canManage: boolean }>('/api/roadmaps');
+  }
+
+  public static async getRoadmapDetail(id: string) {
+    return this.requestJsonStrict<RoadmapDetailView>(`/api/roadmaps/${encodeURIComponent(id)}`);
+  }
+
+  /** Creates the quests and the tracked roadmap together. Nothing is kept in the browser. */
+  public static async provisionRoadmap(input: { title: string; objective: string; assigneeEmail: string; milestones: RoadmapMilestone[] }) {
+    return this.requestJsonStrict<{ roadmap: TrackedRoadmap; questsCreated: number }>('/api/roadmaps', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(60000),
+    });
+  }
+
+  public static async runRoadmapReview(id: string) {
+    return this.requestJsonStrict<RoadmapDetailView & { review: RoadmapReviewView }>(`/api/roadmaps/${encodeURIComponent(id)}/review`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(60000) });
+  }
+
+  public static async decideRoadmapProposal(id: string, proposalId: string, action: 'accept' | 'reject' | 'undo') {
+    return this.requestJsonStrict<RoadmapDetailView & { already: boolean }>(`/api/roadmaps/${encodeURIComponent(id)}/proposals/${encodeURIComponent(proposalId)}/${action}`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(60000) });
+  }
+
+  public static async getRoadmapReviewConfig() {
+    return this.requestJsonStrict<{ config: RoadmapReviewConfigView }>('/api/roadmaps/review-config');
+  }
+
+  public static async updateRoadmapReviewConfig(patch: Partial<RoadmapReviewConfigView>) {
+    return this.requestJsonStrict<{ config: RoadmapReviewConfigView }>('/api/roadmaps/review-config', { method: 'PUT', body: JSON.stringify(patch) });
   }
 
   // ── Meetings ──────────────────────────────────────────────────────────────

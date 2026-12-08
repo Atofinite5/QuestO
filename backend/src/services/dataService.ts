@@ -863,6 +863,18 @@ export class DataService {
     return filterByOrg(store.tasks, orgId);
   }
 
+  /** Quests by id. Unlike getTasks this is not limited to the newest rows, so old roadmap quests are still found. */
+  public static async getTasksByIds(ids: string[], orgId?: string): Promise<TaskRecord[]> {
+    const want = new Set(ids.map((i) => String(i).toUpperCase()));
+    if (want.size === 0) return [];
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { data, error } = await sb.from('tasks').select('*').in('task_id', ids.slice(0, 500));
+      if (!error && data) return filterByOrg(data.map(mapTaskFromDb), orgId);
+    }
+    return filterByOrg(store.tasks.filter((t) => want.has(t.taskId.toUpperCase())), orgId);
+  }
+
   public static async upsertTask(task: TaskRecord): Promise<void> {
     const scopedTask: TaskRecord = { ...task, orgId: normalizeOrgId(task.orgId) || '' };
     rememberRecordOrg('tasks', scopedTask.taskId, scopedTask.orgId);

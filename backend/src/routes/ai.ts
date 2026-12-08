@@ -733,7 +733,13 @@ function buildFallbackFollowUpQuestions(visionText: string): string[] {
 
 /* ─── 4. Capacity-Aware Roadmap Vision Deconstructor ───────── */
 aiRouter.post('/roadmap/deconstruct', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  // Each call spends AI credits and reads the workspace's leave calendar, so it needs a sign-in and the right to create roadmaps.
+  const gate = await authenticateRequestActor(req.headers, resolveRequestOrgId(req));
+  if (!gate.ok) return res.status(gate.status).json({ status: 'error', message: gate.message });
+  if (!gate.actor.isSuperAdmin && !gate.actor.permissions.includes('create_roadmaps')) {
+    return res.status(403).json({ status: 'error', message: 'Creating roadmaps needs the create_roadmaps permission.' });
+  }
+  const orgId = gate.actor.isSuperAdmin ? resolveRequestOrgId(req) : gate.actor.orgId;
   const visionText = String(req.body?.visionText || '').trim();
   const validationError = validateStrategicGoal(visionText);
   if (validationError) {
