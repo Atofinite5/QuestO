@@ -183,7 +183,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onScrollToSection }) => {
                     exit={{ opacity: 0, y: 6, scale: 0.98 }}
                     transition={{ duration: 0.16, ease: 'easeOut' }}
                     role="menu"
-                    className="absolute left-0 top-full mt-3 w-[330px] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
+                    className="absolute left-0 top-full mt-3 w-[min(330px,calc(100vw-2rem))] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
                   >
                     {PRODUCT_ITEMS.map((item) => {
                       const Icon = item.icon;
@@ -269,7 +269,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onScrollToSection }) => {
                     exit={{ opacity: 0, y: 6, scale: 0.98 }}
                     transition={{ duration: 0.16, ease: 'easeOut' }}
                     role="menu"
-                    className="absolute left-0 top-full mt-3 w-[330px] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
+                    className="absolute left-0 top-full mt-3 w-[min(330px,calc(100vw-2rem))] p-2 rounded-[20px] bg-white/95 backdrop-blur-xl border border-[#E7E7EF] shadow-[0_24px_60px_rgba(15,23,42,0.14)]"
                   >
                     {RESOURCE_ITEMS.map((item) => {
                       const Icon = item.icon;

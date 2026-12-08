@@ -176,7 +176,7 @@ function RecipientField({
         />
       </div>
       {open && suggestions.length > 0 && (
-        <div className="absolute left-16 top-full z-20 mt-1 w-80 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg py-1">
+        <div className="absolute left-3 right-3 sm:left-16 sm:right-auto top-full z-20 mt-1 sm:w-80 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg py-1">
           {suggestions.map((m) => (
             <button
               key={m.email}

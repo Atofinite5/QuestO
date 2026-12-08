@@ -950,7 +950,7 @@ export const TasksPage: React.FC = () => {
 
         {/* ── View 1: KANBAN BOARD VIEW ── */}
         {viewMode === 'board' && (
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-start">
+          <div className="flex gap-4 overflow-x-auto pb-4 items-stretch xl:grid xl:grid-cols-5 xl:overflow-visible xl:pb-0 xl:items-start">
             {STATUSES.map(statusCol => {
               const colTasks = filteredTasks.filter(t => t.status === statusCol);
               const sm = STATUS_META[statusCol];
@@ -981,7 +981,7 @@ export const TasksPage: React.FC = () => {
                       handleStatusChange(droppedId, statusCol);
                     }
                   }}
-                  className={`rounded-2xl p-3 space-y-2.5 min-h-[420px] flex flex-col border transition-all ${isDropTarget
+                  className={`w-[min(82vw,280px)] shrink-0 xl:w-auto xl:shrink rounded-2xl p-3 space-y-2.5 min-h-[420px] flex flex-col border transition-all ${isDropTarget
                     ? 'bg-indigo-50/80 dark:bg-indigo-950/30 border-indigo-500 ring-2 ring-indigo-500/25'
                     : 'bg-zinc-100/70 dark:bg-zinc-900/40 border-zinc-200/80 dark:border-zinc-800/80'
                     }`}
@@ -1361,8 +1361,8 @@ export const TasksPage: React.FC = () => {
                 setShowBlockerEditor(false);
               }}
             />
-            <div className="fixed inset-y-0 right-0 max-w-full flex pl-6 sm:pl-10">
-              <div className="w-screen max-w-xl bg-[#FFFFFF] dark:bg-[#18181B] border-l border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex flex-col justify-between">
+            <div className="fixed inset-y-0 right-0 max-w-full w-full sm:w-auto flex pl-4 sm:pl-10">
+              <div className="w-full sm:w-screen max-w-xl bg-[#FFFFFF] dark:bg-[#18181B] border-l border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] flex flex-col justify-between">
                 {/* Drawer Header + Interactive 5-Stage Pipeline Bar */}
                 <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-3.5 shrink-0">
                   <div className="flex items-start justify-between gap-3">
@@ -2009,8 +2009,8 @@ export const TasksPage: React.FC = () => {
 
       {/* ── CREATE QUEST MODAL ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-md w-full p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 overflow-y-auto">
+          <div className="bg-[#FFFFFF] dark:bg-[#18181B] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-md w-full p-5 sm:p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">

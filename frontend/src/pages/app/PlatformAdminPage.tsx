@@ -250,7 +250,7 @@ export const PlatformAdminPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start sm:self-auto">
               {toastMsg && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -336,7 +336,7 @@ export const PlatformAdminPage: React.FC = () => {
           </div>
 
           {/* Segmented Tab Bar */}
-          <div className="inline-flex p-1 rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60">
+          <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto gap-1 p-1 rounded-2xl sm:rounded-full bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60">
             {[
               { id: 'organizations', label: 'Organizations & Tenants', icon: <Building2 className="w-3.5 h-3.5" /> },
               { id: 'limits', label: 'Plans & System Limits', icon: <Layers className="w-3.5 h-3.5" /> },
@@ -348,7 +348,7 @@ export const PlatformAdminPage: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id as any)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 transition-all cursor-pointer ${
+                  className={`px-4 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
                       ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
@@ -401,7 +401,7 @@ export const PlatformAdminPage: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(['ALL', 'ACTIVE', 'PROVISIONING', 'SUSPENDED'] as const).map((st) => (
                   <button
                     key={st}
@@ -947,11 +947,11 @@ export const PlatformAdminPage: React.FC = () => {
       {/* Provision Tenant Modal */}
       {showProvisionModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 overflow-y-auto"
           onClick={() => setShowProvisionModal(false)}
         >
           <div
-            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl max-w-md w-full p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4"
+            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl max-w-md w-full p-5 sm:p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)] space-y-4 max-h-[90dvh] overflow-y-auto my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">

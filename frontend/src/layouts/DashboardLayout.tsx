@@ -500,7 +500,7 @@ export const DashboardLayout: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen bg-[#FAFAFA] dark:bg-[#09090B] text-[#18181B] dark:text-[#FAFAFA]">
+    <div className="flex h-[100dvh] overflow-x-hidden bg-[#FAFAFA] dark:bg-[#09090B] text-[#18181B] dark:text-[#FAFAFA]">
 
       {/* Mobile Overlay */}
       {mobileMenuOpen && (
@@ -513,7 +513,7 @@ export const DashboardLayout: React.FC = () => {
       {/* Sidebar: 240px expanded, 64px collapsed */}
       <aside
         className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#FFFFFF] dark:bg-[#18181B] border-r border-[#E4E4E7] dark:border-[#27272A] flex flex-col transition-panel ${
-          sidebarCollapsed ? 'w-[64px]' : 'w-[240px]'
+          sidebarCollapsed ? 'w-[64px]' : 'w-[240px] max-w-[85vw]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {sidebarContent}
@@ -523,13 +523,14 @@ export const DashboardLayout: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0">
 
         {/* Top Bar (56px) */}
-        <header className="h-14 border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] flex items-center justify-between px-4 lg:px-6 shrink-0 z-20">
-          <div className="flex items-center gap-3">
+        <header className="h-14 border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#FFFFFF] dark:bg-[#18181B] flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 shrink-0 z-20 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {/* Mobile hamburger */}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+              aria-label="Open navigation menu"
+              className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -581,7 +582,7 @@ export const DashboardLayout: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Hierarchy Invite Code Copy Pill OR Functional Track Switcher */}
             {isHierarchy && workspace?.inviteCode && (
               <button
@@ -643,10 +644,10 @@ export const DashboardLayout: React.FC = () => {
               {notificationOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setNotificationOpen(false)} />
-                  <div className="absolute right-0 top-10 w-80 sm:w-96 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] z-50 overflow-hidden text-xs">
+                  <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-10 sm:w-96 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] shadow-[0_8px_24px_rgba(0,0,0,0.08)] z-50 overflow-hidden text-xs">
                     {/* Header */}
                     <div className="p-3.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-800/30">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                         <h3 className="font-bold text-zinc-950 dark:text-white">Workspace Activity</h3>
                         {unreadCount > 0 && (
                           <span className="px-1.5 py-0.2 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-mono text-[10px] font-bold border border-rose-500/20">
@@ -807,8 +808,8 @@ export const DashboardLayout: React.FC = () => {
         )}
 
         {/* Page Content */}
-        <main className="flex-1 overflow-y-auto">
-          <div className="max-w-[1280px] mx-auto w-full">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0">
+          <div className="max-w-[1440px] mx-auto w-full min-w-0">
             <Outlet key={`${user?.id || 'anon'}:${activeTenantOrg?.id || (isGoverningMode ? 'governing' : user?.companyId || 'tenant')}`} />
           </div>
         </main>
@@ -875,13 +876,13 @@ export const DashboardLayout: React.FC = () => {
               onClick={(e) => e.stopPropagation()}
             >
               {/* Command Bar Header */}
-              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-zinc-900">
+              <div className="px-4 sm:px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-zinc-900">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                       <h3 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
                         Questo Sentinel Command Center
                       </h3>
@@ -923,15 +924,15 @@ export const DashboardLayout: React.FC = () => {
               </div>
 
               {/* Search / Command Input + Role Presets */}
-              <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 space-y-3 bg-[#FAFAFB] dark:bg-zinc-950/50 shrink-0">
+              <div className="px-4 sm:px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 space-y-3 bg-[#FAFAFB] dark:bg-zinc-950/50 shrink-0">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void handleRunAgent(agentPrompt);
                   }}
-                  className="flex items-center gap-2"
+                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                 >
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <Search className="w-4 h-4 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
@@ -976,7 +977,7 @@ export const DashboardLayout: React.FC = () => {
               </div>
 
               {/* Scrollable Intelligence Workspace */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-5 bg-white dark:bg-zinc-900">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-white dark:bg-zinc-900">
                 {/* Session Breadcrumb History */}
                 {agentHistory.length > 1 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -1056,7 +1057,7 @@ export const DashboardLayout: React.FC = () => {
                           </h4>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
                               agentResult.provider && agentResult.provider !== 'local-fallback'
@@ -1212,8 +1213,8 @@ export const DashboardLayout: React.FC = () => {
 
       {/* Mandatory First-Login Password Rotation Modal */}
       {user?.mustChangePassword && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[92dvh] overflow-y-auto my-auto">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <KeyRound className="w-5 h-5" />

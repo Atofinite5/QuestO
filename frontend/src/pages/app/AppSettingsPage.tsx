@@ -1240,13 +1240,13 @@ export const AppSettingsPage: React.FC = () => {
                   {modalConnector.id === 'mail' && showSmtpFallback && (
                     <form onSubmit={handleConnectSmtp} className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
                       <span className="text-xs font-bold text-zinc-900 dark:text-white block">Custom SMTP Relay</span>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="text"
                           value={smtpHost}
                           onChange={(e) => setSmtpHost(e.target.value)}
                           placeholder="smtp.hostinger.com"
-                          className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                          className="sm:col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                         />
                         <input
                           type="number"

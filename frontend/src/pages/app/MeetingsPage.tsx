@@ -806,7 +806,7 @@ export const MeetingsPage: React.FC = () => {
                 <label className="block text-[12px] font-medium uppercase tracking-[0.08em] text-[#52525B] dark:text-[#A1A1AA] mb-1.5">
                   Video Call Provider (Open-Source Ready)
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                   {[
                     { id: 'questo' as const, label: 'Open Video Call' },
                     { id: 'msteams' as const, label: 'MS Teams' },

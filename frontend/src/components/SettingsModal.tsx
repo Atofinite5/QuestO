@@ -86,9 +86,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md overflow-y-auto">
       <div
-        className="w-full max-w-lg rounded-2xl bg-[#0B1430] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.5)] p-6 sm:p-8 space-y-6 text-white"
+        className="w-full max-w-lg rounded-2xl bg-[#0B1430] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.5)] p-5 sm:p-8 space-y-6 text-white max-h-[90dvh] overflow-y-auto my-auto"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

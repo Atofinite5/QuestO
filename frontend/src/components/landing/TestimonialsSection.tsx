@@ -56,7 +56,7 @@ const TESTIMONIALS: TestimonialItem[] = [
 ];
 
 const TestimonialCard: React.FC<{ item: TestimonialItem }> = ({ item }) => (
-  <article className="w-[330px] sm:w-[360px] shrink-0 bg-white rounded-[24px] border border-[#E7E7EF] p-6 flex flex-col justify-between gap-5 shadow-[0_8px_24px_rgba(20,20,20,0.03)] hover:border-[#5046E5]/35 transition-colors">
+  <article className="w-[min(85vw,330px)] sm:w-[360px] shrink-0 bg-white rounded-[24px] border border-[#E7E7EF] p-6 flex flex-col justify-between gap-5 shadow-[0_8px_24px_rgba(20,20,20,0.03)] hover:border-[#5046E5]/35 transition-colors">
     <div className="space-y-3">
       <div className="flex items-center gap-1 text-[#5046E5]" aria-label="5 out of 5 stars">
         {[1, 2, 3, 4, 5].map((s) => (

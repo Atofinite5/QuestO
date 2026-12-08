@@ -66,13 +66,13 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const popWidth = 308;
+    const popWidth = Math.min(308, Math.max(240, window.innerWidth - 16));
     const popHeight = 356;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < popHeight && rect.top > popHeight;
 
     let left = align === 'right' ? rect.right - popWidth : rect.left;
-    left = Math.max(12, Math.min(left, window.innerWidth - popWidth - 12));
+    left = Math.max(8, Math.min(left, window.innerWidth - popWidth - 8));
     const top = openUp ? Math.max(12, rect.top - popHeight - 8) : rect.bottom + 8;
     setCoords({ top, left, openUp });
   };
@@ -170,7 +170,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           <div
             ref={popoverRef}
             style={{ top: coords.top, left: coords.left }}
-            className="fixed z-[100] w-[308px] rounded-3xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24)] p-4 select-none animate-in fade-in zoom-in-95 duration-150"
+            className="fixed z-[100] w-[min(308px,calc(100vw-1rem))] rounded-3xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24)] p-4 select-none animate-in fade-in zoom-in-95 duration-150"
           >
             {/* Header: Month & Navigation */}
             <div className="flex items-center justify-between mb-3">
@@ -316,13 +316,13 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const popWidth = 312;
+    const popWidth = Math.min(312, Math.max(240, window.innerWidth - 16));
     const popHeight = 368;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < popHeight && rect.top > popHeight;
 
     let left = align === 'right' ? rect.right - popWidth : rect.left;
-    left = Math.max(12, Math.min(left, window.innerWidth - popWidth - 12));
+    left = Math.max(8, Math.min(left, window.innerWidth - popWidth - 8));
     const top = openUp ? Math.max(12, rect.top - popHeight - 8) : rect.bottom + 8;
     setCoords({ top, left, openUp });
   };
@@ -450,7 +450,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
           <div
             ref={popoverRef}
             style={{ top: coords.top, left: coords.left }}
-            className="fixed z-[100] w-[312px] rounded-3xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24)] p-4 select-none animate-in fade-in zoom-in-95 duration-150"
+            className="fixed z-[100] w-[min(312px,calc(100vw-1rem))] rounded-3xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-zinc-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24)] p-4 select-none animate-in fade-in zoom-in-95 duration-150"
           >
             {/* Header */}
             <div className="flex items-center justify-between mb-3">

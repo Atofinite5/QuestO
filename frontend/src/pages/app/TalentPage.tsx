@@ -1100,7 +1100,7 @@ export const TalentPage: React.FC = () => {
                     if (normalizeApplicantStage(candidate.decision) === stage.id) return;
                     void handleDecision(stage.id, candidate, candidate.feedback || '');
                   }}
-                  className={`w-[330px] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-xl border p-4 overflow-hidden transition-all duration-150 ${
+                  className={`w-[min(85vw,330px)] sm:w-[360px] shrink-0 snap-start flex flex-col rounded-xl border p-4 overflow-hidden transition-all duration-150 ${
                     isDropTarget
                       ? 'bg-indigo-50/60 dark:bg-indigo-950/25 border-indigo-400/80 dark:border-indigo-500/60 ring-2 ring-indigo-500/20'
                       : 'bg-zinc-100/75 dark:bg-zinc-900/50 border-zinc-200/65 dark:border-zinc-800/80'
@@ -1562,7 +1562,7 @@ export const TalentPage: React.FC = () => {
                     </div>
 
                     {trialScorecard?.trialActive ? (
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {[
                           { label: 'Quests Done', value: `${trialScorecard.trialTasksDone}/${trialScorecard.trialTasksTotal}` },
                           { label: 'PRs Merged', value: `${trialScorecard.prsMerged}/${trialScorecard.prsTracked}` },
@@ -1622,7 +1622,7 @@ export const TalentPage: React.FC = () => {
                           <span className="block text-[11px] font-medium text-zinc-500 mb-1.5">
                             Committee Recommendation (1–4 Scale)
                           </span>
-                          <div className="grid grid-cols-4 gap-1.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                             {[
                               { score: '4', label: 'Strong Yes', tone: 'hover:border-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300', activeCls: 'bg-emerald-600 text-white border-emerald-600' },
                               { score: '3', label: 'Yes', tone: 'hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300', activeCls: 'bg-indigo-600 text-white border-indigo-600' },
@@ -1668,7 +1668,7 @@ export const TalentPage: React.FC = () => {
 
                         {canDecide ? (
                           <div className="space-y-2 pt-1">
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                               <button
                                 type="button"
                                 onClick={() => void handleDecision('Offer Extended')}

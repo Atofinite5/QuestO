@@ -408,7 +408,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
             
             {/* Left Column: Submission Form */}
             <div className={`transition-[width] duration-300 ${selectedEod ? 'w-full lg:w-4/12' : 'w-full lg:w-5/12'} p-6 rounded-2xl bg-[#0B1430] border border-white/10 shadow-[0_18px_48px_rgba(0,0,0,0.35)]`}>
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <div className="p-2 rounded-xl bg-[#1F6BFF]/15 text-[#60A5FA] border border-[#3B82F6]/30">
                     <Send className="w-4 h-4" />
@@ -1303,7 +1303,7 @@ export const InteractiveApp: React.FC<InteractiveAppProps> = ({
 
             {/* Visual 7-Day Velocity & Blocker Trend Chart */}
             <div className="p-5 rounded-2xl bg-[#070E26] border border-white/10 mb-6">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <Activity className="w-4 h-4 text-indigo-500" />
                   <span className="text-xs font-bold text-white">7-Day Team Velocity & Blocker Triage Telemetry</span>

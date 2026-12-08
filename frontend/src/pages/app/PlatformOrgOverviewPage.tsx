@@ -453,7 +453,7 @@ export const PlatformOrgOverviewPage: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
                 {[
                   { label: 'Quests Created', count: usage.moduleAdoption.questsCreated },
                   { label: 'Standups Logged', count: usage.moduleAdoption.standupsSubmitted },
@@ -522,7 +522,7 @@ export const PlatformOrgOverviewPage: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs">
+              <table className="w-full min-w-[720px] text-xs">
                 <thead>
                   <tr className="border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 text-zinc-400 font-semibold">
                     <th className="text-left px-5 py-3">Member</th>
@@ -626,7 +626,7 @@ export const PlatformOrgOverviewPage: React.FC = () => {
                               )}
                             </div>
                             {primaryDevice ? (
-                              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1 truncate max-w-[260px]">
+                              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1 truncate max-w-[200px] sm:max-w-[260px]">
                                 <MapPin className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
                                 <span className="truncate">
                                   {primaryDevice.deviceName} · {primaryDevice.location || primaryDevice.ipAddress || 'Unknown'}

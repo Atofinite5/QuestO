@@ -214,7 +214,7 @@ export const Hero: React.FC<HeroProps> = ({ onLaunchSandbox }) => {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.08 }}
-            className="font-manrope font-bold text-[44px] sm:text-[62px] lg:text-[74px] leading-[1.04] tracking-[-0.03em] text-white drop-shadow-[0_2px_20px_rgba(5,11,31,0.22)]"
+            className="font-manrope font-bold text-[34px] sm:text-[56px] lg:text-[72px] leading-[1.06] tracking-[-0.03em] text-white drop-shadow-[0_2px_20px_rgba(5,11,31,0.22)]"
           >
             Unblock your team&apos;s work,
             <br />
