@@ -35,6 +35,8 @@ import {
 } from '../store/memoryStore.js';
 import { ActivityLedger, resolveSlackOrg } from '../services/activityLedger.js';
 import { StandupAgent } from '../services/standupAgent.js';
+import { handleCardAction } from '../services/meetingNotesService.js';
+import { mayAssignTasks } from './leaveRebalance.js';
 import { isInternalIntegration, n8nOrgContext, SlackService } from '../services/slackService.js';
 import { DataService, registerWorkspaceMutationHook, resolveRequestOrgId } from '../services/dataService.js';
 import {
@@ -2330,6 +2332,14 @@ integrationsRouter.post('/slack/webhook', async (req: Request, res: Response) =>
         actionId: String(action.action_id),
         value: String(action.value || ''),
       }).catch((err) => console.warn('[standup-agent] action failed:', err instanceof Error ? err.message : err));
+    }
+    if (payload?.type === 'block_actions' && action && /^meetnotes_(approve|dismiss)$/.test(String(action.action_id || ''))) {
+      const orgId = resolveSlackOrg({ queryOrg: req.query.org, teamId: payload.team?.id || payload.user?.team_id });
+      if (orgId) {
+        void handleCardAction({ orgId, slackUserId: String(payload.user?.id || ''), actionId: String(action.action_id), value: String(action.value || ''), mayAssign: mayAssignTasks }).catch((err) =>
+          console.warn('[meeting-notes] card action failed:', err instanceof Error ? err.message : err)
+        );
+      }
     }
     return;
   }

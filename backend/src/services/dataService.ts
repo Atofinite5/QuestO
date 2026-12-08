@@ -893,7 +893,8 @@ export class DataService {
     }
   }
 
-  public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<void> {
+  /** Returns false when a database is configured but refused every form of the write (the quests then exist in memory only). */
+  public static async upsertTasksBatch(tasks: TaskRecord[]): Promise<boolean> {
     const scopedTasks = tasks.map((task) => {
       const cleanOrg = normalizeOrgId(task.orgId) || '';
       const scopedTask: TaskRecord = { ...task, orgId: cleanOrg };
@@ -908,19 +909,20 @@ export class DataService {
     const sb = getSupabaseClient();
     if (sb) {
       const ok = await execDbWrite('upsert-tasks-batch', sb.from('tasks').upsert(scopedTasks.map((t) => mapTaskToDb(t, true))));
-      if (!ok) {
-        const okLegacy = await execDbWrite(
-          'upsert-tasks-batch-compat',
-          sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, true))))
-        );
-        if (!okLegacy) {
-          await execDbWrite(
-            'upsert-tasks-batch-legacy',
-            sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, false))))
-          );
-        }
-      }
+      if (ok) return true;
+      const okLegacy = await execDbWrite(
+        'upsert-tasks-batch-compat',
+        sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, true))))
+      );
+      if (okLegacy) return true;
+      return Boolean(
+        await execDbWrite(
+          'upsert-tasks-batch-legacy',
+          sb.from('tasks').upsert(scopedTasks.map((t) => omitOrgFields(mapTaskToDb(t, false))))
+        )
+      );
     }
+    return true;
   }
 
   public static async updateTaskStatus(

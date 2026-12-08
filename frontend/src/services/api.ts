@@ -174,6 +174,82 @@ export interface RoadmapReviewConfigView {
   notifyChannel: boolean;
 }
 
+export type MeetingPriority = 'P0 - Blocker' | 'P1 - High' | 'P2 - Medium' | 'P3 - Low';
+
+export interface MeetingActionItemView {
+  id: string;
+  title: string;
+  description: string;
+  ownerHint: string;
+  assigneeEmail: string;
+  assigneeName: string;
+  ownerMatch: 'exact' | 'first-name' | 'speaker' | 'ambiguous' | 'none';
+  ownerCandidates: Array<{ email: string; name: string }>;
+  priority: MeetingPriority;
+  dueDate: string;
+  dueHint: string;
+  quote: string;
+  confidence: 'high' | 'medium' | 'low';
+  duplicateOf?: { taskId: string; title: string };
+  decision: 'pending' | 'created' | 'skipped';
+  taskId?: string;
+}
+
+export interface MeetingNoteView {
+  id: string;
+  title: string;
+  meetingId?: string;
+  meetingDate: string;
+  createdBy: string;
+  createdAt: string;
+  source: 'audio' | 'transcript' | 'text';
+  status: 'transcribing' | 'extracting' | 'review' | 'approved' | 'dismissed' | 'failed';
+  stage?: string;
+  error?: string;
+  transcriptChars: number;
+  transcriptPurged?: boolean;
+  transcriptMeta?: { durationSeconds?: number; language?: string; confidence?: number; chunks?: number; uncertain?: number; hasSpeakers?: boolean };
+  summary: string;
+  decisions: string[];
+  items: MeetingActionItemView[];
+  extractedBy?: string;
+  warnings: string[];
+  cardSent?: 'slack' | 'email';
+  cardError?: string;
+  createdTaskIds: string[];
+  notifyError?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  slackCard: boolean;
+}
+
+export interface MeetingNotesCapabilities {
+  canManage: boolean;
+  extraction: 'ai' | 'rules';
+  audio: boolean;
+  audioReason?: string;
+  maxUploadMb: number;
+  maxRecordingHours: number;
+  maxTranscriptChars: number;
+}
+
+export interface MeetingItemEdit {
+  id: string;
+  include?: boolean;
+  title?: string;
+  assigneeEmail?: string;
+  priority?: MeetingPriority;
+  dueDate?: string;
+}
+
+export interface MeetingAgendaView {
+  date: string;
+  durationMinutes: number;
+  items: Array<{ kind: string; text: string; minutes: number; refId?: string }>;
+  lines: string[];
+  leftOut: number;
+}
+
 export interface StandupMemberOverride {
   timezone?: string;
   askAt?: string;
@@ -1447,6 +1523,62 @@ export class ApiService {
   // ── Roadmap weekly reviews ────────────────────────────────────────────────
   public static async listRoadmaps() {
     return this.requestJsonStrict<{ roadmaps: RoadmapSummaryView[]; canManage: boolean }>('/api/roadmaps');
+  }
+
+  public static async getMeetingNotesCapabilities() {
+    return this.requestJsonStrict<MeetingNotesCapabilities>('/api/meeting-notes/capabilities');
+  }
+
+  public static async listMeetingNotes() {
+    return this.requestJsonStrict<{ notes: MeetingNoteView[] }>('/api/meeting-notes');
+  }
+
+  public static async getMeetingNote(id: string) {
+    return this.requestJsonStrict<{ note: MeetingNoteView }>(`/api/meeting-notes/${encodeURIComponent(id)}`);
+  }
+
+  public static async createMeetingNoteFromText(input: { text: string; title?: string; fileName?: string; meetingId?: string; meetingDate?: string }) {
+    return this.requestJsonStrict<{ note: MeetingNoteView }>('/api/meeting-notes', { method: 'POST', body: JSON.stringify(input), signal: AbortSignal.timeout(60000) });
+  }
+
+  /** Sends the recording as the request body so the server can stream it to disk instead of holding it in memory. */
+  public static async createMeetingNoteFromRecording(file: File, input: { title?: string; meetingId?: string; meetingDate?: string }) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(input)) if (v) q.set(k, v);
+    return this.requestJsonStrict<{ note: MeetingNoteView }>(`/api/meeting-notes/audio?${q.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+      signal: AbortSignal.timeout(15 * 60_000),
+    });
+  }
+
+  public static async approveMeetingNote(id: string, items: MeetingItemEdit[]) {
+    return this.requestJsonStrict<{ note: MeetingNoteView; created: Array<{ taskId: string; title: string; assigneeEmail: string }>; skipped: number; already: boolean }>(
+      `/api/meeting-notes/${encodeURIComponent(id)}/approve`,
+      { method: 'POST', body: JSON.stringify({ items }), signal: AbortSignal.timeout(60000) }
+    );
+  }
+
+  public static async dismissMeetingNote(id: string) {
+    return this.requestJsonStrict<{ note: MeetingNoteView }>(`/api/meeting-notes/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
+  }
+
+  public static async retryMeetingNote(id: string) {
+    return this.requestJsonStrict<{ note: MeetingNoteView }>(`/api/meeting-notes/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+  }
+
+  public static async deleteMeetingNote(id: string) {
+    return this.requestJsonStrict<Record<string, never>>(`/api/meeting-notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  public static async getMeetingAgenda(opts: { meetingId?: string; attendees?: string[]; durationMinutes?: number; date?: string }) {
+    const q = new URLSearchParams();
+    if (opts.meetingId) q.set('meetingId', opts.meetingId);
+    if (opts.attendees?.length) q.set('attendees', opts.attendees.join(','));
+    if (opts.durationMinutes) q.set('durationMinutes', String(opts.durationMinutes));
+    if (opts.date) q.set('date', opts.date);
+    return this.requestJsonStrict<{ agenda: MeetingAgendaView }>(`/api/meeting-notes/agenda?${q.toString()}`);
   }
 
   public static async getRoadmapDetail(id: string) {

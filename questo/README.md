@@ -33,7 +33,7 @@ questo/
 └── n8n/                            # Importable n8n Multi-Agent Workflow Templates
     ├── workflow_standup_agent.json # Daily standup parser + risk evaluation agent
     ├── workflow_blocker_alert.json # P0 blocker auto-escalation bot (Slack)
-    ├── workflow_meeting_parser.json# Audio/transcript to structured quests
+    ├── workflow_meeting_parser.json# SUPERSEDED by the backend /api/meeting-notes pipeline; do not import
     ├── workflow_weekly_digest.json # Friday executive report & leaderboard cron
     ├── workflow_leave_approval.json# Interactive Slack leave approval with streak freeze
     └── workflow_meeting_scheduler.json # Google Meet scheduler + AI pre-meeting agendas
@@ -112,7 +112,7 @@ Follow [`../supabase/README.md`](../supabase/README.md) to apply the PostgreSQL 
 In your n8n workspace, import the workflow JSON files from `questo/n8n/`:
 1. `workflow_standup_agent.json`: Ingests standups via Slack, runs DeepSeek risk triage, updates Questo.
 2. `workflow_blocker_alert.json`: Listens for P0 blockers and dispatches alerts to `#incident-ops`.
-3. `workflow_meeting_parser.json`: Uses the configured DeepSeek V4.1 Flash OpenRouter model to convert meeting notes into assigned tasks.
+3. `workflow_meeting_parser.json`: **Superseded, do not import.** Meeting notes now go through the backend (`/api/meeting-notes`: LLM extraction, approval, then quests). This workflow posts to `/api/tasks/batch` without signing in, which the backend refuses.
 4. `workflow_weekly_digest.json`: Friday 5 PM cron generating the executive brief and leaderboard.
 5. `workflow_leave_approval.json`: Sends interactive Slack leave approval requests to managers; freezes streaks and reschedules tasks.
 6. `workflow_meeting_scheduler.json`: Uses DeepSeek V4.1 Flash to schedule Google Meet links with customized pre-meeting blocker agendas.

@@ -24,6 +24,8 @@ import { StandupAgent, startStandupAgent } from './services/standupAgent.js';
 import { standupAgentRouter } from './routes/standupAgent.js';
 import { roadmapsRouter } from './routes/roadmaps.js';
 import { startRoadmapReviews } from './services/roadmapService.js';
+import { meetingNotesRouter } from './routes/meetingNotes.js';
+import { startMeetingNotes } from './services/meetingNotesService.js';
 import { leaveRebalanceRouter, loadLeaveContext, mayDecideLeave, parseAssignments, requireActor } from './routes/leaveRebalance.js';
 import { decideLeave, startLeaveRebalance, summaryFor as summarizeRebalance } from './services/leaveRebalance.js';
 import { asIsoDate, dayNumber } from './services/handoverPlanner.js';
@@ -256,13 +258,22 @@ app.get('/api/tasks', async (req, res) => {
     const lists = await Promise.all(network.map((id) => DataService.getTasks(id)));
     return res.json({ status: 'success', scope: 'network', tasks: lists.flat() });
   }
-  const orgId = resolveRequestOrgId(req);
-  const tasks = await DataService.getTasks(orgId);
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const tasks = await DataService.getTasks(base.orgId || undefined);
   res.json({ status: 'success', tasks });
 });
 
+/** Quest ids are global: a request may not overwrite a quest that belongs to another workspace. */
+async function foreignTaskIds(ids: string[], orgId: string): Promise<string[]> {
+  const existing = await DataService.getTasksByIds(ids);
+  return existing.filter((t) => t.orgId && t.orgId.toLowerCase() !== orgId.toLowerCase()).map((t) => t.taskId);
+}
+
 app.post('/api/tasks', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const orgId = base.orgId;
   const raw = req.body || {};
   if (!raw?.taskId || !raw?.title) {
     return res.status(400).json({ status: 'error', message: 'taskId and title are required' });
@@ -284,6 +295,9 @@ app.post('/api/tasks', async (req, res) => {
     repo: raw.repo ? String(raw.repo).trim() : undefined,
     tags: Array.isArray(raw.tags) ? raw.tags.map((t: unknown) => String(t)).slice(0, 12) : [],
   };
+  if (orgId && (await foreignTaskIds([task.taskId], orgId)).length) {
+    return res.status(409).json({ status: 'error', message: 'That quest id belongs to another workspace.' });
+  }
   await DataService.upsertTask(task);
   if (task.priority === 'P0 - Blocker') {
     void SlackService.notifyOperationalEvent({
@@ -298,7 +312,9 @@ app.post('/api/tasks', async (req, res) => {
 });
 
 app.post('/api/tasks/batch', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const orgId = base.orgId;
   const incoming = Array.isArray(req.body?.tasks) ? (req.body.tasks as TaskRecord[]) : [];
   if (incoming.length === 0) {
     return res.status(400).json({ status: 'error', message: 'tasks array is required' });
@@ -326,7 +342,12 @@ app.post('/api/tasks/batch', async (req, res) => {
   if (normalized.length === 0) {
     return res.status(400).json({ status: 'error', message: 'Each task requires taskId and title' });
   }
-  await DataService.upsertTasksBatch(normalized);
+  if (orgId && (await foreignTaskIds(normalized.map((t) => t.taskId), orgId)).length) {
+    return res.status(409).json({ status: 'error', message: 'One of those quest ids belongs to another workspace.' });
+  }
+  if (!(await DataService.upsertTasksBatch(normalized))) {
+    return res.status(502).json({ status: 'error', message: 'The database did not accept the quests. Try again.' });
+  }
   const tasks = await DataService.getTasks(orgId);
   res.status(201).json({ status: 'success', count: normalized.length, tasks });
 });
@@ -345,7 +366,9 @@ const VALID_APPLICANT_DECISIONS = [
 ] as const;
 
 app.patch('/api/tasks/:id/status', async (req, res) => {
-  const orgId = resolveRequestOrgId(req);
+  const base = await requireActor(req, res);
+  if (!base) return;
+  const orgId = base.orgId;
   const { id } = req.params;
   const { status } = req.body || {};
   if (!VALID_TASK_STATUSES.includes(status)) {
@@ -2387,6 +2410,7 @@ app.use('/api/admin/jobs', adminJobsRouter);
 app.use('/api/standup-agent', standupAgentRouter);
 app.use('/api/leaves', leaveRebalanceRouter);
 app.use('/api/roadmaps', roadmapsRouter);
+app.use('/api/meeting-notes', meetingNotesRouter);
 
 /* ─── Slack Operational Alerts & Standup Nudges ────────────── */
 app.post('/api/slack/nudge', async (req, res) => {
@@ -2549,6 +2573,7 @@ async function bootstrapPipeline(): Promise<void> {
   startStandupAgent();
   startLeaveRebalance();
   startRoadmapReviews();
+  startMeetingNotes();
   try {
     const repaired = await backfillTeamDirectory();
     console.log(

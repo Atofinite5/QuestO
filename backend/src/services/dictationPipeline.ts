@@ -471,7 +471,7 @@ export async function transcribeDictation(params: {
 }
 
 /** Whisper reports names ("english"); the request wants ISO-639-1 ("en"). */
-function whisperLanguageCode(lang?: string): string | undefined {
+export function whisperLanguageCode(lang?: string): string | undefined {
   if (!lang) return undefined;
   if (lang.length <= 3) return lang;
   const map: Record<string, string> = { english: 'en', hindi: 'hi', marathi: 'mr', gujarati: 'gu', tamil: 'ta', telugu: 'te', bengali: 'bn', kannada: 'kn', malayalam: 'ml', punjabi: 'pa', urdu: 'ur', spanish: 'es', french: 'fr', german: 'de' };

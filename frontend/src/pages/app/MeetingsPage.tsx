@@ -3,7 +3,8 @@ import {
   Video, Calendar, Users, Copy, Check, Sparkles, Lock, ShieldCheck, Mail, UserPlus, AlertCircle, ChevronDown, GitPullRequest, AlertTriangle, Zap, Search, Globe, Plus, Pencil, X
 } from 'lucide-react';
 import { MeetingItem, TaskItem } from '../../types';
-import { ApiService, GitHubPrItem, InternEodItem, WorkspaceTeamGroup } from '../../services/api';
+import { ApiService, GitHubPrItem, InternEodItem, MeetingNotesCapabilities, WorkspaceTeamGroup } from '../../services/api';
+import { MeetingNotesPanel } from '../../components/MeetingNotesPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { PERMISSIONS } from '../../lib/permissions';
 import { sanitizeHttpUrl } from '../../lib/url';
@@ -40,6 +41,9 @@ export const MeetingsPage: React.FC = () => {
   const [trackedPrs, setTrackedPrs] = useState<GitHubPrItem[]>([]);
   const [trackedTasks, setTrackedTasks] = useState<TaskItem[]>([]);
   const [recentEods, setRecentEods] = useState<InternEodItem[]>([]);
+  const [noteCaps, setNoteCaps] = useState<MeetingNotesCapabilities | null>(null);
+  const [buildingAgenda, setBuildingAgenda] = useState(false);
+  const [agendaNotice, setAgendaNotice] = useState<string | null>(null);
   const [allowMemberMeetings, setAllowMemberMeetings] = useState(false);
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -102,6 +106,25 @@ export const MeetingsPage: React.FC = () => {
     setTrackedPrs(Array.isArray(ghMetrics?.pullRequests) ? ghMetrics.pullRequests : []);
     setWorkspaceTeams(teamData.teams);
     if (teamData.domain) setWorkspaceDomain(teamData.domain);
+    const caps = await ApiService.getMeetingNotesCapabilities();
+    setNoteCaps(caps.ok && caps.data?.canManage ? caps.data : null);
+  };
+
+  /** Fills the agenda from what is open right now: blockers, carried-over quests, overdue work, who is away. */
+  const buildAgendaFromOpenWork = async () => {
+    setBuildingAgenda(true);
+    setAgendaNotice(null);
+    const res = await ApiService.getMeetingAgenda({ attendees: selectedEmails, durationMinutes: duration, date: meetingDate });
+    setBuildingAgenda(false);
+    if (!res.ok || !res.data) {
+      setAgendaNotice(res.message || 'Could not build the agenda.');
+      return;
+    }
+    if (res.data.agenda.items.length === 0) {
+      setAgendaNotice('Nothing is open: no blockers, overdue quests or carried-over actions.');
+      return;
+    }
+    setAgendaNotes(res.data.agenda.lines.join('\n'));
   };
 
   useEffect(() => {
@@ -510,6 +533,15 @@ export const MeetingsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {noteCaps && (
+        <MeetingNotesPanel
+          caps={noteCaps}
+          meetings={meetings}
+          directory={directory}
+          onQuestsCreated={() => void ApiService.getTasks().then(setTrackedTasks)}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Scheduled Meetings Feed (7 Cols) */}
@@ -1075,13 +1107,26 @@ export const MeetingsPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase text-zinc-500">
                     Agenda &amp; Linked PR / Quest Notes (Optional)
                   </label>
-                  <VoiceMicButton
-                    label="Dictate"
-                    promptHint="Meeting agenda and PR or quest discussion notes."
-                    onTranscript={(t) =>
-                      setAgendaNotes((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
-                    }
-                  />
+                  <div className="flex items-center gap-2">
+                    {noteCaps && (
+                      <button
+                        type="button"
+                        disabled={buildingAgenda}
+                        onClick={() => void buildAgendaFromOpenWork()}
+                        className="h-7 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {buildingAgenda && <QuestoLoader size="sm" />}
+                        Build from open blockers
+                      </button>
+                    )}
+                    <VoiceMicButton
+                      label="Dictate"
+                      promptHint="Meeting agenda and PR or quest discussion notes."
+                      onTranscript={(t) =>
+                        setAgendaNotes((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
+                      }
+                    />
+                  </div>
                 </div>
                 <textarea
                   rows={2}
@@ -1090,6 +1135,7 @@ export const MeetingsPage: React.FC = () => {
                   placeholder="Optional agenda items or PR/Quest context included in email invites..."
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs outline-none resize-none focus:ring-2 focus:ring-indigo-500/20"
                 />
+                {agendaNotice && <p role="status" className="mt-1 text-[11px] text-zinc-500">{agendaNotice}</p>}
               </div>
 
               {isExecutive && (

@@ -174,7 +174,7 @@ QuestO forwards operational & GitHub events (`BLOCKER_ESCALATED`, `TASK_BLOCKED`
 - [`workflow_standup_agent.json`](questo/n8n/workflow_standup_agent.json) — Standup health scoring, risk keyword evaluation & backend sync
 - [`workflow_leave_approval.json`](questo/n8n/workflow_leave_approval.json) — Leave/PTO notification & XP streak-freeze policy
 - [`workflow_meeting_scheduler.json`](questo/n8n/workflow_meeting_scheduler.json) — Meeting type agenda generation & QuestO room provisioning
-- [`workflow_meeting_parser.json`](questo/n8n/workflow_meeting_parser.json) — Extracts action items from transcripts into Kanban quests (`/api/tasks/batch`)
+- [`workflow_meeting_parser.json`](questo/n8n/workflow_meeting_parser.json) — **Superseded, do not import.** Replaced by the backend meeting-notes pipeline (`/api/meeting-notes`). It posts to `/api/tasks/batch` without signing in, which the backend now refuses.
 - [`workflow_weekly_digest.json`](questo/n8n/workflow_weekly_digest.json) — Friday 17:00 schedule + webhook digest of XP MVP & open blockers
 
 ---
@@ -209,7 +209,8 @@ Mounted in [`backend/src/index.ts`](backend/src/index.ts) and modular routers un
 |---|---|---|
 | **Health** | `GET /`, `GET /health` | Service metadata & live integration readiness flags |
 | **Standups** | `GET /api/eods`, `POST /api/eods`, `PATCH /api/eods/:id/acknowledge` | EOD submission, blocker escalation to Slack, CTO acknowledgement |
-| **Tasks** | `GET /api/tasks`, `POST /api/tasks`, `POST /api/tasks/batch`, `PATCH /api/tasks/:id/status` | Quest CRUD, batch roadmap provisioning, XP awards, Slack completion/P0 alerts |
+| **Tasks** | `GET /api/tasks`, `POST /api/tasks`, `POST /api/tasks/batch`, `PATCH /api/tasks/:id/status` | Quest CRUD (signed-in callers only), batch roadmap provisioning, XP awards, Slack completion/P0 alerts |
+| **Meeting notes** | `GET /api/meeting-notes/capabilities`, `POST /api/meeting-notes` (transcript), `POST /api/meeting-notes/audio` (recording), `GET /api/meeting-notes[/:id]`, `POST /api/meeting-notes/:id/approve`, `/dismiss`, `/retry`, `DELETE /api/meeting-notes/:id`, `GET /api/meeting-notes/agenda` | Recording or transcript, then LLM-proposed action items, then approval (app or Slack card), then quests. Needs `assign_tasks`, Team Lead or a Hierarchy role. Recordings need `GROQ_API_KEY` and `ffmpeg`/`ffprobe` on the server. |
 | **Team & Leaves** | `GET /api/team`, `GET/POST /api/leaves`, `PATCH /api/leaves/:id/status` | Roster, PTO requests, approvals, Slack notifications |
 | **Meetings & Mail** | `GET/POST /api/meetings`, `GET/PATCH /api/meetings/policy`, `POST /api/meetings/:id/invite`, `GET /api/meetings/:id/ics`, `POST /api/mail/invite` | Room provisioning, hierarchy policy, `.ics` downloads, Hostinger Mail delivery |
 | **Talent & Trials** | `GET/POST /api/applicants`, `PATCH /api/applicants/:id/decision`, `POST /api/applicants/:id/start-trial` | Applicant pipeline, decisions, 3-day work-sample quest provisioning |
